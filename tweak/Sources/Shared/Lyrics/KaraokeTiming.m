@@ -412,3 +412,35 @@ BOOL SGKaraokeHasTranslations(NSArray<SGKaraokeLine *> *lines) {
     }
     return NO;
 }
+
+#pragma mark - podcast transcripts
+
+static NSString *sentenceIn(id node, int depth) {
+    if (depth > 4) return nil;
+    if ([node isKindOfClass:NSString.class]) return node;
+    if (![node isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *dict = node;
+    for (NSString *key in @[@"sentence", @"text"]) {
+        NSString *found = sentenceIn(dict[key], depth + 1);
+        if (found.length) return found;
+    }
+    return nil;
+}
+
+// A transcript section without sentence text is a speaker marker, so it is left out.
+NSArray<SGKaraokeLine *> *SGKaraokeLinesFromTranscript(NSData *body) {
+    if (!body.length || ((const uint8_t *)body.bytes)[0] != '{') return nil;
+    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
+    NSArray *sections = [root isKindOfClass:NSDictionary.class] ? root[@"section"] : nil;
+    if (![sections isKindOfClass:NSArray.class]) return nil;
+    NSMutableArray<NSNumber *> *starts = [NSMutableArray array];
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    for (NSDictionary *section in sections) {
+        if (![section isKindOfClass:NSDictionary.class]) continue;
+        NSString *text = [sentenceIn(section[@"text"], 0) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!text.length) continue;
+        [starts addObject:@([section[@"startMs"] integerValue])];
+        [texts addObject:text];
+    }
+    return SGKaraokeEstimatedLines(starts, texts);
+}
