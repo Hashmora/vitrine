@@ -62,6 +62,27 @@ final class SGRHomeFeed: NSObject {
         return parts(text: text, large: some(child(fields, "enrichedTextRange")) as? Range<String.Index>)
     }
 
+    // The Home entry card uses the snapshot's section kinds to place itself after Recents.
+    @objc(sectionKindsOf:) static func sectionKinds(of page: AnyObject?) -> NSArray? {
+        guard let page, let renderer = ivar(page, "collectionViewRenderer"), let source = ivar(renderer, "contentDataSource"),
+              let snapshot = child(source, "contentSnapshot"),
+              let sections = child(snapshot, "sections"),
+              let items = child(snapshot, "items") else { return nil }
+        var byItem: [AnyHashable: Any] = [:]
+        for pair in Mirror(reflecting: items).children {
+            let both = Mirror(reflecting: pair.value).children.map(\.value)
+            if both.count == 2, let item = both[0] as? AnyHashable { byItem[item] = both[1] }
+        }
+        let kinds: [String] = Mirror(reflecting: sections).children.map { section in
+            guard let first = child(section.value, "items").flatMap({ Mirror(reflecting: $0).children.first?.value as? AnyHashable }),
+                  let entry = byItem[first], let item = child(entry, "item"),
+                  let configuration = child(item, "configuration"),
+                  let props = child(configuration, "props") else { return "unresolved" }
+            return Mirror(reflecting: props).children.first?.label ?? "unknown"
+        }
+        return kinds as NSArray
+    }
+
     // One entry per section of the list: [small line, title] of its heading, or NSNull where it has none. nil when
     // the model is not where it was found. About 0.6 ms on 9.1.90 (30 sections).
     @objc(headingsOf:) static func headings(of page: AnyObject?) -> NSArray? {

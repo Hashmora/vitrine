@@ -36,6 +36,7 @@ typedef NS_ENUM(NSInteger, SGRHomeKind) {
 };
 
 static char kCollapsedKey, kDroppedKey;
+extern CGFloat SGDJHomeSectionPadding(UICollectionViewLayout *layout, NSInteger section);
 
 #pragma mark - the dropped sections' gap
 
@@ -49,6 +50,12 @@ static UICollectionViewCompositionalLayoutSectionProvider withoutDroppedInsets(U
         if ([dropped containsIndex:(NSUInteger)section]) {
             NSDirectionalEdgeInsets insets = made.contentInsets;
             insets.top = 0;
+            made.contentInsets = insets;
+        }
+        CGFloat djSpace = owner ? SGDJHomeSectionPadding(owner, section) : 0;
+        if (djSpace > 0) {
+            NSDirectionalEdgeInsets insets = made.contentInsets;
+            insets.top += djSpace;
             made.contentInsets = insets;
         }
         return made;
