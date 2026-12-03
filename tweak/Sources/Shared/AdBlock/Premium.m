@@ -105,6 +105,11 @@ static const SGRule rules[] = {
     {"ios-feature-settings", "automix_enabled", SGRuleForce, YES, NULL},
     {"core-playback-setup", "crossfade_enabled", SGRuleForce, YES, NULL},
     {"core-automix", "automix_enabled", SGRuleForce, YES, NULL},
+    // Expose Spotify's playlist Mix entry point and its explicitly separate
+    // Free experience path. The 9.2.2 binary reads both flags into the Mix
+    // configuration; permission state and playback remain handled by Spotify.
+    {"ios-playlistcuration-mats", "header_mix_button_enabled", SGRuleForce, YES, NULL},
+    {"ios-playlistcuration-mats", "free_experience_enabled", SGRuleForce, YES, NULL},
     // The player core's own ad machinery. A Free account's config leaves these out, so the core runs its defaults; a
     // Premium account's sets both off (compared on 2026-10-09: the other core-ads values are the same for both).
     {"core-ads", "enable_state_fetch_system", SGRuleForce, NO, NULL},
