@@ -134,13 +134,17 @@ void SGRLibraryClearScrim(UIView *header) {
 
 // The header's controls, in the order they are to read from the leading edge, leaving out what this build does
 // not have, what Spotify has hidden (a folder shows play or pause, never both) and what has not been laid out.
-static NSMutableArray<UIView *> *controlsIn(UIView *header, NSArray<NSString *> *identifiers, const void *const keys[]) {
+static NSMutableArray<UIView *> *controlsIn(UIView *header, NSArray<NSString *> *identifiers, const void *const keys[], BOOL keepOpenGroup) {
     UIView *controls[identifiers.count];
     SGRFindByIdentifiers(header, identifiers, keys, controls);
     NSMutableArray<UIView *> *found = [NSMutableArray array];
     for (NSUInteger i = 0; i < identifiers.count; i++) {
         UIView *control = controls[i];
-        if (control && !control.hidden && control.alpha > 0.01 && control.bounds.size.width > 1) [found addObject:control];
+        // A Library menu's temporarily transparent controls still occupy their
+        // normal slots; do not reflow the title or the closing morph's target.
+        BOOL menuControl = keepOpenGroup && SGRGlassGroupMenuOpen(control);
+        if (control && !control.hidden && (control.alpha > 0.01 || menuControl) && control.bounds.size.width > 1)
+            [found addObject:control];
     }
     return found;
 }
@@ -245,7 +249,7 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
     static const void *keys[] = {&kRecentsKey, &kSearchKey, &kPlusKey};
     NSMutableArray<UIView *> *trailing = controlsIn(header, @[
         @"YourLibraryHeader.recents", @"YourLibraryHeader.search", @"YourLibraryHeader.plus",
-    ], keys);
+    ], keys, SGBelowiOS26());
     __block UIView *face = nil;
     SGForEachView(header, ^(UIView *view) {
         if (!face && isFace(view) && view.bounds.size.width > 1) face = view;
@@ -282,7 +286,7 @@ static NSArray<UIView *> *placeFolder(UIView *header) {
     NSMutableArray<UIView *> *placed = controlsIn(header, @[
         @"YourLibraryFolderHeader.contextMenu", @"YourLibraryFolderHeader.plus",
         @"YourLibraryFolderHeader.play", @"YourLibraryFolderHeader.pause",
-    ], keys);
+    ], keys, NO);
     if (!placed.count && !back) return placed;
 
     CGFloat trailingEdge = placed.count ? placeTrailing(header, placed) : header.bounds.size.width - kRowInset;
