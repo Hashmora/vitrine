@@ -30,7 +30,9 @@ static CGFloat sg_browseOriginalAlpha;
 UIView *SGRLegacyBrowseSearchField(void) {
     UIView *field = sg_browseField;
     if (!field.window || field.hidden || field.bounds.size.width < 100) return nil;
-    if (field != sg_hostedBrowseField && field.alpha < 0.01) return nil;
+    // The source is intentionally transparent while hosted. Spotify can also leave
+    // its own alpha at zero during the return transition. Its ancestors and the
+    // selected stock tab, not this presentation alpha, establish eligibility.
     for (UIView *v = field.superview; v; v = v.superview) {
         if (v.hidden || v.alpha < 0.01) return nil;
     }
@@ -52,9 +54,12 @@ static void registerBrowseField(UIView *field) {
     UIView *previous = sg_browseField;
     if (field.window) sg_browseField = field;
     else if (previous == field) sg_browseField = nil;
-    if (previous != sg_browseField) {
+    static BOOL wasEligible;
+    BOOL eligible = SGRLegacyBrowseSearchField() != nil;
+    if (previous != sg_browseField || eligible != wasEligible) {
+        wasEligible = eligible;
         if (sg_hostedBrowseField && sg_hostedBrowseField != sg_browseField) SGRLegacySetBrowseSearchHosted(nil);
-        dispatch_async(dispatch_get_main_queue(), ^{ SGRRefreshTabBar(); });
+        SGRLegacyRefreshSearchPresentation();
     }
     // Spotify can repaint the source on a later pass. Its underlying action
     // remains intact; only the presentation is owned by the proxy.

@@ -1868,10 +1868,15 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
             SGRShowGlass(self->_glass, NO);
             self.hidden = YES;
         };
-        if (UIView.inheritedAnimationDuration > 0 && !SGRReduceMotion() && !CGRectIsEmpty(collapsed)) {
-            [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                animations:^{ self.frame = collapsed; self->_prompt.alpha = 0; self.alpha = 0; [self layoutIfNeeded]; }
-                completion:^(BOOL finished) { finish(); }];
+        NSTimeInterval duration = UIView.inheritedAnimationDuration;
+        if (duration > 0 && !SGRReduceMotion() && !CGRectIsEmpty(collapsed)) {
+            // Inherit the row's spring. A nested 250ms animator used to finish
+            // before the leading circle and player reached their destination.
+            self.frame = collapsed;
+            self->_prompt.alpha = 0;
+            self.alpha = 0;
+            [self layoutIfNeeded];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * NSEC_PER_SEC)), dispatch_get_main_queue(), finish);
         } else {
             _prompt.alpha = 0;
             finish();
@@ -2353,7 +2358,11 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
             navTint.alpha = compact ? 0 : 1;
             selPill.alpha = compact ? 0 : 1;
         };
-        if (changed && duration > 0 && !SGRReduceMotion()) {
+        if (enteringSearch || leavingSearch) {
+            // Geometry, glass and glyphs all belong to the same transition.
+            glassFade();
+            tabsFade();
+        } else if (changed && duration > 0 && !SGRReduceMotion()) {
             [UIView animateWithDuration:compact ? 0.16 : 0.2 delay:compact ? 0.04 : 0 options:options animations:glassFade completion:nil];
             [UIView animateWithDuration:compact ? 0.1 : 0.22 delay:compact ? 0 : 0.1 options:options animations:tabsFade completion:nil];
         } else {
@@ -2448,6 +2457,15 @@ CGRect SGRLegacyTabBarGlassRow(UIView *host) {
 // bar, Spotify adding or dropping the split tab) is laid out on the bar's own spring rather than cut in.
 static char kLayoutSigKey;
 
+// Search uses its own critically damped-ish spring, with no delayed component
+// handoff. Keep the rest of the tab bar on its existing motion token.
+static void animateSearchPresentation(void (^changes)(void)) {
+    if (SGRReduceMotion() || !UIView.areAnimationsEnabled) { [UIView performWithoutAnimation:changes]; return; }
+    [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.95 initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:changes completion:nil];
+}
+
 static void syncBar(UIView *stockBar) {
     NSArray<UIView *> *all = tabItems(stockBar);
     UIView *host = objc_getAssociatedObject(stockBar, &kHostKey);
@@ -2469,18 +2487,31 @@ static void syncBar(UIView *stockBar) {
         syncBarCore(stockBar, NO);
         return;
     }
-    SGRAnimate(SGRMotionBar, ^{
-        syncBarCore(stockBar, NO);
-        [host layoutIfNeeded];
-    }, nil);
+    void (^changes)(void) = ^{ syncBarCore(stockBar, NO); [host layoutIfNeeded]; };
+    BOOL wantsSearch = isSearchSource(activeStockSource(stockBar)) && SGRLegacyBrowseSearchField() != nil;
+    if (wantsSearch != sg_searchMode) animateSearchPresentation(changes);
+    else SGRAnimate(SGRMotionBar, changes, nil);
 }
 
 static void syncBarExternalChange(UIView *stockBar) {
     UIView *search = searchSourceIn(tabItems(stockBar));
     BOOL wantsSearch = search && isActive(search) && SGRLegacyBrowseSearchField() != nil;
     if (wantsSearch != sg_searchMode && stockBar.window && UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration <= 0 && !SGRReduceMotion()) {
-        SGRAnimate(SGRMotionBar, ^{ syncBarCore(stockBar, YES); }, nil);
+        animateSearchPresentation(^{ syncBarCore(stockBar, YES); });
     } else syncBarCore(stockBar, YES);
+}
+
+void SGRLegacyRefreshSearchPresentation(void) {
+    if (!SGRLegacyTabBarOn()) return;
+    static BOOL pending;
+    if (pending) return;
+    pending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        pending = NO;
+        UIView *stock = sg_stockBar;
+        if (stock.window) syncBarExternalChange(stock);
+        SGRRefreshTabBar();
+    });
 }
 
 static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
@@ -2642,7 +2673,10 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     BOOL wasSearchMode = sg_searchMode;
     UIView *open = bar.apartSelected ? apartSource : sourceForItem(bar, bar.lastRealItem);
     if (open && !isSearchSource(open) && !isCreateSource(open) && !bar.awaitingCreateClose) bar.lastNonSearchSource = open;
-    UIView *browse = allSources.count >= 2 && open && open == bar.searchSource && !bar.awaitingCreateClose ? SGRLegacyBrowseSearchField() : nil;
+    // Browse's controller can return while the item cache still points at the
+    // previous presentation. The live selected stock tab is authoritative.
+    UIView *active = rescanSelection ? (activeStockSource(stockBar) ?: open) : open;
+    UIView *browse = allSources.count >= 2 && active && active == bar.searchSource && !bar.awaitingCreateClose ? SGRLegacyBrowseSearchField() : nil;
     sg_searchMode = browse && stockBar.window && browse.window == stockBar.window && !stockBar.hidden && stockBar.alpha > 0.01;
     if (sg_searchMode) sg_minimized = NO;
     // Glyphs of the selected and the other items are painted by paintGlyphs, from the bar's own layout.

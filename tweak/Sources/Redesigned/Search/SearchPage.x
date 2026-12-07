@@ -18,6 +18,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Search.h"
+#import "Redesigned/Navbar/Navbar.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRGlass.h"
 
@@ -261,6 +262,10 @@ static void layoutHeader(UIStackView *row) {
 }
 
 %hook _TtC21Browse_BrowsePageImpl24BrowsePageViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    if (SGRLegacyTabBarOn()) SGRLegacyRefreshSearchPresentation();
+}
 - (void)viewDidLayoutSubviews {
     %orig;
     UIView *view = ((UIViewController *)self).viewIfLoaded;

@@ -79,6 +79,8 @@ BOOL SGRLegacyTabBarSearchMode(void);
 // bottom proxy only while that exact button is live; taps still go to Spotify.
 UIView *SGRLegacyBrowseSearchField(void);
 void SGRLegacySetBrowseSearchHosted(UIView *field);
+// Browse visibility can change without changing its UIView or the selected tab.
+void SGRLegacyRefreshSearchPresentation(void);
 
 // TabBarRoom.m, the same for both bars. The hold on Spotify's Home that opens Mod Settings, added once.
 void SGRHoldHomeForModSettings(UIView *stockBar);
