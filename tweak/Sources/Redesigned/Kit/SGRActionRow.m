@@ -252,10 +252,22 @@ static BOOL indicatorOn(UIView *button, BOOL *found) {
         return;
     }
     // A page's Back and ⋯ (and the circles pinned beside them) dimmed as the tab bar's glass is, below iOS 26.
-    SGRDarkenGlass(SGRGlassInside(self, &kMirrorGlassKey, SGRGlassCircleSize), &kMirrorDimKey, SGRGlassCircleSize / 2, SGRBarDim);
+    if (self.sharedGlass) {
+        ((UIView *)objc_getAssociatedObject(self, &kMirrorGlassKey)).hidden = YES;
+    } else {
+        UIView *glass = SGRGlassInside(self, &kMirrorGlassKey, SGRGlassCircleSize);
+        SGRDarkenGlass(glass, &kMirrorDimKey, SGRGlassCircleSize / 2, SGRBarDim);
+    }
     _glyph.frame = CGRectMake(round((bounds.size.width - kMirrorGlyph) / 2), round((bounds.size.height - kMirrorGlyph) / 2),
                               kMirrorGlyph, kMirrorGlyph);
     _download.frame = _glyph.frame;
+}
+
+- (void)setSharedGlass:(BOOL)sharedGlass {
+    if (_sharedGlass == sharedGlass) return;
+    _sharedGlass = sharedGlass;
+    ((UIView *)objc_getAssociatedObject(self, &kMirrorGlassKey)).hidden = sharedGlass;
+    [self setNeedsLayout];
 }
 
 - (void)didMoveToWindow {
@@ -452,7 +464,7 @@ static BOOL indicatorOn(UIView *button, BOOL *found) {
 }
 
 - (void)sgr_down {
-    if (SGUseLegacyGlass() && objc_getAssociatedObject(self, &kMirrorGlassKey)) return;    // the glass answers the press itself
+    if (SGUseLegacyGlass() && (self.sharedGlass || objc_getAssociatedObject(self, &kMirrorGlassKey))) return;    // the glass answers the press itself
     SGRAnimate(SGRMotionPress, ^{ self.transform = CGAffineTransformMakeScale(0.92, 0.92); }, nil);
 }
 

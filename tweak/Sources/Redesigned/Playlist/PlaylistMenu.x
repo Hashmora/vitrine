@@ -131,23 +131,57 @@ void SGRPlaylistTakeSort(UIView *page, UIView *button) {
 }
 
 static char kPinnedSortKey, kPinnedSortSlotKey, kCurationSortKey;
+static char kPinnedMoreForSortKey, kPinnedGroupHolderKey, kPinnedGroupGlassKey, kPinnedGroupDimKey;
 
-static void placeSort(UIView *page, NSUInteger slot, UIView *button) {
+static void placeSort(UIView *page, SGRMirrorButton *more, UIView *button) {
     static UIImage *glyph;
     if (!glyph) glyph = [UIImage systemImageNamed:@"arrow.up.arrow.down"];
-    SGRMirrorButton *pinned = SGRPinnedTrailing(page, &kPinnedSortKey, button, slot, glyph);
+    BOOL hasMore = more && !more.hidden && more.superview == page;
+    SGRMirrorButton *existing = objc_getAssociatedObject(page, &kPinnedSortKey);
+    if (SGRGlassGroupMenuOpen(more) || SGRGlassGroupMenuOpen(existing)) return;
+    SGRMirrorButton *pinned = SGRPinnedTrailing(page, &kPinnedSortKey, button, hasMore ? 1 : 0, glyph);
     pinned.accessibilityIdentifier = @"Vitrine.PlaylistSort";
     pinned.accessibilityLabel = button.superview.accessibilityLabel ?: button.accessibilityLabel ?: NSLocalizedString(@"Sort", nil);
+    UIView *holder = objc_getAssociatedObject(page, &kPinnedGroupHolderKey);
+    BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden;
+    if (!grouped) {
+        pinned.sharedGlass = NO;
+        more.sharedGlass = NO;
+        if (holder) SGRGlassGroupPillInside(holder, @[], &kPinnedGroupGlassKey, CGSizeZero);
+        return;
+    }
+    CGFloat side = SGRGlassCircleSize;
+    // Two independent hit targets, side by side, on one continuous pane.
+    pinned.center = CGPointMake(more.center.x - side, more.center.y);
+    if (!holder) {
+        holder = [UIView new];
+        holder.userInteractionEnabled = NO;
+        holder.accessibilityElementsHidden = YES;
+        holder.accessibilityIdentifier = @"Vitrine.PlaylistTrailingGroup";
+        objc_setAssociatedObject(page, &kPinnedGroupHolderKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect frame = CGRectMake(more.center.x - side * 1.5, more.center.y - side / 2, 2 * side, side);
+    if (!CGRectEqualToRect(holder.frame, frame)) holder.frame = frame;
+    // Keep the material above the artwork and native header but beneath both buttons.
+    // They stay siblings: SGRPinnedMoreNoteTap and the menu anchor rely on that.
+    UIView *lower = [page.subviews indexOfObjectIdenticalTo:more] < [page.subviews indexOfObjectIdenticalTo:pinned] ? more : pinned;
+    NSUInteger index = [page.subviews indexOfObjectIdenticalTo:lower];
+    if (holder.superview != page || index == 0 || [page.subviews indexOfObjectIdenticalTo:holder] != index - 1)
+        [page insertSubview:holder belowSubview:lower];
+    pinned.sharedGlass = YES;
+    more.sharedGlass = YES;
+    UIView *pane = SGRGlassGroupPillInside(holder, @[pinned, more], &kPinnedGroupGlassKey, frame.size);
+    SGRDarkenGlass(pane, &kPinnedGroupDimKey, side / 2, SGRBarDim);
 }
 
-void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, BOOL hasMore) {
+void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton) {
     if (!page) return;
     SGRPlaylistTakeSort(page, headerButton);
-    NSUInteger slot = hasMore ? 1 : 0;
-    objc_setAssociatedObject(page, &kPinnedSortSlotKey, @(slot), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(page, &kPinnedSortSlotKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(page, &kPinnedMoreForSortKey, moreButton, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *toolbar = objc_getAssociatedObject(page, &kToolbarKey);
     UIView *button = headerButton ?: objc_getAssociatedObject(toolbar, &kCurationSortKey);
-    if (button || objc_getAssociatedObject(page, &kPinnedSortKey)) placeSort(page, slot, button);
+    if (button || objc_getAssociatedObject(page, &kPinnedSortKey)) placeSort(page, (SGRMirrorButton *)moreButton, button);
 }
 
 // The cell that carries the curation row, as it lays out. Held from the page rather than from the cell: the
@@ -164,7 +198,7 @@ void SGRPlaylistTakeCuration(UIView *cell) {
     objc_setAssociatedObject(toolbar, &kCurationSortKey, sort, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSNumber *slot = objc_getAssociatedObject(page, &kPinnedSortSlotKey);
     UIView *button = objc_getAssociatedObject(page, &kSortKey) ?: sort;
-    if (slot && button) placeSort(page, slot.unsignedIntegerValue, button);
+    if (slot && button) placeSort(page, objc_getAssociatedObject(page, &kPinnedMoreForSortKey), button);
     static BOOL logged;
     if (!logged) {
         logged = YES;

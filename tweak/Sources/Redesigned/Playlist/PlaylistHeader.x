@@ -598,7 +598,7 @@ static void applyToolbar(UIView *headerRoot) {
     if (SGBelowiOS26() && installFindPull(page, input, accessory ?: toolbar ?: field)) {
         UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
         UIView *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
-        SGRPlaylistPlaceSort(page, nativeSort, more && !more.hidden);
+        SGRPlaylistPlaceSort(page, nativeSort, more);
         if (toolbar && [field isDescendantOfView:toolbar]) conceal(toolbar);
         else {
             conceal(field);
