@@ -222,6 +222,24 @@ static void restyleCardContent(UIView *card, BOOL compactGlass) {
     }
 }
 
+// The native duration slot can be a sibling of the painted card. Its 56pt
+// layout stays unchanged when the visible glass is narrowed to 48pt. Measure
+// in the glass host, then convert into the actual duration slot's parent.
+static void alignCompactProgress(UIView *bar, UIView *glass) {
+    if (!bar.window || !glass.superview || glass.bounds.size.height <= 0) return;
+    __block UIView *duration = nil;
+    SGForEachView(bar, ^(UIView *v) {
+        if (!duration && [v.accessibilityIdentifier isEqualToString:@"now-playing-bar-duration"]) duration = v;
+    });
+    if (!duration.superview || duration.bounds.size.height <= 0) return;
+    CGRect target = [duration.superview convertRect:glass.bounds fromView:glass];
+    CGRect frame = duration.frame;
+    // Keep Spotify's horizontal layout; only move its two-point progress line
+    // inside the visible pane, preserving the existing six-point bottom inset.
+    frame.origin.y = CGRectGetMaxY(target) - 6 - CGRectGetHeight(frame);
+    if (!CGRectEqualToRect(duration.frame, frame)) duration.frame = frame;
+}
+
 // The strip's own pane, a strip high less the gaps, on the card's side the strip is on. It is the card's glass,
 // one material with it; the strip's white text reads over a bright page by the fade under the bars (TabBar.x). It is measured from
 // the card's settled frame and the strip's height, not from the strip's frame: Spotify animates the strip
@@ -729,6 +747,7 @@ static void styleNowPlayingBar(UIViewController *container) {
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
+    if (compactGlass) alignCompactProgress(bar, glass);
     SGShapeGlass(glass, radius, compactGlass);
     if (SGRLegacyTabBarOn()) glass.layer.cornerCurve = compactGlass || SGUseLegacyGlass() ? kCACornerCurveCircular : kCACornerCurveContinuous;
     // Dimmed as the tab bar's glass is, so the card's text and buttons stand out over a bright page (below iOS 26).
