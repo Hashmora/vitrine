@@ -588,14 +588,22 @@ static void applyToolbar(UIView *headerRoot) {
     // field alone, straight in the header.
     UIView *toolbar = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.Content", &kToolbarKey);
     UIView *field = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
-    UIView *sort = toolbar ? SGRFindByIdentifier(toolbar, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey) : nil;
+    if (!field && toolbar) field = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.SearchField", NULL);
+    UIView *sort = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey);
     static char kAccessoryKey;
     UIView *accessory = SGBelowiOS26() ? SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey) : nil;
-    if (toolbar && accessory && installFindPull(page, field, accessory)) {
+    // Some playlist headers have a wrapper around the text field, or no accessory identifier at all.
+    // Only retire the old search UI after the replacement has a real native field and list to act on.
+    UIView *input = [field isKindOfClass:UITextField.class] ? field : firstOfClass(field, UITextField.class);
+    if (SGBelowiOS26() && installFindPull(page, input, accessory ?: toolbar ?: field)) {
         UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
         UIView *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
         SGRPlaylistPlaceSort(page, nativeSort, more && !more.hidden);
-        conceal(toolbar);
+        if (toolbar && [field isDescendantOfView:toolbar]) conceal(toolbar);
+        else {
+            conceal(field);
+            if (nativeSort) conceal(sort);
+        }
         return;
     }
     if (SGBelowiOS26()) {
@@ -725,7 +733,7 @@ static void applyHeader(UIView *layout) {
     UIView *fullbleed = fullbleedIn(layout);
     UIView *cover = SGRFindByIdentifier(layout, @"Components.Header.UI.ArtworkImage", &kCoverKey) ?: fullbleed;
     UIView *block = blockIn(layout, cover, fullbleed);
-    if (!block) return;
+    if (!block) { applyToolbar(headerRoot); return; }
 
     UIView *plane = applyBackground(layout);
     applyScrims(headerRoot);
