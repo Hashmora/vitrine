@@ -245,10 +245,12 @@ void SGRComposeTabBar(UIView *tabBar) {
     // Tabs of Spotify's the list does not name — or named before Spotify had built them — keep
     // Spotify's own place, at the end, shown.
     for (NSString *ident in sg_stockOrder) {
+        if (!layoutRank[ident]) layoutRank[ident] = @(layoutRank.count);
         UIView *item = stockViews[ident];
         if (!item || [wanted containsObject:item] || [splitStock containsObject:ident]) continue;
         item.hidden = NO;
         [wanted addObject:item];
+        [itemRank setObject:layoutRank[ident] forKey:item];
     }
     // The split tabs, from their own list: the mod's own are separate from the bar's, Spotify's are shown.
     NSMutableSet<NSString *> *placedApart = [NSMutableSet set];

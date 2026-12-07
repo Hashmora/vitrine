@@ -2125,7 +2125,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
     CGRect quietCircle = compactLead;
     if (searchMode) sg_trailFrame = CGRectMake(CGRectGetMaxX(compactLead) + 12, circleY,
-        MAX(0, CGRectGetWidth(host.bounds) - compactMargin - CGRectGetMaxX(compactLead) - 12), side);
+        SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), compactMargin, side, 12), side);
     else if (!trailSource) sg_trailFrame = CGRectZero;
     else if (compact) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else sg_trailFrame = apartFrame;
@@ -2192,7 +2192,8 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         UIColor *leadTint = !trailSelected && leadItem == bar.selectedItem ? openTabColor() : UIColor.whiteColor;
         if (![lead.glyph.tintColor isEqual:leadTint]) lead.glyph.tintColor = leadTint;
         lead.item = leadItem;
-        lead.accessibilityLabel = labelIn(sourceForItem(bar, leadItem)).text;
+        UIView *labelSource = sourceForItem(bar, leadItem);
+        lead.accessibilityLabel = labelSource ? labelIn(labelSource).text : nil;
         if (!lead.onTap) {
             __weak SGRLegacyCircle *weakLead = lead;
             // As the Music app's circle and TabBar.x's do: a tap on the minimized bar's tab brings the whole bar back and
@@ -2421,7 +2422,7 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
         right = CGRectGetMaxX(whole) - kNavGlassMargin;
     }
     CGFloat side = CGRectGetHeight(lead);
-    CGRect slot = CGRectMake(left, CGRectGetMidY(lead) - side / 2, right - left, side);
+    CGRect slot = CGRectMake(left, SGRTabCenteredOrigin(CGRectGetMidY(lead), side), right - left, side);
     // A bar Spotify has slid away for a page takes the slot off the screen with it.
     CGRect inWindow = [host convertRect:slot toView:nil];
     if (slot.size.width < 100 || CGRectGetMaxY(inWindow) > CGRectGetMaxY(bar.window.bounds)) return CGRectNull;

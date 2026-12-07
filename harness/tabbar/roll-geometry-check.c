@@ -7,6 +7,20 @@ int main(void) {
     assert(fabs(SGRTabPinnedThreeSlotWidth(290)-100.6666666667)<1e-8);
     assert(fabs(SGRTabPinnedThreeSlotCenter(290,0)-54.3333333333)<1e-8);
     assert(fabs(SGRTabPinnedThreeSlotCenter(290,2)-235.6666666667)<1e-8);
+    assert(fabs(SGRTabSearchFieldWidth(402, 28, 48, 12)-286)<1e-8);
+    unsigned rows = 0;
+    for (int host = 320; host <= 500; ++host) {
+        for (int track = 40; track <= 80; ++track) {
+            double rowTop = 798, hostY = 720, mid = track / 2.0;
+            double shift = SGRTabSearchPlayerShift(rowTop, 8, 48, hostY, mid);
+            double bottom = hostY + mid + shift + 24;
+            assert(fabs(rowTop-bottom-8)<1e-8);
+            assert(fabs(SGRTabCenteredOrigin(mid, 48)+24-mid)<1e-8);
+            assert(fabs(28+48+12+SGRTabSearchFieldWidth(host, 28, 48, 12)+28-host)<1e-8);
+            ++rows;
+        }
+    }
+    printf("compact/search geometry: %u configurations passed\n", rows);
     unsigned n = 0;
     for (int host = 320; host <= 500; ++host) {
         for (int count = 2; count <= 8; ++count) {
