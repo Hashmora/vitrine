@@ -225,7 +225,6 @@ typedef NS_ENUM(NSInteger, SGRSplitSection) {
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    if (section == SGRNavbarSectionGroupShort && !SGRLegacyTabBarOn()) return CGFLOAT_MIN;
     return [self headerFor:section] ? SGSectionHeaderHeight() : SGSectionGap;
 }
 
