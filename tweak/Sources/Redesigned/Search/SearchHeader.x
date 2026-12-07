@@ -120,12 +120,79 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 28;
 @end
 
 static SGRLegacySearchDock *sg_dock;
-static char kDockFailedKey;
+static char kDockFailedKey, kHeaderLeaving;
 static __weak UIWindow *sg_originWindow;
 static CGRect sg_originFrame;
 static NSTimeInterval sg_originTime;
 static CGRect sg_keyboardScreenFrame;
 static BOOL sg_keyboardFrameKnown;
+
+// The header may appear before it has a window and before the dock is
+// eligible to attach. Suppress only the source row of an explicit Browse
+// -> Focused transition, never the controller or its filter chips.
+static __weak UIView *sg_stagedRow;
+static __weak UIView *sg_stageAttemptedRow;
+static __weak UIViewController *sg_stagedHeader;
+static float sg_stagedOpacity;
+static NSUInteger sg_stageGeneration;
+static BOOL sg_docking;
+
+static void setRowOpacity(UIView *row, float opacity) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    row.layer.opacity = opacity;
+    [CATransaction commit];
+}
+
+static void releaseStagedRow(UIViewController *header) {
+    if (header && header != sg_stagedHeader) return;
+    UIView *row = sg_stagedRow;
+    sg_stagedRow = nil;
+    sg_stagedHeader = nil;
+    ++sg_stageGeneration;
+    if (row && row.layer.opacity == 0) setRowOpacity(row, sg_stagedOpacity);
+}
+
+static void stageNativeRow(UIViewController *header, UIView *row) {
+    if (!row || row == sg_dock.nativeRow || !SGRLegacyTabBarOn() ||
+        header.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact ||
+        [objc_getAssociatedObject(header, &kHeaderLeaving) boolValue] ||
+        [objc_getAssociatedObject(header, &kDockFailedKey) boolValue] ||
+        !sg_originWindow || CACurrentMediaTime() - sg_originTime >= 2 ||
+        (row.window && row.window != sg_originWindow) ||
+        ![row isDescendantOfView:header.viewIfLoaded]) return;
+    if (sg_stagedRow == row) {
+        if (row.layer.opacity != 0) setRowOpacity(row, 0);
+        return;
+    }
+    if (sg_stageAttemptedRow == row || row.hidden || row.layer.opacity <= 0.01) return;
+    releaseStagedRow(nil);
+    sg_stageAttemptedRow = row;
+    sg_stagedRow = row;
+    sg_stagedHeader = header;
+    sg_stagedOpacity = row.layer.opacity;
+    setRowOpacity(row, 0);
+    NSUInteger generation = sg_stageGeneration;
+    // Fail open if Spotify never supplies a usable native row. Do not
+    // restart the timeout on each layout pass or leave the search unusable.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation == sg_stageGeneration) {
+            SGLog(@"legacy search: native header staging timed out; restoring row");
+            releaseStagedRow(nil);
+        }
+    });
+}
+
+static UIViewController *headerForNativeRow(UIView *row) {
+    for (UIResponder *responder = row.nextResponder; responder; responder = responder.nextResponder) {
+        if (![responder isKindOfClass:UIViewController.class]) continue;
+        UIViewController *controller = (UIViewController *)responder;
+        if ([NSStringFromClass(controller.class) containsString:@"Search_FeatureImpl"] &&
+            [NSStringFromClass(controller.class) containsString:@"HeaderViewController"] &&
+            [row isDescendantOfView:controller.viewIfLoaded]) return controller;
+    }
+    return nil;
+}
 
 // A zero keyboard layout guide is valid with a hardware keyboard in the
 // simulator. Never constrain to its top unconditionally. Use the safe area
@@ -172,6 +239,8 @@ static void keyboardChanged(NSNotification *note) {
 BOOL SGRLegacySearchInputActive(void) { return sg_dock.ready && sg_dock.window != nil; }
 
 void SGRLegacyBeginSearchInputTransition(UIView *source) {
+    releaseStagedRow(nil);
+    sg_stageAttemptedRow = nil;
     sg_originWindow = source.window;
     sg_originFrame = [source convertRect:source.bounds toView:source.window];
     sg_originTime = CACurrentMediaTime();
@@ -474,6 +543,9 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         [NSLayoutConstraint deactivateConstraints:constraints];
         sg_dock = dock;
         [dock addSubview:row];
+        // Reveal only after reparenting, in the same main-thread pass.
+        // The visibility check below must see the real native opacity.
+        releaseStagedRow(header);
         row.translatesAutoresizingMaskIntoConstraints = YES;
         row.autoresizingMask = UIViewAutoresizingNone;
         [window layoutIfNeeded];
@@ -522,14 +594,31 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
     return YES;
 }
 
+static BOOL tryDockSearch(UIViewController *header, UIView *row) {
+    if (sg_docking || [objc_getAssociatedObject(header, &kHeaderLeaving) boolValue]) return NO;
+    sg_docking = YES;
+    BOOL docked = dockSearch(header, row);
+    sg_docking = NO;
+    if ([objc_getAssociatedObject(header, &kDockFailedKey) boolValue]) releaseStagedRow(header);
+    return docked;
+}
+
+static void stageHeaderRow(UIViewController *header) {
+    UIView *root = header.viewIfLoaded;
+    if (!root || sg_docking) return;
+    stageNativeRow(header, SGRFindByIdentifier(root, @"SearchBarSearch", &kContainerKey));
+}
+
 static void dress(UIViewController *controller) {
+    if (sg_docking) return;
     UIView *root = controller.viewIfLoaded;
     if (!root || root.bounds.size.width < 1) return;
     if (sgr_searchHeaderRoot != root) sgr_searchHeaderRoot = root;
     if (root.layer.backgroundColor) root.layer.backgroundColor = NULL;
 
     UIView *container = SGRFindByIdentifier(root, @"SearchBarSearch", &kContainerKey);
-    if (dockSearch(controller, container)) return;
+    stageNativeRow(controller, container);
+    if (tryDockSearch(controller, container)) return;
     UIView *fill = dressField(container);
 
     static BOOL logged;
@@ -550,14 +639,18 @@ static BOOL inSearchPage(UIView *container) {
 
 // Explicit appearance lifecycle avoids a delayed layout pass re-hosting a
 // departing header after Cancel. Results reuse the same header instance.
-static char kHeaderLeaving;
 %group SGRSearchHeaderLifecycle
 %hook _TtC18Search_FeatureImpl20HeaderViewController
 - (void)viewWillAppear:(BOOL)animated {
-    %orig;
     objc_setAssociatedObject(self, &kHeaderLeaving, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self, &kDockFailedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    stageHeaderRow((UIViewController *)self);
+    %orig;
     dress((UIViewController *)self);
+}
+- (void)viewWillLayoutSubviews {
+    stageHeaderRow((UIViewController *)self);
+    %orig;
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
@@ -569,11 +662,13 @@ static char kHeaderLeaving;
 }
 - (void)viewWillDisappear:(BOOL)animated {
     objc_setAssociatedObject(self, &kHeaderLeaving, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    releaseStagedRow((UIViewController *)self);
     undockSearch((UIViewController *)self, animated);
     %orig;
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
+    releaseStagedRow((UIViewController *)self);
     undockSearch((UIViewController *)self, NO);
 }
 %end
@@ -610,7 +705,16 @@ static char kHeaderLeaving;
     if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");
     SGRPassView(container, ^(UIView *v) {
         if (v == sg_dock.nativeRow) { if (!sg_dock.layingOut) [sg_dock setNeedsLayout]; }
-        else if (v.window && inSearchPage(v)) dressField(v);
+        else if (v.window && inSearchPage(v)) {
+            UIViewController *header = headerForNativeRow(v);
+            if (header && !sg_dock && !sg_docking &&
+                [v.accessibilityIdentifier isEqualToString:@"SearchBarSearch"] &&
+                ![objc_getAssociatedObject(header, &kHeaderLeaving) boolValue]) {
+                stageNativeRow(header, v);
+                if (tryDockSearch(header, v)) return;
+            }
+            if (!sg_docking) dressField(v);
+        }
     });
     // The list switches independently of the header (recents, autocomplete,
     // submitted results). Reconcile insets on the owning controller's passes.
