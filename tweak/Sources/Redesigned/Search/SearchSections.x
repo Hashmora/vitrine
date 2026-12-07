@@ -37,7 +37,7 @@ static const NSInteger kGapItems = 24;
 
 static char kCollapsedKey;
 
-static CGFloat sg_gap;
+static CGFloat sg_gap, sg_headerGap;
 // Collapses and expansions so far, so a layout pass of the page measures again after one.
 static NSUInteger sg_changes;
 static __weak UICollectionView *sg_list;
@@ -71,7 +71,7 @@ static NSString *describe(UIView *root) {
 }
 
 static void shift(UICollectionViewCell *cell) {
-    CGAffineTransform moved = CGAffineTransformMakeTranslation(0, -sg_gap);
+    CGAffineTransform moved = CGAffineTransformMakeTranslation(0, -(sg_gap + sg_headerGap));
     if (!CGAffineTransformEqualToTransform(cell.transform, moved)) cell.transform = moved;
 }
 
@@ -94,6 +94,17 @@ static void expand(UICollectionViewCell *cell) {
     content.hidden = NO;
     cell.clipsToBounds = NO;
     cell.accessibilityElementsHidden = NO;
+}
+
+// Separate the collapsed sections from the hosted search row: the latter
+// is not a collection cell and cannot be measured by measure(). Keep
+// Spotify's contentInset (its header tracks it) and reuse the cell shift.
+void SGRSearchSetHostedHeaderGap(UICollectionView *list, CGFloat height) {
+    if (!list || sg_headerGap == height) return;
+    sg_headerGap = height;
+    for (UIView *sub in list.subviews) {
+        if ([sub isKindOfClass:UICollectionViewCell.class] && isBrowseCell(((UICollectionViewCell *)sub).contentView)) shift((UICollectionViewCell *)sub);
+    }
 }
 
 // The top of the first item with a height, when every item above it has none; 0 when the list starts with one.
@@ -189,7 +200,7 @@ static void measureSoon(void) {
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
     NSNumber *natural = objc_getAssociatedObject(cell, &kCollapsedKey);
     if (natural) collapse(cell, natural.doubleValue);
-    if (sg_gap > 0 && isBrowseCell(cell.contentView)) shift(cell);
+    if (isBrowseCell(cell.contentView)) shift(cell);
 }
 
 - (void)prepareForReuse {

@@ -1845,7 +1845,7 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
     [self bringSubviewToFront:_icon];
     [self bringSubviewToFront:_prompt];
     CGFloat height = CGRectGetHeight(self.bounds), width = CGRectGetWidth(self.bounds);
-    _icon.frame = CGRectMake(14, (height - 20)/2, 20, 20);
+    _icon.frame = CGRectMake(width < 100 ? (width-20)/2 : 14, (height - 20)/2, 20, 20);
     _prompt.frame = CGRectMake(42, 0, MAX(0, width - 58), height);
 }
 - (void)openSearch {
@@ -1901,7 +1901,7 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
     self.userInteractionEnabled = YES;
     self.alpha = 1;
     if (!CGRectEqualToRect(self.frame, frame)) self.frame = frame;
-    _prompt.alpha = 1;
+    _prompt.alpha = CGRectGetWidth(frame) >= 100 ? 1 : 0;
     [self setNeedsLayout];
     [self layoutIfNeeded];
 }
@@ -2121,17 +2121,19 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     CGFloat side = compact ? MIN(kNavCompactCircleSide, platter.size.height)
                            : MIN(CGRectIsNull(card) ? kNavCircleSide : card.size.height, platter.size.height);
     CGFloat circleY = platter.origin.y + (platter.size.height - side) / 2;
-    CGFloat compactMargin = searchMode ? 28 : (compact ? 21 : kNavGlassMargin);
+    BOOL wideSearch = searchMode && !sg_minimized;
+    CGFloat compactMargin = wideSearch ? 28 : (compact ? 21 : kNavGlassMargin);
     sg_leadFrame = CGRectMake(compactMargin, circleY, side, side);
     // The disappearing control is still the compact control, not the
     // expanded split-tab geometry. In particular its center must not jump
     // toward the screen edge before the capsule starts opening.
     CGFloat leadSide = MIN(kNavCompactCircleSide, platter.size.height);
-    CGRect compactLead = CGRectMake(searchMode ? 28 : 21,
+    CGRect compactLead = CGRectMake(wideSearch ? 28 : 21,
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
     CGRect quietCircle = compactLead;
-    if (searchMode) sg_trailFrame = CGRectMake(CGRectGetMaxX(compactLead) + 12, circleY,
+    if (wideSearch) sg_trailFrame = CGRectMake(CGRectGetMaxX(compactLead) + 12, circleY,
         SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), compactMargin, side, 12), side);
+    else if (searchMode && sg_minimized) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else if (!trailSource) sg_trailFrame = CGRectZero;
     else if (compact) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else sg_trailFrame = apartFrame;
@@ -2205,15 +2207,15 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
             // As the Music app's circle and TabBar.x's do: a tap on the minimized bar's tab brings the whole bar back and
             // opens nothing (passed on, the tap would take Spotify's stack to its root).
             lead.onTap = ^{
+                if (sg_minimized) {
+                    SGRSetTabBarMinimized(NO, YES);
+                    return;
+                }
                 if (sg_searchMode) {
                     UIView *stock = weakStock;
                     SGRLegacyTabBar *legacy = stock ? objc_getAssociatedObject(stock, &kBarKey) : nil;
                     if (weakLead.item && !legacy.folded && weakLead.item == legacy.apartItem) [legacy tapApart];
                     else tapItem(stock, weakLead.item);
-                    return;
-                }
-                if (sg_minimized) {
-                    SGRSetTabBarMinimized(NO, YES);
                     return;
                 }
                 tapItem(weakStock, weakLead.item);
@@ -2252,7 +2254,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     if (enteringSearch && wasCompact && trailSource == bar.searchSource && trail && !CGRectIsEmpty(trail.bounds))
         collapsed = [trail convertRect:trail.bounds toView:host];
     [searchPill updateSource:searchMode && !inputActive ? browseField : nil frame:sg_trailFrame from:inputActive ? CGRectZero : collapsed];
-    SGRLegacySetBrowseSearchHosted(searchMode && searchPill.superview == host && CGRectGetWidth(sg_trailFrame) >= 100 ? browseField : nil);
+    SGRLegacySetBrowseSearchHosted(searchMode && !inputActive && searchPill.superview == host && CGRectGetWidth(sg_trailFrame) >= 40 ? browseField : nil);
     if (searchMode) [host bringSubviewToFront:searchPill];
 
     // The full bar rolls out of the leading circle and back into it: the capsule's glass and film show the whole way, cut by a
@@ -2376,7 +2378,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
 
 static void setMinimized(BOOL minimized, BOOL animated) {
     UIView *stockBar = sg_stockBar;
-    if (minimized == sg_minimized || (minimized && sg_searchMode)) return;
+    if (minimized == sg_minimized || (minimized && SGRLegacySearchInputActive())) return;
     // Spotify's regular width bar is not this bar's row of tabs; it stays as it is. One tab has nothing to
     // shrink to.
     if (minimized && (!stockBar.window || stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact || tabItems(stockBar).count < 2)) return;
@@ -2404,7 +2406,7 @@ static void setMinimized(BOOL minimized, BOOL animated) {
         animations:apply completion:nil];
 }
 
-BOOL SGRLegacyTabBarSearchMode(void) { return sg_searchMode; }
+BOOL SGRLegacyTabBarSearchMode(void) { return sg_searchMode && !sg_minimized; }
 
 BOOL SGRLegacyTabBarMinimized(void) {
     return sg_minimized;
@@ -2420,7 +2422,7 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
     UIView *stockBar = sg_stockBar;
     UIView *barHost = stockBar ? objc_getAssociatedObject(stockBar, &kHostKey) : nil;
     UIView *bar = stockBar ? objc_getAssociatedObject(stockBar, &kBarKey) : nil;
-    if (!sg_minimized || sg_searchMode || !host || !barHost || !bar.window || stockBar.hidden || stockBar.alpha < 0.01 || CGRectIsEmpty(sg_leadFrame)) return CGRectNull;
+    if (!sg_minimized || !host || !barHost || !bar.window || stockBar.hidden || stockBar.alpha < 0.01 || CGRectIsEmpty(sg_leadFrame)) return CGRectNull;
     // The circles' places, not what is on screen mid-spring.
     CGRect lead = [barHost convertRect:sg_leadFrame toView:host];
     CGFloat left = CGRectGetMaxX(lead) + SGRGrid;
@@ -2680,7 +2682,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     UIView *browse = allSources.count >= 2 && active && active == bar.searchSource && !bar.awaitingCreateClose ? SGRLegacyBrowseSearchField() : nil;
     BOOL inputActive = SGRLegacySearchInputActive();
     sg_searchMode = inputActive || (browse && stockBar.window && browse.window == stockBar.window && !stockBar.hidden && stockBar.alpha > 0.01);
-    if (sg_searchMode) sg_minimized = NO;
+    if (inputActive) sg_minimized = NO;
     // Glyphs of the selected and the other items are painted by paintGlyphs, from the bar's own layout.
     paintGlyphs(bar);
     // An icon view Spotify has not built yet is retried (40 times at most), counted per stock bar.

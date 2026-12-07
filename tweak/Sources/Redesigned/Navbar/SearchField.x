@@ -39,12 +39,25 @@ UIView *SGRLegacyBrowseSearchField(void) {
     return field;
 }
 
+BOOL SGRLegacyBrowseSearchIsHosted(UIView *field) { return field && field == sg_hostedBrowseField; }
+
+static void invalidateBrowseLayout(UIView *field) {
+    for (UIResponder *r = field; r; r = r.nextResponder) {
+        if ([r isKindOfClass:UIViewController.class]) {
+            [((UIViewController *)r).viewIfLoaded setNeedsLayout];
+            break;
+        }
+    }
+}
+
 void SGRLegacySetBrowseSearchHosted(UIView *field) {
     UIView *old = sg_hostedBrowseField;
     if (old != field) {
         if (old && old.alpha == 0) old.alpha = sg_browseOriginalAlpha;
         sg_hostedBrowseField = field;
         sg_browseOriginalAlpha = field.alpha;
+        invalidateBrowseLayout(old);
+        invalidateBrowseLayout(field);
     }
     if (field && field.alpha != 0) field.alpha = 0;
 }

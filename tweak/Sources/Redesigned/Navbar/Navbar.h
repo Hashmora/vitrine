@@ -79,6 +79,7 @@ BOOL SGRLegacyTabBarSearchMode(void);
 // bottom proxy only while that exact button is live; taps still go to Spotify.
 UIView *SGRLegacyBrowseSearchField(void);
 void SGRLegacySetBrowseSearchHosted(UIView *field);
+BOOL SGRLegacyBrowseSearchIsHosted(UIView *field);
 // Browse visibility can change without changing its UIView or the selected tab.
 void SGRLegacyRefreshSearchPresentation(void);
 BOOL SGRLegacySearchInputActive(void);

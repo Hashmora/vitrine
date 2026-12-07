@@ -277,7 +277,21 @@ static void layoutHeader(UIStackView *row) {
         SGRFollowOffset(sg_list, &kFollowerKey, ^(UIScrollView *scroll) { followScroll(scroll); });
         followScroll(sg_list);
     }
+    // The invisible native Browse button retains a 48pt slot and 12pt
+    // inter-row spacing in the measured header. Derive both from layout,
+    // and only compensate while our bottom proxy actually owns the field.
+    UIView *field = SGRLegacyTabBarOn() ? findOutsideList(view, @"SearchHeaderFind.SearchBar") : nil;
+    CGFloat hostedGap = 0;
+    if (SGRLegacyBrowseSearchIsHosted(field)) {
+        UIView *slot = field.superview;
+        UIView *toolbar = sg_row;
+        while (toolbar.superview && toolbar.superview != slot.superview) toolbar = toolbar.superview;
+        if (slot.superview && toolbar.superview == slot.superview) {
+            hostedGap = CGRectGetHeight(slot.frame) + MAX(0, CGRectGetMinY(slot.frame) - CGRectGetMaxY(toolbar.frame));
+        } else hostedGap = CGRectGetHeight(field.bounds);
+    }
     SGRSearchCloseGap(sg_list);
+    SGRSearchSetHostedHeaderGap(sg_list, hostedGap);
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
