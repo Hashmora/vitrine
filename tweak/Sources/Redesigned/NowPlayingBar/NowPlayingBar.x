@@ -490,20 +490,6 @@ static BOOL edgesTo(UIView *bar, CGRect r, CGPoint origin) {
 
 static void placeInline(UIViewController *container) {
     UIView *view = container.view;
-    static __weak UIView *inputHidden;
-    static CGFloat inputPreviousAlpha;
-    BOOL input = SGRLegacyTabBarOn() && SGRLegacySearchInputActive();
-    if (input) {
-        if (inputHidden != view) {
-            if (inputHidden && inputHidden.alpha == 0) inputHidden.alpha = inputPreviousAlpha;
-            inputHidden = view;
-            inputPreviousAlpha = view.alpha;
-        }
-        view.alpha = 0;
-    } else if (inputHidden) {
-        if (inputHidden.alpha == 0) inputHidden.alpha = inputPreviousAlpha;
-        inputHidden = nil;
-    }
     UIView *bar = container.childViewControllers.firstObject.viewIfLoaded;
     CGRect track = CGRectIsNull(sg_trackFrame) ? bar.frame : sg_trackFrame;
     // A hat is a row of its own (the Jam's is 44pt); a few points between card and bar are not one.
@@ -810,7 +796,6 @@ void SGRNowPlayingBarRestoreLegacyCard(void) {
 // Only the container's view moves to the row, by a transform; Spotify's layout view above it stays at the
 // bar's old place and took every touch there (#70), so a touch on nothing of the moved bar's goes through.
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    if (SGRLegacySearchInputActive()) return nil;
     UIView *hit = %orig;
     UIView *moved = sg_inline ?: sg_searchShift;
     if (![moved isDescendantOfView:(UIView *)self] || (hit && [hit isDescendantOfView:moved])) return hit;

@@ -99,6 +99,8 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 28;
 
 @interface SGRLegacySearchDock : UIView
 @property(nonatomic, weak) UIViewController *header;
+@property(nonatomic, weak) UIView *page;
+@property(nonatomic) BOOL ready;
 @property(nonatomic, weak) UIView *originalParent;
 @property(nonatomic, strong) UIView *nativeRow;
 @property(nonatomic, strong) NSArray<NSLayoutConstraint *> *originalConstraints, *dockConstraints;
@@ -107,7 +109,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 28;
 @property(nonatomic) BOOL originalTranslates;
 @property(nonatomic) UIViewAutoresizing originalAutoresizing;
 @property(nonatomic, strong) UIView *fieldBacking, *cancelBacking;
-@property(nonatomic, strong) UIImageView *cancelGlyph;
+@property(nonatomic, strong) UIButton *closeButton;
 @property(nonatomic, weak) UIView *filterRow;
 @property(nonatomic) CGAffineTransform filterTransform;
 @property(nonatomic, weak) UIScrollView *list;
@@ -117,11 +119,12 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 28;
 @end
 
 static SGRLegacySearchDock *sg_dock;
+static char kDockFailedKey;
 static __weak UIWindow *sg_originWindow;
 static CGRect sg_originFrame;
 static NSTimeInterval sg_originTime;
 
-BOOL SGRLegacySearchInputActive(void) { return sg_dock != nil && sg_dock.window != nil; }
+BOOL SGRLegacySearchInputActive(void) { return sg_dock.ready && sg_dock.window != nil; }
 
 void SGRLegacyBeginSearchInputTransition(UIView *source) {
     sg_originWindow = source.window;
@@ -184,7 +187,7 @@ static UIScrollView *searchListIn(UIView *root) {
 }
 
 static void adjustDockList(SGRLegacySearchDock *dock) {
-    UIView *page = dock.superview;
+    UIView *page = dock.page;
     if (!page || !dock.window) return;
     UIScrollView *list = searchListIn(page);
     BOOL listChanged = list != dock.list;
@@ -226,7 +229,15 @@ static void undockSearch(UIViewController *header, BOOL animate);
 - (void)layoutSubviews {
     [super layoutSubviews];
     UIView *row = self.nativeRow;
-    if (!row || row.superview != self || self.layingOut) return;
+    if (!row || self.layingOut) return;
+    if (row.superview != self) {
+        __weak SGRLegacySearchDock *weakDock = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGRLegacySearchDock *dock = weakDock;
+            if (dock && sg_dock == dock && dock.nativeRow.superview != dock) undockSearch(dock.header, NO);
+        });
+        return;
+    }
     self.layingOut = YES;
     // Keep Spotify's text layout at its intrinsic 32pt height. The glass and
     // touch target occupy 48pt; the text and caret are not scaled.
@@ -237,7 +248,21 @@ static void undockSearch(UIViewController *header, BOOL animate);
     [row layoutIfNeeded];
     UIView *fill = fieldFill(row);
     UIView *cancel = namedIn(row, @"SearchBarSearch.CancelButton");
-    if (!fill || !cancel) { self.layingOut = NO; return; }
+    if (!fill || !cancel) {
+        self.layingOut = NO;
+        if (self.ready) {
+            __weak SGRLegacySearchDock *weakDock = self;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGRLegacySearchDock *dock = weakDock;
+                if (dock && sg_dock == dock && (!fieldFill(dock.nativeRow) || !namedIn(dock.nativeRow, @"SearchBarSearch.CancelButton"))) {
+                    objc_setAssociatedObject(dock.header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    undockSearch(dock.header, NO);
+                    [dock.header.viewIfLoaded setNeedsLayout];
+                }
+            });
+        }
+        return;
+    }
     sgr_searchFieldFill = fill;
     fill.backgroundColor = UIColor.clearColor;
     UIView *oldField = objc_getAssociatedObject(fill, &kFieldGlassKey);
@@ -246,7 +271,7 @@ static void undockSearch(UIViewController *header, BOOL animate);
     oldCancel.hidden = YES;
     CGRect f = [fill convertRect:fill.bounds toView:self];
     CGRect c = [cancel convertRect:cancel.bounds toView:self];
-    CGFloat midX = CGRectGetMidX(c);
+    CGFloat midX = MIN(CGRectGetWidth(self.bounds)-kDockHeight/2, MAX(kDockHeight/2, CGRectGetMidX(c)));
     self.fieldBacking.frame = CGRectMake(CGRectGetMinX(f), 0, MAX(1, MIN(CGRectGetWidth(f), midX-kDockHeight/2-kDockGap-CGRectGetMinX(f))), kDockHeight);
     self.cancelBacking.frame = CGRectMake(midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
     dockMaterial(self.fieldBacking, &kDockFieldKey, &kDockFieldDim, &kDockFieldFilm);
@@ -254,10 +279,34 @@ static void undockSearch(UIViewController *header, BOOL animate);
     // Leave the actual Cancel control and its target/action alive. Only its
     // label is replaced visually with the X.
     SGForEachView(cancel, ^(UIView *v) { if ([v isKindOfClass:UILabel.class]) v.alpha = 0; });
-    self.cancelGlyph.frame = CGRectMake(midX-10, (kDockHeight-20)/2, 20, 20);
-    [self bringSubviewToFront:self.cancelGlyph];
+    self.closeButton.frame = self.cancelBacking.frame;
+    self.closeButton.accessibilityLabel = cancel.accessibilityLabel ?: NSLocalizedString(@"Cancel", nil);
+    [self bringSubviewToFront:self.closeButton];
     adjustDockList(self);
     self.layingOut = NO;
+}
+// A real 48pt target sends the original Cancel action. Returning the
+// smaller native button from hitTest used to allow touches outside its
+// own bounds, which UIControl can then reject on touch-up.
+- (void)closeTapped {
+    UIView *native = namedIn(self.nativeRow, @"SearchBarSearch.CancelButton");
+    if ([native isKindOfClass:UIControl.class]) {
+        UIControl *control = (UIControl *)native;
+        UIControlEvents events = control.allControlEvents;
+        if (events & UIControlEventTouchUpInside) [control sendActionsForControlEvents:UIControlEventTouchUpInside];
+        else if (events & UIControlEventPrimaryActionTriggered) [control sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    }
+    // If the original action did not dismiss, make the native Cancel
+    // available again instead of trapping the user behind the overlay.
+    __weak SGRLegacySearchDock *weakDock = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SGRLegacySearchDock *dock = weakDock;
+        if (!dock || sg_dock != dock) return;
+        objc_setAssociatedObject(dock.header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        undockSearch(dock.header, NO);
+        [dock.header.viewIfLoaded setNeedsLayout];
+        SGLog(@"legacy search: Cancel did not dismiss; restored native controls");
+    });
 }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     return [super pointInside:point withEvent:event] || CGRectContainsPoint(self.cancelBacking.frame, point);
@@ -269,8 +318,7 @@ static void undockSearch(UIViewController *header, BOOL animate);
     CGPoint p = [self convertPoint:point toView:row];
     p.y = MAX(1, MIN(row.bounds.size.height-1, p.y));
     if (CGRectContainsPoint(self.cancelBacking.frame, point)) {
-        UIView *cancel = namedIn(row, @"SearchBarSearch.CancelButton");
-        if (cancel) return cancel;
+        return self.closeButton;
     }
     if (CGRectContainsPoint(self.fieldBacking.frame, point)) return [row hitTest:p withEvent:event] ?: namedIn(row, @"SearchBarSearch.TextField");
     return nil;
@@ -319,7 +367,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
 }
 
 static BOOL dockSearch(UIViewController *header, UIView *row) {
-    if (!SGRLegacyTabBarOn() || !header.viewIfLoaded.window) return NO;
+    if (!SGRLegacyTabBarOn() || !header.viewIfLoaded.window || [objc_getAssociatedObject(header, &kDockFailedKey) boolValue]) return NO;
     UIView *root = header.viewIfLoaded;
     UIViewController *owner = header.parentViewController;
     while (owner && ![NSStringFromClass(owner.class) containsString:@"SearchUIContainerViewControllerImpl"]) owner = owner.parentViewController;
@@ -334,6 +382,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         if (!row.superview || !fieldFill(row) || !namedIn(row, @"SearchBarSearch.TextField") || !namedIn(row, @"SearchBarSearch.CancelButton")) return NO;
         dock = [SGRLegacySearchDock new];
         dock.header = header;
+        dock.page = page;
         dock.nativeRow = row;
         dock.originalParent = row.superview;
         dock.originalIndex = [row.superview.subviews indexOfObject:row];
@@ -354,17 +403,30 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         dock.fieldBacking = [UIView new]; dock.fieldBacking.userInteractionEnabled = NO;
         dock.cancelBacking = [UIView new]; dock.cancelBacking.userInteractionEnabled = NO;
         [dock addSubview:dock.fieldBacking]; [dock addSubview:dock.cancelBacking];
-        dock.cancelGlyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"xmark"]];
-        dock.cancelGlyph.tintColor = UIColor.whiteColor;
-        dock.cancelGlyph.contentMode = UIViewContentModeScaleAspectFit;
-        dock.cancelGlyph.userInteractionEnabled = NO;
-        dock.cancelGlyph.accessibilityElementsHidden = YES;
-        [dock addSubview:dock.cancelGlyph];
-        [page addSubview:dock];
+        dock.closeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [dock.closeButton setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+        dock.closeButton.tintColor = UIColor.whiteColor;
+        dock.closeButton.accessibilityIdentifier = @"Vitrine.LegacySearchClose";
+        [dock.closeButton addTarget:dock action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+        [dock addSubview:dock.closeButton];
+        // The Search page is below the tab stack and can clip the field.
+        // Host in its own existing UIWindow, above the tab stack, not a new window.
+        // Seed the frame even if we are inside the window's current layout
+        // pass, so a deferred Auto Layout pass cannot leave a zero-size dock.
+        CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
+        if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+        CGFloat bottomY = CGRectGetMaxY(safe);
         NSLayoutYAxisAnchor *bottom = window.safeAreaLayoutGuide.bottomAnchor;
-        if (@available(iOS 15.0, *)) bottom = window.keyboardLayoutGuide.topAnchor;
-        dock.dockConstraints = @[[dock.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:kDockMargin],
-                                 [dock.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-kDockMargin-4],
+        if (@available(iOS 15.0, *)) {
+            UIKeyboardLayoutGuide *keyboard = window.keyboardLayoutGuide;
+            CGRect keyboardFrame = keyboard.layoutFrame;
+            if (CGRectGetMinY(keyboardFrame) > CGRectGetMinY(safe)) bottomY = MIN(bottomY, CGRectGetMinY(keyboardFrame));
+            bottom = keyboard.topAnchor;
+        }
+        dock.frame = CGRectMake(CGRectGetMinX(safe)+kDockMargin, bottomY-kDockGap-kDockHeight, MAX(0, CGRectGetWidth(safe)-2*kDockMargin), kDockHeight);
+        [window addSubview:dock];
+        dock.dockConstraints = @[[dock.leadingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.leadingAnchor constant:kDockMargin],
+                                 [dock.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-kDockMargin],
                                  [dock.heightAnchor constraintEqualToConstant:kDockHeight],
                                  [dock.bottomAnchor constraintEqualToAnchor:bottom constant:-kDockGap]];
         [NSLayoutConstraint activateConstraints:dock.dockConstraints];
@@ -375,15 +437,27 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         [dock addSubview:row];
         row.translatesAutoresizingMaskIntoConstraints = YES;
         row.autoresizingMask = UIViewAutoresizingNone;
-        [page layoutIfNeeded];
+        [window layoutIfNeeded];
         [dock setNeedsLayout]; [dock layoutIfNeeded];
+        CGRect actual = [dock convertRect:dock.bounds toView:window];
+        if (dock.window != window || CGRectGetWidth(actual) < 100 || CGRectGetHeight(actual) < 40 ||
+            !CGRectIntersectsRect(actual, window.bounds) || CGRectGetWidth(dock.fieldBacking.bounds) < 80 ||
+            CGRectGetWidth(dock.closeButton.bounds) < 40 || row.hidden || row.alpha < 0.01 || row.superview != dock) {
+            // Fail open: keep the original usable field and Cancel on this visit.
+            objc_setAssociatedObject(header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            undockSearch(header, NO);
+            if (hadFocus && !text.isFirstResponder) [text becomeFirstResponder];
+            SGLog(@"legacy search: unusable dock %@; restoring native header", NSStringFromCGRect(actual));
+            return NO;
+        }
+        dock.ready = YES;
         if (hadFocus && !text.isFirstResponder) {
             __weak UIView *weakText = text;
             dispatch_async(dispatch_get_main_queue(), ^{ if (sg_dock == dock && weakText.window == dock.window) [weakText becomeFirstResponder]; });
         }
         if (!SGRReduceMotion() && window == sg_originWindow && CACurrentMediaTime()-sg_originTime < 2 && !CGRectIsEmpty(sg_originFrame)) {
             CGRect target = [dock convertRect:dock.bounds toView:window];
-            [UIView performWithoutAnimation:^{ dock.transform = CGAffineTransformMakeTranslation(CGRectGetMidX(sg_originFrame)-CGRectGetMidX(target), CGRectGetMidY(sg_originFrame)-CGRectGetMidY(target)); dock.alpha = 0.3; }];
+            [UIView performWithoutAnimation:^{ dock.transform = CGAffineTransformMakeTranslation(CGRectGetMidX(sg_originFrame)-CGRectGetMidX(target), CGRectGetMidY(sg_originFrame)-CGRectGetMidY(target)); }];
             [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.95 initialSpringVelocity:0
                 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                 animations:^{ dock.transform = CGAffineTransformIdentity; dock.alpha = 1; } completion:nil];
@@ -404,7 +478,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         CGAffineTransform moved = CGAffineTransformTranslate(dock.filterTransform, 0, -MAX(0, dock.topRoom-8));
         if (!CGAffineTransformEqualToTransform(wrapper.transform, moved)) wrapper.transform = moved;
     }
-    if (page.subviews.lastObject != dock) [page bringSubviewToFront:dock];
+    if (window.subviews.lastObject != dock) [window bringSubviewToFront:dock];
     [dock setNeedsLayout];
     return YES;
 }
@@ -443,6 +517,7 @@ static char kHeaderLeaving;
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     objc_setAssociatedObject(self, &kHeaderLeaving, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &kDockFailedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     dress((UIViewController *)self);
 }
 - (void)viewDidAppear:(BOOL)animated {
@@ -471,7 +546,7 @@ static char kHeaderLeaving;
 %hook UIView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = %orig;
-    if (sg_dock && (UIView *)self == sg_dock.header.viewIfLoaded) {
+    if (sg_dock.ready && (UIView *)self == sg_dock.header.viewIfLoaded) {
         UIView *filters = sg_dock.filterRow;
         return filters && hit && (hit == filters || [hit isDescendantOfView:filters]) ? hit : nil;
     }
@@ -497,6 +572,6 @@ static char kHeaderLeaving;
     // The list switches independently of the header (recents, autocomplete,
     // submitted results). Reconcile insets on the owning controller's passes.
     SGRPassSwiftController(@"Search_FeatureImpl", @"SearchViewSwitcherViewController", ^(UIViewController *c) {
-        if (sg_dock.window && [c.viewIfLoaded isDescendantOfView:sg_dock.superview]) [sg_dock setNeedsLayout];
+        if (sg_dock.window && [c.viewIfLoaded isDescendantOfView:sg_dock.page]) [sg_dock setNeedsLayout];
     });
 }
