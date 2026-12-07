@@ -1,6 +1,7 @@
 #ifndef SGR_TAB_ROLL_SHIFT_DEFINED
 #define SGR_TAB_ROLL_SHIFT_DEFINED
 #include <math.h>
+#include <stddef.h>
 
 static inline double SGRTabRollShift(
     double platterX,
@@ -9,6 +10,21 @@ static inline double SGRTabRollShift(
 ) {
     return fmin(0, compactCenterX -
                     platterHeight * 0.5 - platterX);
+}
+
+// iOS 26.3 Music: 21pt rails, 62pt Search, 8pt gap; with three
+// regular tabs the 402pt viewport leaves exactly 290pt for the platter.
+static inline double SGRTabPinnedSearchWidth(double hostWidth, double searchSide,
+                                            double gap, double preferredWidth) {
+    return fmax(0, fmin(preferredWidth, hostWidth - 42 - searchSide - gap));
+}
+static inline double SGRTabPinnedThreeSlotWidth(double platterWidth) {
+    return platterWidth > 8 ? (302.0 / 3.0) * fmin(1, (platterWidth - 8) / 282.0) : 0;
+}
+static inline double SGRTabPinnedThreeSlotCenter(double platterWidth, size_t index) {
+    double slot = SGRTabPinnedThreeSlotWidth(platterWidth);
+    if (!slot || index >= 3) return NAN;
+    return 4 + slot / 2 + index * (platterWidth - 8 - slot) / 2;
 }
 
 #endif

@@ -14,6 +14,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Diagnostics/Diagnostics.h"
+#import "Navbar.h"
 
 // Spotify's glyph view, resolved at runtime; declared on UIView so the call and the hook below
 // share one declaration.
@@ -23,6 +24,42 @@
 
 static char kStyledKey, kMainSearchDim;
 static __weak UIView *sg_searchField;
+static __weak UIView *sg_browseField, *sg_hostedBrowseField;
+static CGFloat sg_browseOriginalAlpha;
+
+UIView *SGRLegacyBrowseSearchField(void) {
+    UIView *field = sg_browseField;
+    if (!field.window || field.hidden || field.bounds.size.width < 100) return nil;
+    if (field != sg_hostedBrowseField && field.alpha < 0.01) return nil;
+    for (UIView *v = field.superview; v; v = v.superview) {
+        if (v.hidden || v.alpha < 0.01) return nil;
+    }
+    return field;
+}
+
+void SGRLegacySetBrowseSearchHosted(UIView *field) {
+    UIView *old = sg_hostedBrowseField;
+    if (old != field) {
+        if (old && old.alpha == 0) old.alpha = sg_browseOriginalAlpha;
+        sg_hostedBrowseField = field;
+        sg_browseOriginalAlpha = field.alpha;
+    }
+    if (field && field.alpha != 0) field.alpha = 0;
+}
+
+static void registerBrowseField(UIView *field) {
+    if (!SGRLegacyTabBarOn() || ![field.accessibilityIdentifier isEqualToString:@"SearchHeaderFind.SearchBar"]) return;
+    UIView *previous = sg_browseField;
+    if (field.window) sg_browseField = field;
+    else if (previous == field) sg_browseField = nil;
+    if (previous != sg_browseField) {
+        if (sg_hostedBrowseField && sg_hostedBrowseField != sg_browseField) SGRLegacySetBrowseSearchHosted(nil);
+        dispatch_async(dispatch_get_main_queue(), ^{ SGRRefreshTabBar(); });
+    }
+    // Spotify can repaint the source on a later pass. Its underlying action
+    // remains intact; only the presentation is owned by the proxy.
+    if (field == sg_hostedBrowseField && field.alpha != 0) field.alpha = 0;
+}
 
 static BOOL isSearchField(UIView *button) {
     if ([button.accessibilityIdentifier isEqualToString:@"SearchHeaderFind.SearchBar"]) return YES;
@@ -127,6 +164,7 @@ static void styleSearchField(UIView *button) {
 - (void)layoutSubviews {
     %orig;
     styleSearchField((UIView *)self);
+    registerBrowseField((UIView *)self);
 }
 // Back from the full screen search the field is styled before it draws, not a layout pass later.
 - (void)didMoveToWindow {
@@ -136,6 +174,7 @@ static void styleSearchField(UIView *button) {
         traceFieldArriving((UIView *)self);
     }
     styleSearchField((UIView *)self);
+    registerBrowseField((UIView *)self);
 }
 // Spotify builds the field's content again when the page comes back, which can take the pane out
 // with it; waiting for the next layout pass to put it back would leave the capsule blank.

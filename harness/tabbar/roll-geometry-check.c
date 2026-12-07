@@ -3,6 +3,10 @@
 #include <stdio.h>
 #include "TabBarGeometry.h"
 int main(void) {
+    assert(fabs(SGRTabPinnedSearchWidth(402, 62, 8, 290)-290)<1e-8);
+    assert(fabs(SGRTabPinnedThreeSlotWidth(290)-100.6666666667)<1e-8);
+    assert(fabs(SGRTabPinnedThreeSlotCenter(290,0)-54.3333333333)<1e-8);
+    assert(fabs(SGRTabPinnedThreeSlotCenter(290,2)-235.6666666667)<1e-8);
     unsigned n = 0;
     for (int host = 320; host <= 500; ++host) {
         for (int count = 2; count <= 8; ++count) {
