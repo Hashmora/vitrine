@@ -91,7 +91,7 @@ static void updateBottomFade(UIView *stockBar) {
     CGFloat bottom = CGRectGetHeight(parent.bounds);
     CGRect frame = CGRectMake(0, top, CGRectGetWidth(parent.bounds), MAX(0, bottom - top));
     if (!CGRectEqualToRect(fade.frame, frame)) fade.frame = frame;
-    fade.hidden = stockBar.hidden || stockBar.alpha < 0.01 || CGRectIsEmpty(frame);
+    fade.hidden = SGRLegacySearchInputActive() || stockBar.hidden || stockBar.alpha < 0.01 || CGRectIsEmpty(frame);
     if (fade.superview != parent) [parent insertSubview:fade belowSubview:stockBar];
     else if ([parent.subviews indexOfObject:fade] > [parent.subviews indexOfObject:stockBar])
         [parent insertSubview:fade belowSubview:stockBar];
@@ -1851,9 +1851,9 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
 - (void)openSearch {
     UIView *source = self.source;
     if (!source || source != SGRLegacyBrowseSearchField()) return;
-    // Restore the original button before its own navigation transition takes
-    // any snapshots, then let Spotify handle focus and query input normally.
-    SGRLegacySetBrowseSearchHosted(nil);
+    SGRLegacyBeginSearchInputTransition(self);
+    // Forward the existing target/action directly; no need to flash the
+    // hidden stock Browse button just to trigger navigation.
     forwardTap(source);
 }
 - (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed {
@@ -2488,14 +2488,14 @@ static void syncBar(UIView *stockBar) {
         return;
     }
     void (^changes)(void) = ^{ syncBarCore(stockBar, NO); [host layoutIfNeeded]; };
-    BOOL wantsSearch = isSearchSource(activeStockSource(stockBar)) && SGRLegacyBrowseSearchField() != nil;
+    BOOL wantsSearch = !SGRLegacySearchInputActive() && isSearchSource(activeStockSource(stockBar)) && SGRLegacyBrowseSearchField() != nil;
     if (wantsSearch != sg_searchMode) animateSearchPresentation(changes);
     else SGRAnimate(SGRMotionBar, changes, nil);
 }
 
 static void syncBarExternalChange(UIView *stockBar) {
     UIView *search = searchSourceIn(tabItems(stockBar));
-    BOOL wantsSearch = search && isActive(search) && SGRLegacyBrowseSearchField() != nil;
+    BOOL wantsSearch = !SGRLegacySearchInputActive() && search && isActive(search) && SGRLegacyBrowseSearchField() != nil;
     if (wantsSearch != sg_searchMode && stockBar.window && UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration <= 0 && !SGRReduceMotion()) {
         animateSearchPresentation(^{ syncBarCore(stockBar, YES); });
     } else syncBarCore(stockBar, YES);
@@ -2677,7 +2677,8 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     // previous presentation. The live selected stock tab is authoritative.
     UIView *active = rescanSelection ? (activeStockSource(stockBar) ?: open) : open;
     UIView *browse = allSources.count >= 2 && active && active == bar.searchSource && !bar.awaitingCreateClose ? SGRLegacyBrowseSearchField() : nil;
-    sg_searchMode = browse && stockBar.window && browse.window == stockBar.window && !stockBar.hidden && stockBar.alpha > 0.01;
+    BOOL inputActive = SGRLegacySearchInputActive();
+    sg_searchMode = !inputActive && browse && stockBar.window && browse.window == stockBar.window && !stockBar.hidden && stockBar.alpha > 0.01;
     if (sg_searchMode) sg_minimized = NO;
     // Glyphs of the selected and the other items are painted by paintGlyphs, from the bar's own layout.
     paintGlyphs(bar);
@@ -2786,11 +2787,31 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     syncLensAccent(bar, host, selPill);
     // The now playing card fills what the circles leave of the row, and follows them when they move.
     static CGRect lastLead, lastTrail;
-    static BOOL following;
+    static BOOL following, lastInputActive;
+    BOOL inputChanged = lastInputActive != inputActive;
+    lastInputActive = inputActive;
+    host.alpha = inputActive ? 0 : 1;
+    host.userInteractionEnabled = !inputActive;
+    // The transparent stock stack itself can otherwise take taps intended
+    // for the dock in the search page underneath it.
+    static __weak UIView *inputStack;
+    static BOOL stackInteraction;
+    UIView *stack = stockBar.superview;
+    if (inputActive && [stack.accessibilityIdentifier isEqualToString:@"TabBarContainer.stackView"]) {
+        if (inputStack != stack) {
+            if (inputStack) inputStack.userInteractionEnabled = stackInteraction;
+            inputStack = stack;
+            stackInteraction = stack.userInteractionEnabled;
+        }
+        stack.userInteractionEnabled = NO;
+    } else if (inputStack) {
+        inputStack.userInteractionEnabled = stackInteraction;
+        inputStack = nil;
+    }
     BOOL circlesMoved = !CGRectEqualToRect(lastLead, sg_leadFrame) || !CGRectEqualToRect(lastTrail, sg_trailFrame);
     lastLead = sg_leadFrame;
     lastTrail = sg_trailFrame;
-    if ((wasSearchMode != sg_searchMode || (circlesMoved && (sg_minimized || sg_searchMode))) && !following) {
+    if ((inputChanged || wasSearchMode != sg_searchMode || (circlesMoved && (sg_minimized || sg_searchMode))) && !following) {
         following = YES;
         SGRNowPlayingBarFollowTabBar();
         following = NO;

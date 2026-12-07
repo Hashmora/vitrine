@@ -81,6 +81,8 @@ UIView *SGRLegacyBrowseSearchField(void);
 void SGRLegacySetBrowseSearchHosted(UIView *field);
 // Browse visibility can change without changing its UIView or the selected tab.
 void SGRLegacyRefreshSearchPresentation(void);
+BOOL SGRLegacySearchInputActive(void);
+void SGRLegacyBeginSearchInputTransition(UIView *source);
 
 // TabBarRoom.m, the same for both bars. The hold on Spotify's Home that opens Mod Settings, added once.
 void SGRHoldHomeForModSettings(UIView *stockBar);

@@ -28,6 +28,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Search.h"
+#import "Redesigned/Navbar/Navbar.h"
 
 static char kContainerKey, kFiltersKey, kFieldGlassKey, kCancelGlassKey;
 
@@ -37,11 +38,12 @@ static const CGFloat kCancelPadding = 12;
 // The field's own fill: a plain UIView with the text view in it, one level under the container's wrapper. Known
 // again once it is ours (its corners stay, its paint is gone).
 static UIView *fieldFill(UIView *container) {
+    if (!container) return nil;
     for (UIView *wrapper in container.subviews) {
         for (UIView *sub in wrapper.subviews) {
             if (![sub isMemberOfClass:UIView.class]) continue;
             if (sub.bounds.size.width < 100 || sub.bounds.size.height < 20) continue;
-            if (sub == sgr_searchFieldFill || sub.layer.cornerRadius > 0) return sub;
+            if ([sub.accessibilityIdentifier isEqualToString:@"SearchBarSearch.SearchField"] || sub == sgr_searchFieldFill || sub.layer.cornerRadius > 0) return sub;
         }
     }
     return nil;
@@ -88,12 +90,333 @@ static UIView *dressField(UIView *container) {
     return fill;
 }
 
-static void dress(UIView *root) {
+// The native field and Cancel are hosted together, in the same window and
+// controller. Their delegates, query pipeline and responder are never replaced.
+// Keep the old header's layout slot (Spotify owns it), compensate its reserved
+// space on the active list, and leave the filter row in the header.
+static char kDockFieldKey, kDockCancelKey, kDockFieldDim, kDockCancelDim, kDockFieldFilm, kDockCancelFilm;
+static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 28;
+
+@interface SGRLegacySearchDock : UIView
+@property(nonatomic, weak) UIViewController *header;
+@property(nonatomic, weak) UIView *originalParent;
+@property(nonatomic, strong) UIView *nativeRow;
+@property(nonatomic, strong) NSArray<NSLayoutConstraint *> *originalConstraints, *dockConstraints;
+@property(nonatomic) CGRect originalFrame;
+@property(nonatomic) NSUInteger originalIndex;
+@property(nonatomic) BOOL originalTranslates;
+@property(nonatomic) UIViewAutoresizing originalAutoresizing;
+@property(nonatomic, strong) UIView *fieldBacking, *cancelBacking;
+@property(nonatomic, strong) UIImageView *cancelGlyph;
+@property(nonatomic, weak) UIView *filterRow;
+@property(nonatomic) CGAffineTransform filterTransform;
+@property(nonatomic, weak) UIScrollView *list;
+@property(nonatomic) UIEdgeInsets baseInset, appliedInset;
+@property(nonatomic) BOOL hasInset, layingOut;
+@property(nonatomic) CGFloat topRoom;
+@end
+
+static SGRLegacySearchDock *sg_dock;
+static __weak UIWindow *sg_originWindow;
+static CGRect sg_originFrame;
+static NSTimeInterval sg_originTime;
+
+BOOL SGRLegacySearchInputActive(void) { return sg_dock != nil && sg_dock.window != nil; }
+
+void SGRLegacyBeginSearchInputTransition(UIView *source) {
+    sg_originWindow = source.window;
+    sg_originFrame = [source convertRect:source.bounds toView:source.window];
+    sg_originTime = CACurrentMediaTime();
+}
+
+static void dockMaterial(UIView *backing, const void *glassKey, const void *dimKey, const void *filmKey) {
+    UIView *glass = SGGlassFor(backing, glassKey);
+    glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    glass.frame = backing.bounds;
+    SGShapeGlass(glass, kDockHeight / 2, YES);
+    glass.layer.cornerCurve = kCACornerCurveCircular;
+    SGRDarkenGlass(glass, dimKey, kDockHeight / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+    UIView *film = SGRGlassFilm(backing, filmKey, glass, kDockHeight / 2);
+    film.layer.cornerCurve = kCACornerCurveCircular;
+    film.backgroundColor = SGUseLegacyGlass() ? [UIColor colorWithWhite:1 alpha:0.05] : SGRGlassFilmColor();
+}
+
+static UIView *namedIn(UIView *root, NSString *identifier) {
+    if (!root) return nil;
+    if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;
+    for (UIView *child in root.subviews) {
+        UIView *found = namedIn(child, identifier);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// Restore only the insets we own. If Spotify replaced its inset while the
+// dock was up, that new value becomes the baseline rather than accumulating.
+static void restoreDockList(SGRLegacySearchDock *dock) {
+    UIScrollView *list = dock.list;
+    if (list && dock.hasInset && UIEdgeInsetsEqualToEdgeInsets(list.contentInset, dock.appliedInset)) {
+        BOOL atTop = fabs(list.contentOffset.y + list.adjustedContentInset.top) < 2;
+        list.contentInset = dock.baseInset;
+        if (atTop) list.contentOffset = CGPointMake(list.contentOffset.x, -list.adjustedContentInset.top);
+    }
+    dock.list = nil;
+    dock.hasInset = NO;
+}
+
+static BOOL visibleIn(UIView *view, UIView *root) {
+    for (UIView *v = view; v; v = v.superview) {
+        if (v.hidden || v.alpha < 0.01) return NO;
+        if (v == root) return YES;
+    }
+    return NO;
+}
+
+static UIScrollView *searchListIn(UIView *root) {
+    if (!root || root.hidden || root.alpha < 0.01 || [root isKindOfClass:SGRLegacySearchDock.class]) return nil;
+    if ([root isKindOfClass:UICollectionView.class] && [NSStringFromClass(root.class) containsString:@"TouchCancellingCollectionView"]) return (UIScrollView *)root;
+    // Search switcher may briefly retain both lists during a transition.
+    for (UIView *child in root.subviews.reverseObjectEnumerator) {
+        UIScrollView *found = searchListIn(child);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void adjustDockList(SGRLegacySearchDock *dock) {
+    UIView *page = dock.superview;
+    if (!page || !dock.window) return;
+    UIScrollView *list = searchListIn(page);
+    BOOL listChanged = list != dock.list;
+    if (listChanged) { restoreDockList(dock); dock.list = list; }
+    if (!list) return;
+    UIEdgeInsets current = list.contentInset;
+    if (!dock.hasInset || !UIEdgeInsetsEqualToEdgeInsets(current, dock.appliedInset)) dock.baseInset = current;
+    UIEdgeInsets target = dock.baseInset;
+    target.top -= dock.topRoom;
+    // The safe area may already include Spotify's tab bar or keyboard room.
+    // Replace that reservation with the actual dock's top, never add it twice.
+    CGRect row = [dock convertRect:dock.bounds toView:list];
+    CGFloat bottomRoom = MAX(0, CGRectGetMaxY(list.bounds) - CGRectGetMinY(row) + kDockGap);
+    CGFloat automaticBottom = list.adjustedContentInset.bottom - current.bottom;
+    target.bottom = MAX(0, bottomRoom) - automaticBottom;
+    dock.appliedInset = target;
+    dock.hasInset = YES;
+    if (!UIEdgeInsetsEqualToEdgeInsets(current, target)) {
+        BOOL atTop = fabs(list.contentOffset.y + list.adjustedContentInset.top) < 2;
+        list.contentInset = target;
+        if (atTop) list.contentOffset = CGPointMake(list.contentOffset.x, -list.adjustedContentInset.top);
+    }
+    if (listChanged) SGLog(@"legacy search: list %@ adjusted insets %@", NSStringFromClass(list.class), NSStringFromUIEdgeInsets(list.adjustedContentInset));
+}
+
+static void undockSearch(UIViewController *header, BOOL animate);
+
+@implementation SGRLegacySearchDock
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window && sg_dock == self) {
+        __weak SGRLegacySearchDock *weakDock = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGRLegacySearchDock *dock = weakDock;
+            if (dock && sg_dock == dock && !dock.window) undockSearch(nil, NO);
+        });
+    }
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UIView *row = self.nativeRow;
+    if (!row || row.superview != self || self.layingOut) return;
+    self.layingOut = YES;
+    // Keep Spotify's text layout at its intrinsic 32pt height. The glass and
+    // touch target occupy 48pt; the text and caret are not scaled.
+    CGFloat rowHeight = CGRectGetHeight(self.originalFrame);
+    if (rowHeight < 20 || rowHeight > 48) rowHeight = 32;
+    CGRect frame = CGRectMake(0, (self.bounds.size.height-rowHeight)/2, self.bounds.size.width, rowHeight);
+    if (!CGRectEqualToRect(row.frame, frame)) { row.frame = frame; [row setNeedsLayout]; }
+    [row layoutIfNeeded];
+    UIView *fill = fieldFill(row);
+    UIView *cancel = namedIn(row, @"SearchBarSearch.CancelButton");
+    if (!fill || !cancel) { self.layingOut = NO; return; }
+    sgr_searchFieldFill = fill;
+    fill.backgroundColor = UIColor.clearColor;
+    UIView *oldField = objc_getAssociatedObject(fill, &kFieldGlassKey);
+    UIView *oldCancel = objc_getAssociatedObject(cancel, &kCancelGlassKey);
+    oldField.hidden = YES;
+    oldCancel.hidden = YES;
+    CGRect f = [fill convertRect:fill.bounds toView:self];
+    CGRect c = [cancel convertRect:cancel.bounds toView:self];
+    CGFloat midX = CGRectGetMidX(c);
+    self.fieldBacking.frame = CGRectMake(CGRectGetMinX(f), 0, MAX(1, MIN(CGRectGetWidth(f), midX-kDockHeight/2-kDockGap-CGRectGetMinX(f))), kDockHeight);
+    self.cancelBacking.frame = CGRectMake(midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
+    dockMaterial(self.fieldBacking, &kDockFieldKey, &kDockFieldDim, &kDockFieldFilm);
+    dockMaterial(self.cancelBacking, &kDockCancelKey, &kDockCancelDim, &kDockCancelFilm);
+    // Leave the actual Cancel control and its target/action alive. Only its
+    // label is replaced visually with the X.
+    SGForEachView(cancel, ^(UIView *v) { if ([v isKindOfClass:UILabel.class]) v.alpha = 0; });
+    self.cancelGlyph.frame = CGRectMake(midX-10, (kDockHeight-20)/2, 20, 20);
+    [self bringSubviewToFront:self.cancelGlyph];
+    adjustDockList(self);
+    self.layingOut = NO;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return [super pointInside:point withEvent:event] || CGRectContainsPoint(self.cancelBacking.frame, point);
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit != self) return hit;
+    UIView *row = self.nativeRow;
+    CGPoint p = [self convertPoint:point toView:row];
+    p.y = MAX(1, MIN(row.bounds.size.height-1, p.y));
+    if (CGRectContainsPoint(self.cancelBacking.frame, point)) {
+        UIView *cancel = namedIn(row, @"SearchBarSearch.CancelButton");
+        if (cancel) return cancel;
+    }
+    if (CGRectContainsPoint(self.fieldBacking.frame, point)) return [row hitTest:p withEvent:event] ?: namedIn(row, @"SearchBarSearch.TextField");
+    return nil;
+}
+@end
+
+static void undockSearch(UIViewController *header, BOOL animate) {
+    SGRLegacySearchDock *dock = sg_dock;
+    if (!dock || (header && dock.header != header)) return;
+    sg_dock = nil;
+    UIView *row = dock.nativeRow;
+    UIWindow *window = dock.window;
+    UIView *snapshot = nil;
+    if (animate && !SGRReduceMotion() && window && window == sg_originWindow && !CGRectIsEmpty(sg_originFrame)) {
+        snapshot = [dock snapshotViewAfterScreenUpdates:NO];
+        snapshot.userInteractionEnabled = NO;
+        snapshot.accessibilityElementsHidden = YES;
+        snapshot.frame = [dock convertRect:dock.bounds toView:window];
+        [window addSubview:snapshot];
+    }
+    restoreDockList(dock);
+    dock.filterRow.transform = dock.filterTransform;
+    [NSLayoutConstraint deactivateConstraints:dock.dockConstraints];
+    UIView *parent = dock.originalParent;
+    if (row.superview == dock && parent) {
+        [parent insertSubview:row atIndex:MIN(dock.originalIndex, parent.subviews.count)];
+        row.translatesAutoresizingMaskIntoConstraints = dock.originalTranslates;
+        row.autoresizingMask = dock.originalAutoresizing;
+        row.frame = dock.originalFrame;
+        [NSLayoutConstraint activateConstraints:dock.originalConstraints];
+        UIView *fill = fieldFill(row), *cancel = namedIn(row, @"SearchBarSearch.CancelButton");
+        if (fill) ((UIView *)objc_getAssociatedObject(fill, &kFieldGlassKey)).hidden = NO;
+        if (cancel) ((UIView *)objc_getAssociatedObject(cancel, &kCancelGlassKey)).hidden = NO;
+        if (cancel) SGForEachView(cancel, ^(UIView *v) { if ([v isKindOfClass:UILabel.class]) v.alpha = 1; });
+        [parent setNeedsLayout];
+    }
+    [dock removeFromSuperview];
+    SGRLegacyRefreshSearchPresentation();
+    SGLog(@"legacy search: native input restored to header");
+    if (snapshot) {
+        [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.95 initialSpringVelocity:0
+            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+            animations:^{ snapshot.frame = sg_originFrame; snapshot.alpha = 0; }
+            completion:^(BOOL finished) { [snapshot removeFromSuperview]; }];
+    }
+}
+
+static BOOL dockSearch(UIViewController *header, UIView *row) {
+    if (!SGRLegacyTabBarOn() || !header.viewIfLoaded.window) return NO;
+    UIView *root = header.viewIfLoaded;
+    UIViewController *owner = header.parentViewController;
+    while (owner && ![NSStringFromClass(owner.class) containsString:@"SearchUIContainerViewControllerImpl"]) owner = owner.parentViewController;
+    UIView *page = owner.viewIfLoaded;
+    UIWindow *window = page.window;
+    if (!window || window != root.window || !visibleIn(root, page)) return NO;
+    // The full-width bottom treatment is for the phone layout, not iPad split columns.
+    if (header.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact) { undockSearch(header, NO); return NO; }
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock && (dock.header != header || (row && row != dock.nativeRow))) { undockSearch(nil, NO); dock = nil; }
+    if (!dock) {
+        if (!row.superview || !fieldFill(row) || !namedIn(row, @"SearchBarSearch.TextField") || !namedIn(row, @"SearchBarSearch.CancelButton")) return NO;
+        dock = [SGRLegacySearchDock new];
+        dock.header = header;
+        dock.nativeRow = row;
+        dock.originalParent = row.superview;
+        dock.originalIndex = [row.superview.subviews indexOfObject:row];
+        dock.originalFrame = row.frame;
+        dock.originalTranslates = row.translatesAutoresizingMaskIntoConstraints;
+        dock.originalAutoresizing = row.autoresizingMask;
+        NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray new];
+        for (UIView *v = row.superview; v; v = v.superview) {
+            for (NSLayoutConstraint *c in v.constraints) {
+                if (c.active && (c.firstItem == row || c.secondItem == row) && ![NSStringFromClass(c.class) containsString:@"AutoresizingMask"]) [constraints addObject:c];
+            }
+            if (v == root) break;
+        }
+        dock.originalConstraints = constraints;
+        dock.topRoom = CGRectGetHeight(row.bounds) + 16; // measured header row plus 8pt padding on each side
+        dock.accessibilityIdentifier = @"Vitrine.LegacySearchInputDock";
+        dock.translatesAutoresizingMaskIntoConstraints = NO;
+        dock.fieldBacking = [UIView new]; dock.fieldBacking.userInteractionEnabled = NO;
+        dock.cancelBacking = [UIView new]; dock.cancelBacking.userInteractionEnabled = NO;
+        [dock addSubview:dock.fieldBacking]; [dock addSubview:dock.cancelBacking];
+        dock.cancelGlyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"xmark"]];
+        dock.cancelGlyph.tintColor = UIColor.whiteColor;
+        dock.cancelGlyph.contentMode = UIViewContentModeScaleAspectFit;
+        dock.cancelGlyph.userInteractionEnabled = NO;
+        dock.cancelGlyph.accessibilityElementsHidden = YES;
+        [dock addSubview:dock.cancelGlyph];
+        [page addSubview:dock];
+        NSLayoutYAxisAnchor *bottom = window.safeAreaLayoutGuide.bottomAnchor;
+        if (@available(iOS 15.0, *)) bottom = window.keyboardLayoutGuide.topAnchor;
+        dock.dockConstraints = @[[dock.leadingAnchor constraintEqualToAnchor:page.leadingAnchor constant:kDockMargin],
+                                 [dock.trailingAnchor constraintEqualToAnchor:page.trailingAnchor constant:-kDockMargin-4],
+                                 [dock.heightAnchor constraintEqualToConstant:kDockHeight],
+                                 [dock.bottomAnchor constraintEqualToAnchor:bottom constant:-kDockGap]];
+        [NSLayoutConstraint activateConstraints:dock.dockConstraints];
+        UIView *text = namedIn(row, @"SearchBarSearch.TextField");
+        BOOL hadFocus = text.isFirstResponder;
+        [NSLayoutConstraint deactivateConstraints:constraints];
+        sg_dock = dock;
+        [dock addSubview:row];
+        row.translatesAutoresizingMaskIntoConstraints = YES;
+        row.autoresizingMask = UIViewAutoresizingNone;
+        [page layoutIfNeeded];
+        [dock setNeedsLayout]; [dock layoutIfNeeded];
+        if (hadFocus && !text.isFirstResponder) {
+            __weak UIView *weakText = text;
+            dispatch_async(dispatch_get_main_queue(), ^{ if (sg_dock == dock && weakText.window == dock.window) [weakText becomeFirstResponder]; });
+        }
+        if (!SGRReduceMotion() && window == sg_originWindow && CACurrentMediaTime()-sg_originTime < 2 && !CGRectIsEmpty(sg_originFrame)) {
+            CGRect target = [dock convertRect:dock.bounds toView:window];
+            [UIView performWithoutAnimation:^{ dock.transform = CGAffineTransformMakeTranslation(CGRectGetMidX(sg_originFrame)-CGRectGetMidX(target), CGRectGetMidY(sg_originFrame)-CGRectGetMidY(target)); dock.alpha = 0.3; }];
+            [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.95 initialSpringVelocity:0
+                options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                animations:^{ dock.transform = CGAffineTransformIdentity; dock.alpha = 1; } completion:nil];
+        }
+        SGRLegacyRefreshSearchPresentation();
+        SGLog(@"legacy search: native input docked, reserved header %.1f", dock.topRoom);
+    }
+    // The filter wrapper is an arranged sibling of the old field row. Slide
+    // it into the released top slot without reparenting or hiding the chips.
+    UIView *filters = SGRFindByIdentifier(root, SGRSearchFiltersIdentifier, &kFiltersKey);
+    UIView *wrapper = filters.superview;
+    if (wrapper && wrapper != dock.filterRow) {
+        dock.filterRow.transform = dock.filterTransform;
+        dock.filterRow = wrapper;
+        dock.filterTransform = wrapper.transform;
+    }
+    if (wrapper) {
+        CGAffineTransform moved = CGAffineTransformTranslate(dock.filterTransform, 0, -MAX(0, dock.topRoom-8));
+        if (!CGAffineTransformEqualToTransform(wrapper.transform, moved)) wrapper.transform = moved;
+    }
+    if (page.subviews.lastObject != dock) [page bringSubviewToFront:dock];
+    [dock setNeedsLayout];
+    return YES;
+}
+
+static void dress(UIViewController *controller) {
+    UIView *root = controller.viewIfLoaded;
     if (!root || root.bounds.size.width < 1) return;
     if (sgr_searchHeaderRoot != root) sgr_searchHeaderRoot = root;
     if (root.layer.backgroundColor) root.layer.backgroundColor = NULL;
 
     UIView *container = SGRFindByIdentifier(root, @"SearchBarSearch", &kContainerKey);
+    if (dockSearch(controller, container)) return;
     UIView *fill = dressField(container);
 
     static BOOL logged;
@@ -112,11 +435,68 @@ static BOOL inSearchPage(UIView *container) {
     return NO;
 }
 
+// Explicit appearance lifecycle avoids a delayed layout pass re-hosting a
+// departing header after Cancel. Results reuse the same header instance.
+static char kHeaderLeaving;
+%group SGRSearchHeaderLifecycle
+%hook _TtC18Search_FeatureImpl20HeaderViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    objc_setAssociatedObject(self, &kHeaderLeaving, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    dress((UIViewController *)self);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    dress((UIViewController *)self);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (![objc_getAssociatedObject(self, &kHeaderLeaving) boolValue]) dress((UIViewController *)self);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    objc_setAssociatedObject(self, &kHeaderLeaving, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    undockSearch((UIViewController *)self, animated);
+    %orig;
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    undockSearch((UIViewController *)self, NO);
+}
+%end
+%end
+
+// The original header still reserves its layout slot. Its now empty part
+// must not eat taps on the list underneath. Keep filter chips interactive.
+%group SGRLegacySearchHeaderHitTesting
+%hook UIView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = %orig;
+    if (sg_dock && (UIView *)self == sg_dock.header.viewIfLoaded) {
+        UIView *filters = sg_dock.filterRow;
+        return filters && hit && (hit == filters || [hit isDescendantOfView:filters]) ? hit : nil;
+    }
+    return hit;
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI() || !SGBelowiOS26()) return;
     // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
-    SGRPassControllersNamed(@[@"_TtC18Search_FeatureImpl20HeaderViewController"], ^(UIViewController *c) { dress(c.viewIfLoaded); });
+    Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
+    if (header) {
+        %init(SGRSearchHeaderLifecycle, _TtC18Search_FeatureImpl20HeaderViewController = header);
+        %init(SGRLegacySearchHeaderHitTesting);
+    } else SGLog(@"legacy search: header class unavailable");
     Class container = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C084527MultilineSearchBarContainer");
     if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");
-    SGRPassView(container, ^(UIView *v) { if (v.window && inSearchPage(v)) dressField(v); });
+    SGRPassView(container, ^(UIView *v) {
+        if (v == sg_dock.nativeRow) { if (!sg_dock.layingOut) [sg_dock setNeedsLayout]; }
+        else if (v.window && inSearchPage(v)) dressField(v);
+    });
+    // The list switches independently of the header (recents, autocomplete,
+    // submitted results). Reconcile insets on the owning controller's passes.
+    SGRPassSwiftController(@"Search_FeatureImpl", @"SearchViewSwitcherViewController", ^(UIViewController *c) {
+        if (sg_dock.window && [c.viewIfLoaded isDescendantOfView:sg_dock.superview]) [sg_dock setNeedsLayout];
+    });
 }
