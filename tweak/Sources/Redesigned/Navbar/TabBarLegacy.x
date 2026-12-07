@@ -47,7 +47,7 @@ static const CGFloat kNavPlatterHeightIconOnly = 62;
 static const CGFloat kNavIconOnlyImageShift = 4; // adaptive (>4 tabs) fallback only
 static const CGFloat kNavItemSpacing = 0;  // another 2pt closer, without resizing the icons
 static const CGFloat kNavCircleSide = 48;   // fallback size for an apart circle outside compact mode
-static const CGFloat kNavCompactCircleSide = 48; // actual native compact platter, not its 62pt outer container
+static const CGFloat kNavCompactCircleSide = SGRLegacyCompactSide; // actual native compact platter, not its 62pt outer container
 static const CGFloat kNavItemWidth = 90;    // fixed, so the capsule hugs its items instead of stretching them
 static const CGFloat kSelPillInset = 4;     // a slightly taller bubble with more tab title headroom
 // The held runtime dump has exactly the same 290 x 62 platter as at rest.
@@ -420,11 +420,11 @@ static char kNavDimKey, kCircleDimKey;
     // Chrome: exactly the same dim and film as the Now Playing card.
     // The native-looking Legacy Glass circle retains its own darker tint.
     SGRDarkenGlass(_pane, &kCircleDimKey, quietRadius,
-                  SGUseLegacyGlass() ? 0.62 : SGRBarDim);
+                  SGUseLegacyGlass() ? 0.63 : SGRBarDim);
     UIView *film = SGRGlassFilm(self, &kCircleFilmKey, _pane, quietRadius);
     film.layer.cornerCurve = kCACornerCurveCircular;
     film.backgroundColor = SGUseLegacyGlass()
-        ? [UIColor colorWithWhite:1 alpha:0.045] : SGRGlassFilmColor();
+        ? [UIColor colorWithWhite:1 alpha:0.05] : SGRGlassFilmColor();
     // Use the SAME common specular as chips, player and normal buttons.
     // This particular rim must live on the circle host: minimisation hides
     // _pane and lets the tab capsule supply the circle's glass backdrop.
@@ -1773,7 +1773,7 @@ static void placeCircle(SGRLegacyCircle *circle, CGRect frame, UIView *host) {
 // Browse Search is a presentation mode, not the scroll-minimized mode.
 // The field is a proxy for the existing native Browse button. Focus, query,
 // results and keyboard remain Spotify's own; no alternate data path.
-static char kSearchPillKey, kSearchPillGlassKey;
+static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillFilmKey;
 @interface SGRLegacySearchPill : UIControl
 @property (nonatomic, weak) UIView *source;
 - (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed;
@@ -1808,7 +1808,19 @@ static char kSearchPillKey, kSearchPillGlassKey;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    _glass = SGRGlassCapsuleInside(self, &kSearchPillGlassKey, self.bounds.size, YES);
+    // Match the card's material rather than the generic prominent button film.
+    _glass = SGGlassFor(self, &kSearchPillGlassKey);
+    _glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    _glass.frame = self.bounds;
+    CGFloat radius = MIN(CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds)) / 2;
+    SGShapeGlass(_glass, radius, YES);
+    _glass.layer.cornerCurve = kCACornerCurveCircular;
+    SGRDarkenGlass(_glass, &kSearchPillDimKey, radius, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+    UIView *film = SGRGlassFilm(self, &kSearchPillFilmKey, _glass, radius);
+    film.layer.cornerCurve = kCACornerCurveCircular;
+    film.backgroundColor = SGUseLegacyGlass() ? [UIColor colorWithWhite:1 alpha:0.05] : SGRGlassFilmColor();
+    [self bringSubviewToFront:_icon];
+    [self bringSubviewToFront:_prompt];
     CGFloat height = CGRectGetHeight(self.bounds), width = CGRectGetWidth(self.bounds);
     _icon.frame = CGRectMake(14, (height - 20)/2, 20, 20);
     _prompt.frame = CGRectMake(42, 0, MAX(0, width - 58), height);
@@ -2350,7 +2362,8 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
         CGRect whole = [stockBar convertRect:stockBar.bounds toView:host];
         right = CGRectGetMaxX(whole) - kNavGlassMargin;
     }
-    CGRect slot = CGRectMake(left, CGRectGetMidY(lead) - height / 2, right - left, height);
+    CGFloat side = CGRectGetHeight(lead);
+    CGRect slot = CGRectMake(left, CGRectGetMidY(lead) - side / 2, right - left, side);
     // A bar Spotify has slid away for a page takes the slot off the screen with it.
     CGRect inWindow = [host convertRect:slot toView:nil];
     if (slot.size.width < 100 || CGRectGetMaxY(inWindow) > CGRectGetMaxY(bar.window.bounds)) return CGRectNull;
@@ -2360,11 +2373,15 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
 CGRect SGRLegacyTabBarGlassRow(UIView *host) {
     UIView *stock = sg_stockBar;
     SGRLegacyTabBar *bar = stock ? objc_getAssociatedObject(stock, &kBarKey) : nil;
-    if (!host || !bar.window || !bar.pinnedSearch || stock.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact)
+    if (!host || !bar.window || (!bar.pinnedSearch && !sg_searchMode) || stock.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact)
         return CGRectNull;
+    if (sg_searchMode) {
+        UIView *barHost = objc_getAssociatedObject(stock, &kHostKey);
+        if (!barHost || CGRectIsEmpty(sg_leadFrame) || CGRectIsEmpty(sg_trailFrame)) return CGRectNull;
+        return [barHost convertRect:CGRectUnion(sg_leadFrame, sg_trailFrame) toView:host];
+    }
     CGRect row = [stock convertRect:stock.bounds toView:host];
-    CGFloat margin = sg_searchMode ? 28 : 21;
-    return CGRectInset(row, margin, 0);
+    return CGRectInset(row, 21, 0);
 }
 
 // What the bar's layout is made of that moves it when it changes: how many tabs, which one is set apart, whether the

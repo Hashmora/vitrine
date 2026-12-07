@@ -48,7 +48,7 @@ static __weak UIView *sg_cardArtwork;
 static __weak UIView *sg_progress;
 static __weak UIViewController *sg_container;
 // The container's view while it stands in the minimized tab bar's row, below the page that holds it.
-static __weak UIView *sg_inline;
+static __weak UIView *sg_inline, *sg_searchShift;
 
 UIView *SGRNowPlayingBarGlassPane(void) {
     return sg_cardGlass.window ? sg_cardGlass : nil;
@@ -57,7 +57,7 @@ UIView *SGRNowPlayingBarGlassPane(void) {
 CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     UIView *glass = sg_cardGlass;
     if (!glass.superview || !glass.window || !host) return CGRectNull;
-    if (radius) *radius = MIN(kCardRadius, glass.bounds.size.height / 2);
+    if (radius) *radius = glass.layer.cornerRadius;
     return [host convertRect:glass.bounds fromView:glass];
 }
 
@@ -509,9 +509,14 @@ static void placeInline(UIViewController *container) {
     if (!edgesTo(bar, slot, origin)) {
         if (sg_inline) tuckExtras(bar, NO);
         sg_inline = nil;
-        if (!CGAffineTransformIsIdentity(view.transform)) view.transform = CGAffineTransformIdentity;
-        // Above the bar the card takes the glass row's edges (SGRTabBarGlassRow).
+        // Search has a compact lower row; anchor the card to its actual top,
+        // not Spotify's reserved expanded-bar room. Keep its controls intact.
         CGRect row = bar && bar.superview == view ? SGRTabBarGlassRow(view.superview) : CGRectNull;
+        BOOL search = SGRLegacyTabBarOn() && SGRLegacyTabBarSearchMode() && !CGRectIsNull(row) && !CGRectIsNull(track);
+        CGFloat dy = search ? CGRectGetMinY(row) - SGRLegacySearchGap - SGRLegacyCompactSide / 2 - origin.y - CGRectGetMidY(track) : 0;
+        CGAffineTransform move = CGAffineTransformMakeTranslation(0, dy);
+        if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
+        sg_searchShift = search ? view : nil;
         if (!edgesTo(bar, row, origin)) restoreEdges(bar);
         if (bar) placeTexts(bar);
         return;
@@ -520,6 +525,7 @@ static void placeInline(UIViewController *container) {
     if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
     tuckExtras(bar, YES);
     sg_inline = view;
+    sg_searchShift = nil;
     placeTexts(bar);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -547,7 +553,7 @@ void SGRNowPlayingBarFollowTabBar(void) {
 }
 
 CGFloat SGRNowPlayingBarInlineShift(void) {
-    UIView *view = sg_inline;
+    UIView *view = sg_inline ?: sg_searchShift;
     return view ? view.transform.ty : 0;
 }
 
@@ -700,9 +706,18 @@ static void styleNowPlayingBar(UIViewController *container) {
     CGRect frame = trackFrame(bar, card, strip, stripFrame, container.view, &stripAbove);
     if (CGRectIsNull(frame)) return;
 
-    CGFloat radius = MIN(kCardRadius, frame.size.height / 2);
+    BOOL compactGlass = SGRLegacyTabBarOn() && (sg_inline != nil || sg_searchShift != nil);
+    // Preserve artwork and glyph size; the visible pane, film and dim use
+    // the same height/radius as the two neighboring controls.
+    if (compactGlass) {
+        CGFloat midY = CGRectGetMidY(frame);
+        frame.size.height = SGRLegacyCompactSide;
+        frame.origin.y = midY - frame.size.height / 2;
+    }
+    CGFloat radius = compactGlass ? frame.size.height / 2 : MIN(kCardRadius, frame.size.height / 2);
     if (card) {
         roundView(card, radius);
+        if (compactGlass) card.layer.cornerCurve = kCACornerCurveCircular;
         restyleCardContent(card);
     }
 
@@ -712,7 +727,8 @@ static void styleNowPlayingBar(UIViewController *container) {
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
-    SGShapeGlass(glass, radius, NO);
+    SGShapeGlass(glass, radius, compactGlass);
+    glass.layer.cornerCurve = compactGlass ? kCACornerCurveCircular : kCACornerCurveContinuous;
     // Dimmed as the tab bar's glass is, so the card's text and buttons stand out over a bright page (below iOS 26).
     BOOL legacyCapsule = SGRLegacyTabBarOn() && SGUseLegacyGlass();
     // The iOS 18 fallback's mini player and tab platter should read as the
@@ -721,6 +737,7 @@ static void styleNowPlayingBar(UIViewController *container) {
     placeStripGlass(container.view, strip, frame, stripAbove);
 
     UIView *film = SGRGlassFilm(container.view, &kTintKey, glass, radius);
+    film.layer.cornerCurve = compactGlass ? kCACornerCurveCircular : kCACornerCurveContinuous;
     if (legacyCapsule && film) film.backgroundColor = [UIColor colorWithWhite:1 alpha:0.05];
 
     static dispatch_once_t once;
