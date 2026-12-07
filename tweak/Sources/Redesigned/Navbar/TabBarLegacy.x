@@ -50,8 +50,8 @@ static const CGFloat kNavCircleSide = 48;   // fallback size for an apart circle
 static const CGFloat kNavCompactCircleSide = 62; // native compact platter: 54pt rest / 70pt pressed
 static const CGFloat kNavItemWidth = 90;    // fixed, so the capsule hugs its items instead of stretching them
 static const CGFloat kSelPillInset = 4;     // a slightly taller bubble with more tab title headroom
-static const CGFloat kLensOverhang = 4;     // the held bubble stands a little taller above and below the capsule
-static const CGFloat kBarPressScale = 1.057; // uniformly enlarge the platter, glyphs, accent and raised lens
+// The held runtime dump has exactly the same 290 x 62 platter as at rest.
+// No host-wide transform: the selected lens owns its own lift.
 static __weak UIView *sg_stockBar;
 // See "compact". The circles' frames in the host's coordinates, the trailing one empty when no tab is set apart.
 static BOOL sg_minimized;
@@ -1244,22 +1244,13 @@ static void setBarPressed(SGRLegacyTabBar *bar, BOOL pressed) {
             [CATransaction commit];
         }
     }
-    CATransform3D target = pressed
-        ? CATransform3DMakeScale(kBarPressScale, 1.055, 1)
-        : CATransform3DIdentity;
-    if (CATransform3DEqualToTransform(host.layer.sublayerTransform, target)) return;
-    CALayer *shown = host.layer.presentationLayer;
-    CATransform3D from = shown ? shown.sublayerTransform : host.layer.sublayerTransform;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    host.layer.sublayerTransform = target;
-    [CATransaction commit];
-    CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"sublayerTransform"];
-    anim.fromValue = [NSValue valueWithCATransform3D:from];
-    anim.toValue = [NSValue valueWithCATransform3D:target];
-    anim.duration = pressed ? 0.31 : 0.48;
-    anim.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.18 :0.0 :0.22 :1.0];
-    [host.layer addAnimation:anim forKey:@"vitrine.legacyTabPress"];
+    [host.layer removeAnimationForKey:@"vitrine.legacyTabPress"];
+    if (!CATransform3DIsIdentity(host.layer.sublayerTransform)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        host.layer.sublayerTransform = CATransform3DIdentity;
+        [CATransaction commit];
+    }
 }
 
 // Measured iOS 26: four 100.333pt visual slots, overlapping by 16.444pt,
@@ -1584,12 +1575,12 @@ static void alignTabContent(UITabBar *bar) {
             syncBar(stockBar);
         }
         self.gestureStartItem = nil;
-    } else if (g.state == UIGestureRecognizerStateCancelled) {
+    } else if (g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
         setBarPressed(self, NO);
         // A cancelled drag (e.g. an incoming modal) must not leave Create
         // selected when its menu was never opened.
         if (self.gestureStartItem && !self.awaitingCreateClose) self.selectedItem = self.gestureStartItem;
-        [[self lens] endTouch];
+        [[self lens] cancelTouch];
         if (stockBar) syncBar(stockBar);
         self.gestureStartItem = nil;
     }
@@ -2469,7 +2460,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     if (selPill.superview != host) [host insertSubview:selPill aboveSubview:navTint];
     NSUInteger selIndex = bar.selectedItem ? [bar.items indexOfObject:bar.selectedItem] : NSNotFound;
     CGFloat pillInset = kSelPillInset;
-    selPill.heldOutset = pillInset + kLensOverhang;
+    selPill.heldOutset = SGRLegacyLensLiftOutset;
     // The pill follows bar.selectedItem, not Spotify's labels, which repaint late. syncBar is its only writer.
     if (selIndex != NSNotFound && selIndex < sources.count) {
         CGFloat pillWidth = restPillWidth(bar);
