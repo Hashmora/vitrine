@@ -2469,8 +2469,9 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     // With few tabs the apart one is not set apart while the bar is expanded: it is the capsule's last tab, and
     // only the minimized bar gives it its round button (placeCompact).
     BOOL pinnedSearch = isSearchSource(apartSource);
+    BOOL fold = apartSource && SGEnabled(SGRKeyNavbarGroupShortTabs) && allSources.count <= SGRLegacyFoldLimit;
+    pinnedSearch = pinnedSearch && !fold;
     bar.pinnedSearch = pinnedSearch;
-    BOOL fold = apartSource && !pinnedSearch && allSources.count <= SGRLegacyFoldLimit;
     NSMutableArray<UIView *> *capsuleSources = [allSources mutableCopy];
     if (apartSource && !fold) [capsuleSources removeObject:apartSource];
     NSArray<UIView *> *sources = capsuleSources;

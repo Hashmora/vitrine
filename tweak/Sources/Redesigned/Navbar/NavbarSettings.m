@@ -225,6 +225,7 @@ typedef NS_ENUM(NSInteger, SGRSplitSection) {
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
+    if (section == SGRNavbarSectionGroupShort && !SGRLegacyTabBarOn()) return CGFLOAT_MIN;
     return [self headerFor:section] ? SGSectionHeaderHeight() : SGSectionGap;
 }
 
@@ -490,7 +491,7 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     if (custom) [apart addObjectsFromArray:SGRNavbarSplit()];
     // The fallback bar folds the split tab into the capsule when the bar is this short (TabBarLegacy.x).
     // The split tab stands where the tab list puts it, as on the bar.
-    if (SGRLegacyTabBarOn() && main.count && apart.count && main.count + apart.count <= SGRLegacyFoldLimit) {
+    if (SGRLegacyTabBarOn() && SGEnabled(SGRKeyNavbarGroupShortTabs) && main.count && apart.count && main.count + apart.count <= SGRLegacyFoldLimit) {
         NSSet<NSString *> *apartIDs = [NSSet setWithArray:[apart valueForKey:SGRNavbarID]];
         NSMutableArray<NSDictionary *> *merged = [NSMutableArray array];
         NSMutableSet<NSString *> *mergedIDs = [NSMutableSet set];
@@ -675,6 +676,7 @@ static const CGFloat kPictureHeight = 76;
 typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGRNavbarSectionSwitch,
     SGRNavbarSectionLabels,
+    SGRNavbarSectionGroupShort,
     SGRNavbarSectionTabs,
     SGRNavbarSectionLinks,   // Add a tab, Use Spotify's tabs
     SGRNavbarSectionSplit,
@@ -799,6 +801,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     if (section == SGRNavbarSectionTabs) return (NSInteger)_entries.count;
+    if (section == SGRNavbarSectionGroupShort) return SGRLegacyTabBarOn() ? 1 : 0;
     // Under the switch: the fade under the glass bar on iOS 26, tabs in the accent on the capsule bar below (the iOS 26 bar is the system's).
     // Apple-style icons is the glass bar's only: the capsule bar learns its glyphs from Spotify's live icon views.
     if (section == SGRNavbarSectionSwitch) return SGRLegacyTabBarOn() ? 2 : 3;
@@ -824,6 +827,7 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
+    if (section == SGRNavbarSectionGroupShort && !SGRLegacyTabBarOn()) return CGFLOAT_MIN;
     return [self headerFor:section] ? SGSectionHeaderHeight() : SGSectionGap;
 }
 
@@ -934,6 +938,15 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
             toggle.onTintColor = SGGreen();
             toggle.on = SGEnabled(SGRKeyNavbar);
             [toggle addTarget:self action:@selector(customToggled:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            break;
+        }
+        case SGRNavbarSectionGroupShort: {
+            SGFillCell(cell, @"Group short tab bars", @"Keep up to three tabs together when expanded", nil, nil);
+            UISwitch *toggle = [UISwitch new];
+            toggle.onTintColor = SGGreen();
+            toggle.on = SGEnabled(SGRKeyNavbarGroupShortTabs);
+            [toggle addTarget:self action:@selector(groupShortToggled:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = toggle;
             break;
         }
@@ -1057,6 +1070,12 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     if (card.selected) return;
     SGSetEnabled(SGRKeyNavbarHideLabels, !card.names);
     [[UISelectionFeedbackGenerator new] selectionChanged];
+    SGRRefreshTabBar();
+    [self showChoices];
+}
+
+- (void)groupShortToggled:(UISwitch *)toggle {
+    SGSetEnabled(SGRKeyNavbarGroupShortTabs, toggle.on);
     SGRRefreshTabBar();
     [self showChoices];
 }
