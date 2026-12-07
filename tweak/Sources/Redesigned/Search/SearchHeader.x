@@ -104,6 +104,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 28;
 @property(nonatomic, weak) UIView *originalParent;
 @property(nonatomic, strong) UIView *nativeRow;
 @property(nonatomic, strong) NSArray<NSLayoutConstraint *> *originalConstraints, *dockConstraints;
+@property(nonatomic, strong) NSLayoutConstraint *bottomConstraint;
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) NSUInteger originalIndex;
 @property(nonatomic) BOOL originalTranslates;
@@ -123,6 +124,50 @@ static char kDockFailedKey;
 static __weak UIWindow *sg_originWindow;
 static CGRect sg_originFrame;
 static NSTimeInterval sg_originTime;
+static CGRect sg_keyboardScreenFrame;
+static BOOL sg_keyboardFrameKnown;
+
+// A zero keyboard layout guide is valid with a hardware keyboard in the
+// simulator. Never constrain to its top unconditionally. Use the safe area
+// as the baseline and subtract only the visible keyboard overlap.
+static CGFloat keyboardOverlap(UIWindow *window) {
+    if (!window) return 0;
+    CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
+    if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+    CGRect keyboard = CGRectZero;
+    if (sg_keyboardFrameKnown) {
+        keyboard = [window convertRect:sg_keyboardScreenFrame fromCoordinateSpace:window.screen.coordinateSpace];
+    } else if (@available(iOS 15.0, *)) {
+        keyboard = window.keyboardLayoutGuide.layoutFrame;
+    }
+    if (CGRectIsEmpty(keyboard) || !CGRectIntersectsRect(keyboard, window.bounds) ||
+        CGRectGetMinY(keyboard) <= CGRectGetMinY(safe)) return 0;
+    return MAX(0, CGRectGetMaxY(safe) - CGRectGetMinY(keyboard));
+}
+
+static void keyboardChanged(NSNotification *note) {
+    NSValue *endFrame = note.userInfo[UIKeyboardFrameEndUserInfoKey];
+    if ([note.name isEqualToString:UIKeyboardWillHideNotification]) {
+        sg_keyboardFrameKnown = YES;
+        sg_keyboardScreenFrame = CGRectZero;
+    } else if (endFrame) {
+        sg_keyboardFrameKnown = YES;
+        sg_keyboardScreenFrame = endFrame.CGRectValue;
+    }
+    SGRLegacySearchDock *dock = sg_dock;
+    UIWindow *window = dock.window;
+    if (!window || !dock.bottomConstraint) return;
+    CGFloat constant = -kDockGap - keyboardOverlap(window);
+    if (fabs(dock.bottomConstraint.constant - constant) < 0.1) return;
+    [window layoutIfNeeded];
+    dock.bottomConstraint.constant = constant;
+    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    UIViewAnimationOptions curve = (UIViewAnimationOptions)([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16);
+    [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        [window layoutIfNeeded];
+    } completion:nil];
+}
+
 
 BOOL SGRLegacySearchInputActive(void) { return sg_dock.ready && sg_dock.window != nil; }
 
@@ -415,20 +460,14 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         // pass, so a deferred Auto Layout pass cannot leave a zero-size dock.
         CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
         if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
-        CGFloat bottomY = CGRectGetMaxY(safe);
-        NSLayoutYAxisAnchor *bottom = window.safeAreaLayoutGuide.bottomAnchor;
-        if (@available(iOS 15.0, *)) {
-            UIKeyboardLayoutGuide *keyboard = window.keyboardLayoutGuide;
-            CGRect keyboardFrame = keyboard.layoutFrame;
-            if (CGRectGetMinY(keyboardFrame) > CGRectGetMinY(safe)) bottomY = MIN(bottomY, CGRectGetMinY(keyboardFrame));
-            bottom = keyboard.topAnchor;
-        }
+        CGFloat overlap = keyboardOverlap(window);
+        CGFloat bottomY = CGRectGetMaxY(safe) - overlap;
         dock.frame = CGRectMake(CGRectGetMinX(safe)+kDockMargin, bottomY-kDockGap-kDockHeight, MAX(0, CGRectGetWidth(safe)-2*kDockMargin), kDockHeight);
         [window addSubview:dock];
+        dock.bottomConstraint = [dock.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-kDockGap-overlap];
         dock.dockConstraints = @[[dock.leadingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.leadingAnchor constant:kDockMargin],
                                  [dock.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-kDockMargin],
-                                 [dock.heightAnchor constraintEqualToConstant:kDockHeight],
-                                 [dock.bottomAnchor constraintEqualToAnchor:bottom constant:-kDockGap]];
+                                 [dock.heightAnchor constraintEqualToConstant:kDockHeight], dock.bottomConstraint];
         [NSLayoutConstraint activateConstraints:dock.dockConstraints];
         UIView *text = namedIn(row, @"SearchBarSearch.TextField");
         BOOL hadFocus = text.isFirstResponder;
@@ -557,6 +596,10 @@ static char kHeaderLeaving;
 
 %ctor {
     if (!SGRedesignedUI() || !SGBelowiOS26()) return;
+    for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                                                   usingBlock:^(NSNotification *note) { keyboardChanged(note); }];
+    }
     // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
     Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     if (header) {
