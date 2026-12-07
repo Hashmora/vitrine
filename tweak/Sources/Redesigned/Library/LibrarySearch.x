@@ -20,9 +20,10 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRRepaint.h"
+#import "Redesigned/Kit/SGRSearchDock.h"
 #import "Library.h"
 
-static char kFieldKey, kCancelKey, kCancelButtonKey, kFieldGlassKey, kCancelGlassKey;
+static char kFieldKey, kCancelKey, kCancelButtonKey, kFieldGlassKey, kCancelGlassKey, kSearchDockKey;
 
 // Room Cancel's capsule takes beside its label on each side, and its height (the field's). The capsule keeps kEdgeInset
 // from the screen's edge (the header's own inset) and kFieldGap from the field, so it narrows and slides in before it
@@ -80,15 +81,51 @@ static void glassSearch(UIView *page, UIView *field, UIView *cancel) {
     SGRGlassCapsuleInside(button, &kCancelGlassKey, CGSizeMake(width, kCancelHeight), NO);
 }
 
+static BOOL dockLibraryField(UIView *page, UIView *header, UIView *field, UIView *cancel) {
+    if (objc_getAssociatedObject(page, &kSearchDockKey)) return YES;
+    if (![field isKindOfClass:UITextField.class] || !field.window) return NO;
+    UIView *button = SGRFindByIdentifier(cancel, @"Components.Header.UI.Toolbar.Button", &kCancelButtonKey);
+    if (![button isKindOfClass:UIControl.class] || !((UIControl *)button).allControlEvents) return NO;
+    __weak UIControl *nativeCancel = (UIControl *)button;
+    SGRSearchDock *dock = [SGRSearchDock showField:(UITextField *)field close:^{ SGRSendSearchAction(nativeCancel); }];
+    if (!dock) return NO;
+    objc_setAssociatedObject(page, &kSearchDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    sgr_showSearchField = field;
+    field.backgroundColor = UIColor.clearColor;
+    field.layer.cornerRadius = 0;
+    ((UIView *)objc_getAssociatedObject(field, &kFieldGlassKey)).hidden = YES;
+    cancel.alpha = 0;
+    // Keep Spotify's scroll geometry and header ownership. The empty
+    // search toolbar should neither draw over results nor receive touches.
+    header.alpha = 0;
+    return YES;
+}
+
 %hook _TtC28YourLibrary_YourLibraryXImpl21YourLibrarySearchView
+- (void)didMoveToWindow {
+    %orig;
+    UIView *page = (UIView *)self;
+    if (page.window) return;
+    SGRSearchDock *dock = objc_getAssociatedObject(page, &kSearchDockKey);
+    [dock restoreField];
+    objc_setAssociatedObject(page, &kSearchDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *header = childNamed(page, @"YourLibrarySearchHeaderView");
+    header.alpha = 1;
+    SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.ButtonContainer", &kCancelKey).alpha = 1;
+}
 - (void)layoutSubviews {
     %orig;
     UIView *header = childNamed((UIView *)self, @"YourLibrarySearchHeaderView");
     if (!header) return;
     SGRLibraryClearScrim(header);
+    if (objc_getAssociatedObject(self, &kSearchDockKey)) {
+        header.alpha = 0;
+        return;
+    }
     UIView *field = SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
     UIView *cancel = SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.ButtonContainer", &kCancelKey);
     if (SGBelowiOS26()) {
+        if (dockLibraryField((UIView *)self, header, field, cancel)) return;
         glassSearch((UIView *)self, field, cancel);
     } else {
         capsule(field);

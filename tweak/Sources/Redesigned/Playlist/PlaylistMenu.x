@@ -130,6 +130,26 @@ void SGRPlaylistTakeSort(UIView *page, UIView *button) {
     }
 }
 
+static char kPinnedSortKey, kPinnedSortSlotKey, kCurationSortKey;
+
+static void placeSort(UIView *page, NSUInteger slot, UIView *button) {
+    static UIImage *glyph;
+    if (!glyph) glyph = [UIImage systemImageNamed:@"arrow.up.arrow.down"];
+    SGRMirrorButton *pinned = SGRPinnedTrailing(page, &kPinnedSortKey, button, slot, glyph);
+    pinned.accessibilityIdentifier = @"Vitrine.PlaylistSort";
+    pinned.accessibilityLabel = button.superview.accessibilityLabel ?: button.accessibilityLabel ?: NSLocalizedString(@"Sort", nil);
+}
+
+void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, BOOL hasMore) {
+    if (!page) return;
+    SGRPlaylistTakeSort(page, headerButton);
+    NSUInteger slot = hasMore ? 1 : 0;
+    objc_setAssociatedObject(page, &kPinnedSortSlotKey, @(slot), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *toolbar = objc_getAssociatedObject(page, &kToolbarKey);
+    UIView *button = headerButton ?: objc_getAssociatedObject(toolbar, &kCurationSortKey);
+    if (button || objc_getAssociatedObject(page, &kPinnedSortKey)) placeSort(page, slot, button);
+}
+
 // The cell that carries the curation row, as it lays out. Held from the page rather than from the cell: the
 // list reuses the cell once it has scrolled past, and the sheet is opened from the top of a page one is
 // usually well down. Held strongly for the same reason, so there is still a row to fire once the cell is gone;
@@ -141,6 +161,10 @@ void SGRPlaylistTakeCuration(UIView *cell) {
     objc_setAssociatedObject(page, &kToolbarKey, toolbar, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *sort = nil, *mix = nil;
     pillsIn(toolbar, &sort, &mix);
+    objc_setAssociatedObject(toolbar, &kCurationSortKey, sort, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSNumber *slot = objc_getAssociatedObject(page, &kPinnedSortSlotKey);
+    UIView *button = objc_getAssociatedObject(page, &kSortKey) ?: sort;
+    if (slot && button) placeSort(page, slot.unsignedIntegerValue, button);
     static BOOL logged;
     if (!logged) {
         logged = YES;

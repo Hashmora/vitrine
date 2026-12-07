@@ -6,6 +6,8 @@
 // capsule too, so the field and Cancel float over the page.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRSearchDock.h"
+#import "Playlist.h"
 
 static char kBoxKey, kGlassKey, kGlassDimKey, kCancelGlassKey, kCancelDimKey;
 
@@ -70,9 +72,83 @@ static void clearBackdrop(UIView *bar) {
 }
 %end
 
+static char kDockKey, kNavigationAlphaKey, kSearchLeavingKey;
+
+SGRSearchDock *SGRPlaylistSearchDock(UIViewController *controller) {
+    return objc_getAssociatedObject(controller, &kDockKey);
+}
+
+static void dockPlaylistField(UIViewController *controller) {
+    if (objc_getAssociatedObject(controller, &kDockKey) ||
+        [objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue]) return;
+    UINavigationController *stack = controller.navigationController;
+    UINavigationBar *navigation = stack.navigationBar;
+    UIView *title = controller.navigationItem.titleView;
+    UIView *source = SGRFindByIdentifier(title, @"PL.SearchViewController.SearchBar", NULL);
+    if (!source) source = SGRFindByIdentifier(navigation, @"PL.SearchViewController.SearchBar", NULL);
+    UISearchBar *bar = [source isKindOfClass:UISearchBar.class] ? (UISearchBar *)source : nil;
+    UITextField *field = bar.searchTextField;
+    if ([source isKindOfClass:UITextField.class]) field = (UITextField *)source;
+    if (!field.window || field.window != controller.viewIfLoaded.window) return;
+    UIBarButtonItem *cancel = controller.navigationItem.rightBarButtonItem ?: navigation.topItem.rightBarButtonItem;
+    BOOL canCancelBar = [bar.delegate respondsToSelector:@selector(searchBarCancelButtonClicked:)];
+    if (!cancel.action && !canCancelBar && stack.topViewController != controller) return;
+    __weak UIViewController *weakController = controller;
+    __weak UIBarButtonItem *nativeCancel = cancel;
+    __weak UISearchBar *nativeBar = bar;
+    SGRSearchDock *dock = [SGRSearchDock showField:field close:^{
+        UIBarButtonItem *item = nativeCancel;
+        if (item.action && [UIApplication.sharedApplication sendAction:item.action to:item.target from:item forEvent:nil]) return;
+        UISearchBar *searchBar = nativeBar;
+        if ([searchBar.delegate respondsToSelector:@selector(searchBarCancelButtonClicked:)]) {
+            [searchBar.delegate searchBarCancelButtonClicked:searchBar];
+            return;
+        }
+        UIViewController *page = weakController;
+        UINavigationController *nav = page.navigationController;
+        if (page && nav.topViewController == page) [nav popViewControllerAnimated:YES];
+    }];
+    if (!dock) return;
+    objc_setAssociatedObject(controller, &kDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(controller, &kNavigationAlphaKey, @(navigation.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    navigation.alpha = 0;
+    [controller.viewIfLoaded setNeedsLayout];
+}
+
+%group SGRPlaylistFindDock
+%hook _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController
+- (void)viewWillAppear:(BOOL)animated {
+    objc_setAssociatedObject(self, &kSearchLeavingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    %orig;
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    dockPlaylistField((UIViewController *)self);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    dockPlaylistField((UIViewController *)self);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    UIViewController *controller = (UIViewController *)self;
+    objc_setAssociatedObject(self, &kSearchLeavingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGRSearchDock *dock = objc_getAssociatedObject(self, &kDockKey);
+    if (dock) {
+        [dock restoreField];
+        objc_setAssociatedObject(self, &kDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSNumber *alpha = objc_getAssociatedObject(self, &kNavigationAlphaKey);
+        controller.navigationController.navigationBar.alpha = alpha.doubleValue;
+    }
+    %orig;
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
     %init;
+    Class search = SGRSwiftClass(@"ListUXPlatform_FreeTierPlaylistImpl", @"FTPSearchViewController");
+    if (search) %init(SGRPlaylistFindDock, _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController = search);
     SGRequireClasses(@[@"SPTSearchBar"]);
 }

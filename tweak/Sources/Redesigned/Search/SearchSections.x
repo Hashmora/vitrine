@@ -150,7 +150,7 @@ static void expand(UICollectionViewCell *cell) {
 // is not a collection cell and cannot be measured by measure(). Keep
 // Spotify's contentInset (its header tracks it) and reuse the cell shift.
 void SGRSearchSetHostedHeaderGap(UICollectionView *list, CGFloat height) {
-    if (!list || sg_headerGap == height) return;
+    if (!list || list != sg_list || sg_headerGap == height) return;
     sg_headerGap = height;
     shiftVisibleItems(list);
 }

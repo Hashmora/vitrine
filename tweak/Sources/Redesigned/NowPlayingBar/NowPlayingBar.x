@@ -225,19 +225,23 @@ static void restyleCardContent(UIView *card, BOOL compactGlass) {
 // The native duration slot can be a sibling of the painted card. Its 56pt
 // layout stays unchanged when the visible glass is narrowed to 48pt. Measure
 // in the glass host, then convert into the actual duration slot's parent.
-static void alignCompactProgress(UIView *bar, UIView *glass) {
-    if (!bar.window || !glass.superview || glass.bounds.size.height <= 0) return;
-    __block UIView *duration = nil;
-    SGForEachView(bar, ^(UIView *v) {
-        if (!duration && [v.accessibilityIdentifier isEqualToString:@"now-playing-bar-duration"]) duration = v;
-    });
-    if (!duration.superview || duration.bounds.size.height <= 0) return;
-    CGRect target = [duration.superview convertRect:glass.bounds fromView:glass];
-    CGRect frame = duration.frame;
-    // Keep Spotify's horizontal layout; only move its two-point progress line
-    // inside the visible pane, preserving the existing six-point bottom inset.
-    frame.origin.y = CGRectGetMaxY(target) - 6 - CGRectGetHeight(frame);
-    if (!CGRectEqualToRect(duration.frame, frame)) duration.frame = frame;
+static void alignCompactProgress(UIView *duration, UIView *glass) {
+    UIView *track = duration.subviews.firstObject;
+    if (!track || !duration.superview) return;
+    CGAffineTransform placement = CGAffineTransformIdentity;
+    if (glass.window && duration.window == glass.window && CGRectGetWidth(duration.bounds) > 0) {
+        CGRect pane = [duration.superview convertRect:glass.bounds fromView:glass];
+        CGFloat bottom = 1;
+        CGFloat radius = CGRectGetHeight(pane) / 2;
+        CGFloat inset = radius - sqrt(MAX(0, bottom * (2 * radius - bottom)));
+        CGFloat width = MAX(0, CGRectGetWidth(pane) - 2 * inset);
+        CGFloat y = CGRectGetMaxY(pane) - bottom - CGRectGetHeight(duration.bounds) / 2;
+        placement = CGAffineTransformMake(width / CGRectGetWidth(duration.bounds), 0, 0, 1,
+                                          CGRectGetMidX(pane) - duration.center.x, y - duration.center.y);
+    }
+    // Spotify owns the duration controller's constraints. Move its drawing
+    // inside that slot so an Auto Layout pass cannot undo the placement.
+    if (!CGAffineTransformEqualToTransform(track.transform, placement)) track.transform = placement;
 }
 
 // The strip's own pane, a strip high less the gaps, on the card's side the strip is on. It is the card's glass,
@@ -747,7 +751,13 @@ static void styleNowPlayingBar(UIViewController *container) {
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
-    if (compactGlass) alignCompactProgress(bar, glass);
+    if (SGRLegacyTabBarOn()) {
+        static char kDurationKey;
+        UIView *duration = SGFindRemembered(bar, &kDurationKey, ^BOOL(UIView *view) {
+            return [view.accessibilityIdentifier isEqualToString:@"now-playing-bar-duration"];
+        });
+        alignCompactProgress(duration, compactGlass ? glass : nil);
+    }
     SGShapeGlass(glass, radius, compactGlass);
     if (SGRLegacyTabBarOn()) glass.layer.cornerCurve = compactGlass || SGUseLegacyGlass() ? kCACornerCurveCircular : kCACornerCurveContinuous;
     // Dimmed as the tab bar's glass is, so the card's text and buttons stand out over a bright page (below iOS 26).
@@ -838,6 +848,20 @@ void SGRNowPlayingBarRestoreLegacyCard(void) {
 }
 %end
 
+%group SGRLegacyDuration
+%hook _TtC18NowPlaying_BarImpl22DurationViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *duration = ((UIViewController *)self).viewIfLoaded;
+    UIView *host = sg_inline ?: sg_searchShift;
+    if (host && [duration isDescendantOfView:host] &&
+        CGRectGetHeight(sg_cardGlass.bounds) == SGRLegacyCompactSide) {
+        alignCompactProgress(duration, sg_cardGlass);
+    }
+}
+%end
+%end
+
 // A page's marquee lays out again when Spotify gives it a new track, which nothing else of the bar's does.
 %hook _TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel
 - (void)layoutSubviews {
@@ -877,6 +901,8 @@ static void restyleAfterPlayer(void) {
     %init;
     // Below iOS 26 only: the redesign's iOS 26 bar stays as it is on main.
     if (SGBelowiOS26()) {
+        Class duration = NSClassFromString(@"NowPlaying_BarImpl.DurationViewController");
+        if (duration) %init(SGRLegacyDuration, _TtC18NowPlaying_BarImpl22DurationViewController = duration);
         [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) { restyleAfterPlayer(); }];
     }

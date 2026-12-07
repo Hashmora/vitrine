@@ -84,6 +84,8 @@ BOOL SGRLegacyBrowseSearchIsHosted(UIView *field);
 void SGRLegacyRefreshSearchPresentation(void);
 BOOL SGRLegacySearchInputActive(void);
 void SGRLegacyBeginSearchInputTransition(UIView *source);
+BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill);
+void SGRLegacySearchPillShowsPrompt(UIView *pill, BOOL show);
 
 // TabBarRoom.m, the same for both bars. The hold on Spotify's Home that opens Mod Settings, added once.
 void SGRHoldHomeForModSettings(UIView *stockBar);

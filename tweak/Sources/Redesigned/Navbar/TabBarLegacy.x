@@ -1800,6 +1800,7 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
 @interface SGRLegacySearchPill : UIControl
 @property (nonatomic, weak) UIView *source;
 - (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed;
+- (void)showPrompt:(BOOL)show;
 @end
 @implementation SGRLegacySearchPill {
     UIImageView *_icon;
@@ -1856,7 +1857,11 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
     // hidden stock Browse button just to trigger navigation.
     forwardTap(source);
 }
+- (void)showPrompt:(BOOL)show {
+    _icon.alpha = _prompt.alpha = show ? 1 : 0;
+}
 - (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed {
+    if (SGRLegacySearchTransitionOwnsPill(self)) return;
     self.source = source;
     if (!source) {
         if (!_presented) return;
@@ -1906,6 +1911,10 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
     [self layoutIfNeeded];
 }
 @end
+
+void SGRLegacySearchPillShowsPrompt(UIView *pill, BOOL show) {
+    if ([pill isKindOfClass:SGRLegacySearchPill.class]) [(SGRLegacySearchPill *)pill showPrompt:show];
+}
 
 static char kGlassMaskKey, kTintMaskKey;
 
@@ -2122,17 +2131,17 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
                            : MIN(CGRectIsNull(card) ? kNavCircleSide : card.size.height, platter.size.height);
     CGFloat circleY = platter.origin.y + (platter.size.height - side) / 2;
     BOOL wideSearch = searchMode && !sg_minimized;
-    CGFloat compactMargin = wideSearch ? 28 : (compact ? 21 : kNavGlassMargin);
+    CGFloat compactMargin = wideSearch ? 20 : (compact ? 21 : kNavGlassMargin);
     sg_leadFrame = CGRectMake(compactMargin, circleY, side, side);
     // The disappearing control is still the compact control, not the
     // expanded split-tab geometry. In particular its center must not jump
     // toward the screen edge before the capsule starts opening.
     CGFloat leadSide = MIN(kNavCompactCircleSide, platter.size.height);
-    CGRect compactLead = CGRectMake(wideSearch ? 28 : 21,
+    CGRect compactLead = CGRectMake(wideSearch ? compactMargin : 21,
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
     CGRect quietCircle = compactLead;
-    if (wideSearch) sg_trailFrame = CGRectMake(CGRectGetMaxX(compactLead) + 12, circleY,
-        SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), compactMargin, side, 12), side);
+    if (wideSearch) sg_trailFrame = CGRectMake(CGRectGetMaxX(compactLead) + 8, circleY,
+        SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), compactMargin, side, 8), side);
     else if (searchMode && sg_minimized) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else if (!trailSource) sg_trailFrame = CGRectZero;
     else if (compact) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
@@ -2254,8 +2263,14 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     if (enteringSearch && wasCompact && trailSource == bar.searchSource && trail && !CGRectIsEmpty(trail.bounds))
         collapsed = [trail convertRect:trail.bounds toView:host];
     [searchPill updateSource:searchMode && !inputActive ? browseField : nil frame:sg_trailFrame from:inputActive ? CGRectZero : collapsed];
-    SGRLegacySetBrowseSearchHosted(searchMode && !inputActive && searchPill.superview == host && CGRectGetWidth(sg_trailFrame) >= 40 ? browseField : nil);
-    if (searchMode) [host bringSubviewToFront:searchPill];
+    // A focused controller temporarily covers Browse. Keep its original
+    // top field suppressed until the bottom proxy can take over again.
+    UIView *selectedSource = bar.apartSelected ? bar.apartSource : sourceForItem(bar, bar.lastRealItem);
+    if (searchMode && searchPill.superview == host && CGRectGetWidth(sg_trailFrame) >= 40 && browseField)
+        SGRLegacySetBrowseSearchHosted(browseField);
+    else if (!inputActive && selectedSource && !isSearchSource(selectedSource))
+        SGRLegacySetBrowseSearchHosted(nil);
+    if (searchMode && searchPill.superview == host) [host bringSubviewToFront:searchPill];
 
     // The full bar rolls out of the leading circle and back into it: the capsule's glass and film show the whole way, cut by a
     // mask from the circle's place and size to the capsule's on the one spring the change moves on (the mask is a view, so it
@@ -2286,6 +2301,11 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         finishRollGlyph(bar, host, (SGRLegacyLens *)selPill);
     if (roll) {
         NSUInteger generation = ++sg_rollGeneration;
+        CALayer *movingGlass = sg_rollRadius ? navGlass.layer.presentationLayer : nil;
+        CALayer *movingMask = sg_rollRadius ? navGlass.maskView.layer.presentationLayer : nil;
+        BOOL retarget = movingGlass && movingMask && CATransform3DIsAffine(movingGlass.transform);
+        CGRect movingFrame = retarget ? movingMask.frame : CGRectZero;
+        CGAffineTransform movingTransform = retarget ? CATransform3DGetAffineTransform(movingGlass.transform) : CGAffineTransformIdentity;
         CGRect full = (CGRect){CGPointZero, platter.size};
         // The circle in the glass's own coordinates, with the glass slid to it.
         // Finish at the actual 48pt compact diameter, not the 62pt
@@ -2296,10 +2316,11 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         [UIView performWithoutAnimation:^{
             SGRShowGlass(navGlass, YES);
             navTint.alpha = 1;
-            navGlass.transform = navTint.transform = compact ? CGAffineTransformIdentity : slid;
+            navGlass.transform = navTint.transform = retarget ? movingTransform : (compact ? CGAffineTransformIdentity : slid);
+            CGRect start = retarget ? movingFrame : (compact ? full : dot);
             for (UIView *mask in @[glassMask, tintMask]) {
-                mask.frame = compact ? full : dot;
-                mask.layer.cornerRadius = (compact ? full : dot).size.height / 2;
+                mask.frame = start;
+                mask.layer.cornerRadius = MIN(CGRectGetWidth(start), CGRectGetHeight(start)) / 2;
             }
             NSMutableArray<UIView *> *clipped = [NSMutableArray arrayWithArray:@[bar, selPill]];
             if (bar.selectedArtwork) [clipped addObject:bar.selectedArtwork];
@@ -2320,8 +2341,15 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
             [UIView animateWithDuration:compact ? 0.16 : 0.12 delay:compact ? MAX(0, duration * 0.5) : 0 options:options
                              animations:^{ lead.glyph.alpha = compact ? 1 : 0; } completion:nil];
         }
-        [UIView animateWithDuration:0.16 delay:0 options:options animations:^{ selPill.alpha = compact ? 0 : 1; } completion:nil];
-        [UIView animateWithDuration:compact ? 0.1 : 0.22 delay:compact ? 0 : 0.1 options:options animations:tabsFade completion:nil];
+        if (compact) {
+            [UIView animateWithDuration:0.16 delay:0 options:options animations:^{ selPill.alpha = 0; } completion:nil];
+            [UIView animateWithDuration:0.1 delay:0 options:options animations:tabsFade completion:nil];
+        } else {
+            // The moving mask reveals the tabs as the player rises. Starting
+            // another delayed crossfade made the tabs lag behind the capsule.
+            selPill.alpha = 1;
+            tabsFade();
+        }
         // Once the spring has carried the mask home: the masks off, and, minimized, the circle's own glass in the capsule's place.
         __weak SGRLegacyCircle *weakLead = lead;
         [follower followUntilSettled:^{
@@ -2395,13 +2423,12 @@ static void setMinimized(BOOL minimized, BOOL animated) {
         [UIView performWithoutAnimation:apply];
         return;
     }
-    // Minimizing is SGRMotionBar's spring with no overshoot. The full bar coming back has a little: the capsule
-    // grows out of the circle and settles, the card goes back above it on the same spring.
+    // Use one spring for the unfolding capsule and the player's lift.
     if (SGRReduceMotion()) {
         SGRAnimate(SGRMotionBar, apply, nil);
         return;
     }
-    [UIView animateWithDuration:minimized ? 0.40 : 0.30 delay:0 usingSpringWithDamping:minimized ? 1.0 : 0.8 initialSpringVelocity:0
+    [UIView animateWithDuration:minimized ? 0.40 : 0.28 delay:0 usingSpringWithDamping:minimized ? 1.0 : 0.9 initialSpringVelocity:0
         options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
         animations:apply completion:nil];
 }

@@ -2,6 +2,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRSearchDock.h"
 
 static const CGFloat kSearchHeight = 38, kSearchHeaderHeight = 48, kRevealPull = 36;
 static char kSearchPane, kSearchDim, kCancelPane;
@@ -254,6 +255,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 
 @implementation SGModSearchPage {
     SGModSearchHeader *_searchHeader;
+    SGRSearchDock *_searchDock;
     NSArray<SGModSection *> *_original;
     NSArray<SGModSearchEntry *> *_catalog, *_results;
     BOOL _searchOpen, _pullArmed, _revealOnRelease, _filtering, _changingHeader, _hideScheduled;
@@ -373,7 +375,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
         return;
     }
     CGFloat pull = -offset;
-    if (_pullArmed && pull > 0) {
+    if (![self usesBottomSearch] && _pullArmed && pull > 0) {
         [self ensureSearchHeader];
         _searchHeader.hidden = NO;
         _searchHeader.alpha = MIN(1, pull / kRevealPull);
@@ -393,7 +395,10 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
     BOOL reveal = _revealOnRelease;
     _pullArmed = _revealOnRelease = NO;
-    if (reveal) [self openSearch];
+    if (reveal) {
+        if ([self usesBottomSearch]) [self accessibleSearch:nil];
+        else [self openSearch];
+    }
     else if (!_searchOpen) _searchHeader.hidden = YES;
     else if (!decelerate) [self hideScrolledSearch];
 }
@@ -432,8 +437,19 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     return YES;
 }
 
+- (BOOL)usesBottomSearch {
+    return SGRedesignedUI() && SGBelowiOS26() &&
+        self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact;
+}
+
+- (void)showBottomSearch {
+    if (_searchDock || ![self usesBottomSearch]) return;
+    __weak typeof(self) weakSelf = self;
+    _searchDock = [SGRSearchDock showField:_searchHeader.field close:^{ [weakSelf closeSearch]; }];
+}
+
 - (void)placeActiveSearch {
-    if (!_filtering) return;
+    if (!_filtering || _searchDock) return;
     UITableView *table = self.tableView;
     CGFloat y = CGRectGetMinY(table.bounds) + table.adjustedContentInset.top - kSearchHeaderHeight;
     _searchHeader.frame = CGRectMake(0, y, table.bounds.size.width, kSearchHeaderHeight);
@@ -450,9 +466,10 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     UITableView *table = self.tableView;
     _baseSearchTop = table.contentInset.top;
     _baseIndicatorTop = table.verticalScrollIndicatorInsets.top;
+    [self showBottomSearch];
     table.tableHeaderView = nil;
-    _searchHeader.backgroundColor = UIColor.blackColor;
-    [table addSubview:_searchHeader];
+    _searchHeader.backgroundColor = _searchDock ? UIColor.clearColor : UIColor.blackColor;
+    if (!_searchDock) [table addSubview:_searchHeader];
     [self updateSettingsInsets];
     [self placeActiveSearch];
     [self replaceSettingsSections:@[]];
@@ -464,6 +481,8 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 - (void)closeSearch {
     if (!_searchOpen) return;
     [_searchHeader.field resignFirstResponder];
+    [_searchDock restoreField];
+    _searchDock = nil;
     _searchHeader.field.text = @"";
     BOOL wasActive = _filtering;
     _catalog = _results = nil;
@@ -513,8 +532,20 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     if (_filtering) [self queryChanged];
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (_filtering && [self usesBottomSearch] && !_searchDock) {
+        [self.tableView addSubview:_searchHeader];
+        [self showBottomSearch];
+        if (_searchDock) [_searchHeader removeFromSuperview];
+        [self updateSettingsInsets];
+    }
+}
+
 - (void)viewWillDisappear:(BOOL)animated {
     [_searchHeader.field resignFirstResponder];
+    [_searchDock restoreField];
+    _searchDock = nil;
     _keyboardBottom = 0;
     [super viewWillDisappear:animated];
 }
@@ -538,11 +569,13 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     if (!_filtering) return;
     UITableView *table = self.tableView;
     UIEdgeInsets inset = table.contentInset;
-    inset.top = _baseSearchTop + kSearchHeaderHeight;
-    if (_keyboardBottom > 0) inset.bottom = _keyboardBottom;
+    CGFloat headerRoom = _searchDock ? 0 : kSearchHeaderHeight;
+    inset.top = _baseSearchTop + headerRoom;
+    if (_searchDock) inset.bottom = _keyboardBottom + 64;
+    else if (_keyboardBottom > 0) inset.bottom = _keyboardBottom;
     if (!UIEdgeInsetsEqualToEdgeInsets(table.contentInset, inset)) table.contentInset = inset;
     UIEdgeInsets indicator = table.verticalScrollIndicatorInsets;
-    indicator.top = _baseIndicatorTop + kSearchHeaderHeight;
+    indicator.top = _baseIndicatorTop + headerRoom;
     indicator.bottom = inset.bottom;
     if (!UIEdgeInsetsEqualToEdgeInsets(table.verticalScrollIndicatorInsets, indicator))
         table.verticalScrollIndicatorInsets = indicator;

@@ -53,13 +53,16 @@ static void invalidateBrowseLayout(UIView *field) {
 void SGRLegacySetBrowseSearchHosted(UIView *field) {
     UIView *old = sg_hostedBrowseField;
     if (old != field) {
-        if (old && old.alpha == 0) old.alpha = sg_browseOriginalAlpha;
         sg_hostedBrowseField = field;
+        if (old && old.alpha == 0) old.alpha = sg_browseOriginalAlpha;
         sg_browseOriginalAlpha = field.alpha;
         invalidateBrowseLayout(old);
         invalidateBrowseLayout(field);
     }
-    if (field && field.alpha != 0) field.alpha = 0;
+    if (field && field.alpha != 0) {
+        [UIView performWithoutAnimation:^{ field.alpha = 0; }];
+        [field.layer removeAnimationForKey:@"opacity"];
+    }
 }
 
 static void registerBrowseField(UIView *field) {
@@ -71,7 +74,8 @@ static void registerBrowseField(UIView *field) {
     BOOL eligible = SGRLegacyBrowseSearchField() != nil;
     if (previous != sg_browseField || eligible != wasEligible) {
         wasEligible = eligible;
-        if (sg_hostedBrowseField && sg_hostedBrowseField != sg_browseField) SGRLegacySetBrowseSearchHosted(nil);
+        if (sg_browseField && sg_hostedBrowseField && sg_hostedBrowseField != sg_browseField)
+            SGRLegacySetBrowseSearchHosted(sg_browseField);
         SGRLegacyRefreshSearchPresentation();
     }
     // Spotify can repaint the source on a later pass. Its underlying action
@@ -179,6 +183,14 @@ static void styleSearchField(UIView *button) {
 }
 
 %hook _TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary
+- (void)setAlpha:(CGFloat)alpha {
+    if ((UIView *)self == sg_hostedBrowseField) {
+        if (alpha > 0) sg_browseOriginalAlpha = alpha;
+        %orig(0);
+        return;
+    }
+    %orig;
+}
 - (void)layoutSubviews {
     %orig;
     styleSearchField((UIView *)self);

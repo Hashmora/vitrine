@@ -1,0 +1,214 @@
+#import "SGRSearchDock.h"
+#import "SGRKit.h"
+#import "Core/SGCore.h"
+
+static const CGFloat kHeight = 48, kGap = 8, kMargin = 8;
+static char kFieldPane, kClosePane, kFieldDim, kCloseDim;
+static CGRect sg_keyboardFrame;
+static __weak SGRSearchDock *sg_visibleDock;
+
+static CGFloat keyboardOverlap(UIWindow *window) {
+    CGRect keyboard = [window convertRect:sg_keyboardFrame fromCoordinateSpace:window.screen.coordinateSpace];
+    if (CGRectIsEmpty(keyboard) || CGRectGetMaxY(keyboard) < CGRectGetMaxY(window.bounds) - 1 ||
+        CGRectGetWidth(keyboard) < CGRectGetWidth(window.bounds) / 2) return 0;
+    return MAX(0, CGRectGetMaxY(window.bounds) - window.safeAreaInsets.bottom - CGRectGetMinY(keyboard));
+}
+
+@interface SGRSearchDock ()
+@property (nonatomic, strong) NSLayoutConstraint *bottom;
+@end
+
+BOOL SGRSendSearchAction(UIControl *control) {
+    for (NSNumber *event in @[@(UIControlEventTouchUpInside), @(UIControlEventPrimaryActionTriggered)]) {
+        if (control.allControlEvents & event.unsignedIntegerValue) {
+            [control sendActionsForControlEvents:event.unsignedIntegerValue];
+            return YES;
+        }
+    }
+    return NO;
+}
+
+@implementation SGRSearchDock {
+    __weak UIView *_parent;
+    UITextField *_field;
+    UIView *_capsule;
+    UIButton *_close;
+    void (^_closeAction)(void);
+    NSArray<NSLayoutConstraint *> *_originConstraints;
+    CGRect _originFrame;
+    NSUInteger _originIndex;
+    UIViewAutoresizing _originMask;
+    BOOL _originTranslates;
+    BOOL _addedMagnifier;
+    UITextFieldViewMode _originLeftMode, _originClearMode;
+}
+
++ (instancetype)showField:(UITextField *)field close:(void (^)(void))close {
+    UIWindow *window = field.window;
+    UIView *parent = field.superview;
+    if (!window || !parent || window.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact) return nil;
+    SGRSearchDock *dock = [self new];
+    dock.accessibilityIdentifier = @"Vitrine.LocalSearchDock";
+    dock.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    dock->_parent = parent;
+    dock->_field = field;
+    dock->_originFrame = field.frame;
+    dock->_originIndex = [parent.subviews indexOfObjectIdenticalTo:field];
+    dock->_originTranslates = field.translatesAutoresizingMaskIntoConstraints;
+    dock->_originMask = field.autoresizingMask;
+    dock->_closeAction = close;
+    dock->_originLeftMode = field.leftViewMode;
+    dock->_originClearMode = field.clearButtonMode;
+    if (field.clearButtonMode == UITextFieldViewModeNever) field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    if (!field.leftView) {
+        UIImage *glyph = [UIImage systemImageNamed:@"magnifyingglass" withConfiguration:
+            [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium]];
+        UIImageView *icon = [[UIImageView alloc] initWithImage:glyph];
+        icon.frame = CGRectMake(0, 0, 28, 20);
+        icon.contentMode = UIViewContentModeLeft;
+        icon.tintColor = UIColor.whiteColor;
+        field.leftView = icon;
+        field.leftViewMode = UITextFieldViewModeAlways;
+        dock->_addedMagnifier = YES;
+    }
+    NSMutableArray *constraints = [NSMutableArray new];
+    for (UIView *ancestor = parent; ancestor; ancestor = ancestor.superview) {
+        for (NSLayoutConstraint *constraint in ancestor.constraints) {
+            if (constraint.active && (constraint.firstItem == field || constraint.secondItem == field) &&
+                ![constraint isKindOfClass:NSClassFromString(@"NSAutoresizingMaskLayoutConstraint")]) {
+                [constraints addObject:constraint];
+            }
+        }
+        if (ancestor == window) break;
+    }
+    dock->_originConstraints = constraints;
+    CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+    CGRect origin = [field convertRect:field.bounds toView:window];
+    CGFloat overlap = keyboardOverlap(window);
+    dock.frame = CGRectMake(CGRectGetMinX(safe) + kMargin, CGRectGetMaxY(safe) - kHeight - kGap - overlap,
+                            CGRectGetWidth(safe) - 2 * kMargin, kHeight);
+    dock->_capsule = [UIView new];
+    [dock addSubview:dock->_capsule];
+    dock->_close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [dock->_close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:
+                            [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium]]
+                  forState:UIControlStateNormal];
+    dock->_close.tintColor = UIColor.whiteColor;
+    dock->_close.accessibilityLabel = NSLocalizedString(@"Cancel", nil);
+    dock->_close.accessibilityIdentifier = @"Vitrine.LocalSearchClose";
+    [dock->_close addTarget:dock action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [dock addSubview:dock->_close];
+    BOOL focused = field.isFirstResponder;
+    [window addSubview:dock];
+    dock.translatesAutoresizingMaskIntoConstraints = NO;
+    dock.bottom = [dock.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor
+                                                   constant:-kGap - overlap];
+    [NSLayoutConstraint activateConstraints:@[
+        [dock.leadingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.leadingAnchor constant:kMargin],
+        [dock.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-kMargin],
+        [dock.heightAnchor constraintEqualToConstant:kHeight],
+        dock.bottom,
+    ]];
+    [NSLayoutConstraint deactivateConstraints:constraints];
+    [dock->_capsule addSubview:field];
+    field.translatesAutoresizingMaskIntoConstraints = YES;
+    field.autoresizingMask = UIViewAutoresizingNone;
+    sg_visibleDock = dock;
+    [dock setNeedsLayout];
+    [dock layoutIfNeeded];
+    if (focused && !field.isFirstResponder) [field becomeFirstResponder];
+    if (!SGRReduceMotion()) {
+        dock.transform = CGAffineTransformMakeTranslation(0, MAX(-24, MIN(24, CGRectGetMidY(origin) - CGRectGetMidY(dock.frame))));
+        dock.alpha = 0;
+        [UIView animateWithDuration:0.23 delay:0 options:UIViewAnimationOptionCurveEaseOut |
+            UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+            dock.transform = CGAffineTransformIdentity;
+            dock.alpha = 1;
+        } completion:nil];
+    }
+    return dock;
+}
+
+static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
+    UIView *glass = SGGlassFor(host, paneKey);
+    glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    glass.frame = host.bounds;
+    SGShapeGlass(glass, kHeight / 2, YES);
+    if (SGBelowiOS26()) {
+        SGRDarkenGlass(glass, dimKey, kHeight / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+        SGRGlassSetFilm(glass, YES, kHeight / 2);
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = CGRectGetWidth(self.bounds);
+    _capsule.frame = CGRectMake(0, 0, MAX(0, width - kHeight - kGap), kHeight);
+    _close.frame = CGRectMake(width - kHeight, 0, kHeight, kHeight);
+    _field.frame = CGRectInset(_capsule.bounds, 12, 0);
+    stylePane(_capsule, &kFieldPane, &kFieldDim);
+    stylePane(_close, &kClosePane, &kCloseDim);
+}
+
+- (CGFloat)bottomClearanceForView:(UIView *)view {
+    UIWindow *window = self.window;
+    if (!window || view.window != window) return 0;
+    CGRect frame = [view convertRect:view.bounds toView:window];
+    CGFloat top = CGRectGetMaxY(window.bounds) - window.safeAreaInsets.bottom + self.bottom.constant - kHeight;
+    return MAX(0, CGRectGetMaxY(frame) - top + kGap);
+}
+
+- (void)closeTapped { if (_closeAction) _closeAction(); }
+
+- (void)restoreField {
+    UITextField *field = _field;
+    if (!field) return;
+    _field = nil;
+    if (sg_visibleDock == self) sg_visibleDock = nil;
+    field.clearButtonMode = _originClearMode;
+    if (_addedMagnifier) {
+        field.leftView = nil;
+        field.leftViewMode = _originLeftMode;
+    }
+    if (field.superview == _capsule) {
+        [field resignFirstResponder];
+        UIView *parent = _parent;
+        if (parent) {
+            [parent insertSubview:field atIndex:MIN(_originIndex, parent.subviews.count)];
+            field.translatesAutoresizingMaskIntoConstraints = _originTranslates;
+            field.autoresizingMask = _originMask;
+            field.frame = _originFrame;
+            [NSLayoutConstraint activateConstraints:_originConstraints];
+        } else {
+            [field removeFromSuperview];
+        }
+    }
+    [self removeFromSuperview];
+}
+@end
+
+static void updateKeyboard(NSNotification *note) {
+    sg_keyboardFrame = [note.name isEqualToString:UIKeyboardWillHideNotification] ? CGRectZero :
+        [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    SGRSearchDock *dock = sg_visibleDock;
+    UIWindow *window = dock.window;
+    if (!window) return;
+    CGFloat constant = -kGap - keyboardOverlap(window);
+    if (dock.bottom.constant == constant) return;
+    dock.bottom.constant = constant;
+    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    UIViewAnimationOptions curve = [note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
+    [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState |
+        UIViewAnimationOptionAllowUserInteraction animations:^{ [window layoutIfNeeded]; } completion:nil];
+}
+
+__attribute__((constructor))
+static void observeSearchKeyboard(void) {
+    if (!SGRedesignedUI() || !SGBelowiOS26()) return;
+    for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if (NSThread.isMainThread) updateKeyboard(note);
+            else dispatch_async(dispatch_get_main_queue(), ^{ updateKeyboard(note); });
+        }];
+    }
+}

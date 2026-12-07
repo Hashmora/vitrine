@@ -21,7 +21,11 @@ LIST = "vitrine.settings.root"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--port", type=int, default=8087)
 parser.add_argument("--expect", choices=("legacy", "native", "blur"))
+parser.add_argument("--bottom", action="store_true", help="Expect the redesigned iOS 18 search above the keyboard")
 args = parser.parse_args()
+if args.bottom:
+    CLOSE = "Vitrine.LocalSearchClose"
+    GLASS = "Vitrine.LocalSearchDock"
 # Check the simulator socket before starting the UI test.
 with socket.create_connection(("127.0.0.1", args.port), timeout=2):
     pass
@@ -64,6 +68,12 @@ def pull(distance):
     time.sleep(0.65)
 
 
+def focus_search():
+    wait_id(FIELD)
+    if not args.bottom:
+        phone("tap", "--id", FIELD)
+
+
 def fresh_root():
     phone("settings.open")
     wait_id(LIST)
@@ -80,26 +90,29 @@ check("short pull stays closed", not shown(FIELD))
 pull(190)
 field = wait_id(FIELD)["view"]
 glass = wait_id(GLASS)["view"]
-check("compact field is revealed", 36 <= field["frame"][3] <= 40, field)
-check("no dismiss button before editing", not shown(CLOSE))
 root = shown(LIST)[0]["frame"]
-check("glass stays inside settings card margins", glass["frame"][0] >= root[0] + 15 and
-      glass["frame"][0] + glass["frame"][2] <= root[0] + root[2] - 15, glass)
-if args.expect:
-    expected = "SGLegacyGlassView" if args.expect == "legacy" else "UIVisualEffectView"
-    check("correct glass view", glass["class"] == expected, glass)
-    if args.expect == "native":
-        effect = phone("get", "--id", GLASS, "--path", "effect")
-        check("real UIGlassEffect", "UIGlassEffect" in effect.get("class", ""), effect)
-phone("scroll", "--id", LIST, "--by", "0,300")
-time.sleep(0.4)
-check("inactive search scrolls away", not shown(FIELD))
-phone("scroll", "--id", LIST, "--by", "0,-10000")
-time.sleep(0.4)
-check("returning to top does not reveal search again", not shown(FIELD))
-pull(190)
-wait_id(FIELD)
-phone("tap", "--id", FIELD)
+if args.bottom:
+    check("pull focuses the bottom search immediately", field["frame"][3] == 48 and
+          field["frame"][1] > root[1] + root[3] / 2 and bool(shown(CLOSE)), field)
+else:
+    check("compact field is revealed", 36 <= field["frame"][3] <= 40, field)
+    check("no dismiss button before editing", not shown(CLOSE))
+    check("glass stays inside settings card margins", glass["frame"][0] >= root[0] + 15 and
+          glass["frame"][0] + glass["frame"][2] <= root[0] + root[2] - 15, glass)
+    if args.expect:
+        expected = "SGLegacyGlassView" if args.expect == "legacy" else "UIVisualEffectView"
+        check("correct glass view", glass["class"] == expected, glass)
+        if args.expect == "native":
+            effect = phone("get", "--id", GLASS, "--path", "effect")
+            check("real UIGlassEffect", "UIGlassEffect" in effect.get("class", ""), effect)
+    phone("scroll", "--id", LIST, "--by", "0,300")
+    time.sleep(0.4)
+    check("inactive search scrolls away", not shown(FIELD))
+    phone("scroll", "--id", LIST, "--by", "0,-10000")
+    time.sleep(0.4)
+    check("returning to top does not reveal search again", not shown(FIELD))
+    pull(190)
+    focus_search()
 wait_id(CLOSE)
 time.sleep(0.25)
 check("focus shows empty search instead of root settings", not any(v.get("shown") for v in
@@ -111,9 +124,8 @@ phone("tap", "--id", CLOSE)
 wait_id(FIELD, gone=True)
 check("close restores root", bool(shown(LIST)) and not shown(FIELD))
 pull(190)
-wait_id(FIELD)
 prior = phone("pref", "--key", "spotifyglass.speed.remember")["now"]
-phone("tap", "--id", FIELD)
+focus_search()
 phone("type", "remember speed pitch")
 phone("wait", "--text", "Remember Speed & Pitch", "--timeout", "5")
 check("multiword nested setting match", True)
@@ -126,8 +138,7 @@ check("original setting is in view", row.get("shown"), row)
 check("navigation did not change the setting", phone("pref", "--key", "spotifyglass.speed.remember")["now"] == prior)
 fresh_root()
 pull(190)
-wait_id(FIELD)
-phone("tap", "--id", FIELD)
+focus_search()
 phone("type", "equalizer")
 phone("wait", "--text", "Equalizer", "--timeout", "5")
 phone("settings.page", "Equalizer")
@@ -137,8 +148,7 @@ check("custom editor alias opens Audio effects", state.get("topTitle") == "Audio
 
 fresh_root()
 pull(190)
-wait_id(FIELD)
-phone("tap", "--id", FIELD)
+focus_search()
 phone("type", "player")
 phone("scroll", "--id", LIST, "--by", "0,900")
 time.sleep(0.4)
@@ -149,8 +159,7 @@ sponsorblock_key = "spotifyglass.sponsorblock.enabled"
 if not phone("pref", "--key", sponsorblock_key)["now"]:
     fresh_root()
     pull(190)
-    wait_id(FIELD)
-    phone("tap", "--id", FIELD)
+    focus_search()
     phone("type", "Categories & behavior")
     row = phone("wait", "--text", "Categories & behavior", "--timeout", "5")["view"]
     x, y, width, height = row["frame"]

@@ -434,8 +434,59 @@ static SGRHeaderInfo *applyInfo(UIView *block, UIView *headerRoot, UIViewControl
 
 #pragma mark - the header's pass
 
-// Find on this page and Sort sit above the cover, shown as the page is pulled down. They stay Spotify's own
-// controls, so the tap opens Spotify's find page; only the grey box becomes glass.
+// A playlist's artwork and track list are siblings. Recognize the pull
+// on their page so it works from the artwork as well as over the tracks.
+@interface SGRPlaylistFindPull : NSObject <UIGestureRecognizerDelegate>
+@property(nonatomic, weak) UITextField *field;
+@property(nonatomic, weak) UIScrollView *list;
+@property(nonatomic, weak) UIView *accessory;
+- (void)panChanged:(UIPanGestureRecognizer *)pan;
+@end
+
+@implementation SGRPlaylistFindPull
+- (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)pan {
+    UIScrollView *list = self.list;
+    CGPoint velocity = [pan velocityInView:pan.view];
+    // The full-size toolbar stays in Spotify's inset after it is concealed.
+    // The visible top can be one accessory height away from the raw top.
+    CGFloat top = list.contentOffset.y + list.adjustedContentInset.top;
+    return list.window && self.field.window == list.window && list.scrollEnabled &&
+           velocity.y > fabs(velocity.x) && top <= CGRectGetHeight(self.accessory.bounds) + 2;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)pan
+        shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return other == self.list.panGestureRecognizer;
+}
+
+- (void)panChanged:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateEnded && [pan translationInView:pan.view].y >= 64 &&
+        self.field.window && self.field.window == self.list.window) {
+        [self.field becomeFirstResponder];
+    }
+}
+@end
+
+static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
+    if (![field isKindOfClass:UITextField.class] || page.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact)
+        return NO;
+    static char kListKey, kPullKey;
+    UIView *view = SGRFindByIdentifier(page, SGRPlaylistListIdentifier, &kListKey);
+    if (![view isKindOfClass:UIScrollView.class]) return NO;
+    SGRPlaylistFindPull *pull = objc_getAssociatedObject(page, &kPullKey);
+    if (!pull) {
+        pull = [SGRPlaylistFindPull new];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:pull action:@selector(panChanged:)];
+        pan.delegate = pull;
+        pan.cancelsTouchesInView = NO;
+        [page addGestureRecognizer:pan];
+        objc_setAssociatedObject(page, &kPullKey, pull, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    pull.list = (UIScrollView *)view;
+    pull.field = (UITextField *)field;
+    pull.accessory = accessory;
+    return YES;
+}
 static void glassUp(UIView *box, const void *key) {
     CGSize size = box.bounds.size;
     if (size.width < 1 || size.height < 1) return;
@@ -447,12 +498,22 @@ static void glassUp(UIView *box, const void *key) {
 static void applyToolbar(UIView *headerRoot) {
     static char kFieldKey, kSortBoxKey, kFieldGlassKey, kSortGlassKey;
     static char kFieldDimKey, kSortDimKey;
-    SGRPinnedBack(SGRPlaylistPageOf(headerRoot), headerRoot);
+    UIView *page = SGRPlaylistPageOf(headerRoot);
+    SGRPinnedBack(page, headerRoot);
     // A playlist's field and its Sort button share Components.Header.UI.Toolbar.Content. Your Episodes has the
     // field alone, straight in the header.
     UIView *toolbar = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.Content", &kToolbarKey);
     UIView *field = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
     UIView *sort = toolbar ? SGRFindByIdentifier(toolbar, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey) : nil;
+    static char kAccessoryKey;
+    UIView *accessory = SGBelowiOS26() ? SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey) : nil;
+    if (toolbar && accessory && installFindPull(page, field, accessory)) {
+        UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
+        UIView *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
+        SGRPlaylistPlaceSort(page, nativeSort, more && !more.hidden);
+        conceal(toolbar);
+        return;
+    }
     if (SGBelowiOS26()) {
         UIView *searchGlass = SGRGlassFlatBox(field, &kFieldGlassKey, NO);
         UIView *sortGlass = SGRGlassFlatBox(sort, &kSortGlassKey, NO);
@@ -583,9 +644,9 @@ static void applyHeader(UIView *layout) {
     if (!block) return;
 
     UIView *plane = applyBackground(layout);
-    applyToolbar(headerRoot);
     applyScrims(headerRoot);
     SGRHeaderInfo *info = applyInfo(block, headerRoot, headerVC);
+    applyToolbar(headerRoot);
     fadeUnderBar(info, SGRPlaylistPageOf(headerRoot));
 
     // How far the page is pulled down past the top: the plane grows by that much and the block moves with it,
