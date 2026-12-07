@@ -47,7 +47,7 @@ static const CGFloat kNavPlatterHeightIconOnly = 62;
 static const CGFloat kNavIconOnlyImageShift = 4; // adaptive (>4 tabs) fallback only
 static const CGFloat kNavItemSpacing = 0;  // another 2pt closer, without resizing the icons
 static const CGFloat kNavCircleSide = 48;   // fallback size for an apart circle outside compact mode
-static const CGFloat kNavCompactCircleSide = 62; // native compact platter: 54pt rest / 70pt pressed
+static const CGFloat kNavCompactCircleSide = 48; // actual native compact platter, not its 62pt outer container
 static const CGFloat kNavItemWidth = 90;    // fixed, so the capsule hugs its items instead of stretching them
 static const CGFloat kSelPillInset = 4;     // a slightly taller bubble with more tab title headroom
 // The held runtime dump has exactly the same 290 x 62 platter as at rest.
@@ -409,11 +409,8 @@ static char kNavDimKey, kCircleDimKey;
     CGRect bounds = self.bounds;
     // A true circle: the circular corner curve, not the continuous one the capsule's ends and the now playing
     // card have, which on a square draws a squircle.
-    // Native compact platter is 62pt, its quiet glass inset 4pt: 54pt.
-    // Compact: 62pt slot with 54pt glass, aligned with the mini-player.
-    // Expanded Split Tabs: 58pt glass, closer to the 62pt full tab platter.
-    CGRect quiet = CGRectInset(bounds, _compactSizing ? 4 : 2,
-                              _compactSizing ? 4 : 2);
+    // The compact platter is 48pt; expanded Search has its own 62pt circle.
+    CGRect quiet = bounds; // 48pt compact, 62pt expanded Search
     if (!CGRectEqualToRect(_pane.frame, quiet)) _pane.frame = quiet;
     CGFloat quietRadius = quiet.size.height / 2;
     SGShapeGlass(_pane, quietRadius, YES);
@@ -434,7 +431,7 @@ static char kNavDimKey, kCircleDimKey;
         SGLegacyGlassSetSpecularHidden(self.layer, !_shown);
     }
     if (_heldEdge) {
-        CGRect expanded = CGRectInset(quiet, -8, -8); // 70pt raised circle from 54pt rest
+        CGRect expanded = CGRectInset(quiet, -SGRLegacyLensLiftOutset, -SGRLegacyLensLiftOutset);
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         CGRect raisedBounds = (CGRect){CGPointZero, expanded.size};
@@ -539,7 +536,8 @@ static char kNavDimKey, kCircleDimKey;
 // Geometry is the same shared pose function as the full lens. The circle has
 // its own touch target, but uses the SAME legacy lift/release spring constants.
 - (CGAffineTransform)compactPoseForHeld:(BOOL)held {
-    CGFloat restScale = _compactSizing ? 54.0 / 70.0 : 58.0 / 74.0;
+    CGFloat side = MAX(1, MIN(self.bounds.size.width, self.bounds.size.height));
+    CGFloat restScale = side / (side + 2 * SGRLegacyLensLiftOutset);
     if (!held || SGRReduceMotion())
         return SGRLegacyGlassPoseTransform(0, restScale, restScale);
     // Keep the small folded/compact controls on their existing horizontal pose.
@@ -1937,15 +1935,15 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     CGFloat side = compact ? MIN(kNavCompactCircleSide, platter.size.height)
                            : MIN(CGRectIsNull(card) ? kNavCircleSide : card.size.height, platter.size.height);
     CGFloat circleY = platter.origin.y + (platter.size.height - side) / 2;
-    CGFloat compactMargin = compact ? kNavGlassMargin + 5 : kNavGlassMargin;
+    CGFloat compactMargin = compact ? 21 : kNavGlassMargin;
     sg_leadFrame = CGRectMake(compactMargin, circleY, side, side);
     // The disappearing control is still the compact control, not the
     // expanded split-tab geometry. In particular its center must not jump
     // toward the screen edge before the capsule starts opening.
     CGFloat leadSide = MIN(kNavCompactCircleSide, platter.size.height);
-    CGRect compactLead = CGRectMake(kNavGlassMargin + 5,
+    CGRect compactLead = CGRectMake(21,
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
-    CGRect quietCircle = CGRectInset(compactLead, 4, 4);
+    CGRect quietCircle = compactLead;
     if (!trailSource) sg_trailFrame = CGRectZero;
     else if (compact) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else sg_trailFrame = apartFrame;
@@ -2062,8 +2060,8 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         NSUInteger generation = ++sg_rollGeneration;
         CGRect full = (CGRect){CGPointZero, platter.size};
         // The circle in the glass's own coordinates, with the glass slid to it.
-        // Finish at the actual quiet-glass diameter (54pt), not the 62pt
-        // interactive slot; otherwise it visibly shrinks at completion.
+        // Finish at the actual 48pt compact diameter, not the 62pt
+        // expanded slot; otherwise it visibly shrinks at completion.
         CGRect dot = CGRectOffset(quietCircle, -platter.origin.x - slide, -platter.origin.y);
         UIView *glassMask = rollMask(navGlass, &kGlassMaskKey), *tintMask = rollMask(navTint, &kTintMaskKey);
         __block SGRRollRadius *follower;
@@ -2167,11 +2165,11 @@ static void setMinimized(BOOL minimized, BOOL animated) {
     }
     // Minimizing is SGRMotionBar's spring with no overshoot. The full bar coming back has a little: the capsule
     // grows out of the circle and settles, the card goes back above it on the same spring.
-    if (minimized || SGRReduceMotion()) {
+    if (SGRReduceMotion()) {
         SGRAnimate(SGRMotionBar, apply, nil);
         return;
     }
-    [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0
+    [UIView animateWithDuration:minimized ? 0.40 : 0.30 delay:0 usingSpringWithDamping:minimized ? 1.0 : 0.8 initialSpringVelocity:0
         options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
         animations:apply completion:nil];
 }

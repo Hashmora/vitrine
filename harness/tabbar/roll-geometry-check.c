@@ -9,7 +9,7 @@ int main(void) {
             for (int split = 0; split <= 1; ++split) {
                 double h = 62, apart = split ? 70 : 0;
                 double w = SGRTabPlatterWidth(host, apart, count);
-                double x = floor((host-w-apart)/2), cx = 21+h/2, r = (h-8)/2;
+                double x = floor((host-w-apart)/2), cx = 21+24, r = 24;
                 double shift = SGRTabRollShift(x,h,cx);
                 double local = cx-x-shift;
                 assert(fabs(x+shift+local-cx)<1e-8);
