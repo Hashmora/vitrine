@@ -8,6 +8,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRSearchDock.h"
 #import "Playlist.h"
+#import "Redesigned/Pages/Pages.h"
 
 static char kBoxKey, kGlassKey, kGlassDimKey, kCancelGlassKey, kCancelDimKey;
 
@@ -72,15 +73,55 @@ static void clearBackdrop(UIView *bar) {
 }
 %end
 
-static char kDockKey, kNavigationAlphaKey, kSearchLeavingKey;
+static char kDockKey, kSearchLeavingKey, kNativeBarStateKey;
+
+// Spotify resets navigation.alpha while rebuilding the bar. Keep its rendering
+// and hit targets suppressed for exactly the lifetime of the relocated field,
+// without asking UIKit to resize the navigation controller or its safe area.
+@interface SGRPlaylistNativeBarState : NSObject
+@property(nonatomic, weak) UINavigationBar *bar;
+@property(nonatomic) BOOL layerHidden, interaction, accessibilityHidden;
+@end
+@implementation SGRPlaylistNativeBarState
+@end
+
+static void hideNativeBar(UIViewController *controller, UINavigationBar *bar) {
+    if (!bar || !SGRPlaylistSearchDock(controller)) return;
+    SGRPlaylistNativeBarState *state = objc_getAssociatedObject(controller, &kNativeBarStateKey);
+    if (!state) {
+        state = [SGRPlaylistNativeBarState new];
+        state.bar = bar;
+        state.layerHidden = bar.layer.hidden;
+        state.interaction = bar.userInteractionEnabled;
+        state.accessibilityHidden = bar.accessibilityElementsHidden;
+        objc_setAssociatedObject(controller, &kNativeBarStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (state.bar != bar) return;
+    if (!bar.layer.hidden) bar.layer.hidden = YES;
+    if (bar.userInteractionEnabled) bar.userInteractionEnabled = NO;
+    if (!bar.accessibilityElementsHidden) bar.accessibilityElementsHidden = YES;
+}
+
+static void restoreNativeBar(UIViewController *controller) {
+    SGRPlaylistNativeBarState *state = objc_getAssociatedObject(controller, &kNativeBarStateKey);
+    if (!state) return;
+    objc_setAssociatedObject(controller, &kNativeBarStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UINavigationBar *bar = state.bar;
+    bar.layer.hidden = state.layerHidden;
+    bar.userInteractionEnabled = state.interaction;
+    bar.accessibilityElementsHidden = state.accessibilityHidden;
+}
 
 SGRSearchDock *SGRPlaylistSearchDock(UIViewController *controller) {
     return objc_getAssociatedObject(controller, &kDockKey);
 }
 
 static void dockPlaylistField(UIViewController *controller) {
-    if (objc_getAssociatedObject(controller, &kDockKey) ||
-        [objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue]) return;
+    if ([objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue]) return;
+    if (SGRPlaylistSearchDock(controller)) {
+        hideNativeBar(controller, controller.navigationController.navigationBar);
+        return;
+    }
     UINavigationController *stack = controller.navigationController;
     UINavigationBar *navigation = stack.navigationBar;
     UIView *title = controller.navigationItem.titleView;
@@ -113,8 +154,7 @@ static void dockPlaylistField(UIViewController *controller) {
     if (!dock) return;
     SGRPlaylistConsumePullPreview(window, preview);
     objc_setAssociatedObject(controller, &kDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(controller, &kNavigationAlphaKey, @(navigation.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    navigation.alpha = 0;
+    hideNativeBar(controller, navigation);
     [controller.viewIfLoaded setNeedsLayout];
 }
 
@@ -133,16 +173,19 @@ static void dockPlaylistField(UIViewController *controller) {
     dockPlaylistField((UIViewController *)self);
 }
 - (void)viewWillDisappear:(BOOL)animated {
-    UIViewController *controller = (UIViewController *)self;
     objc_setAssociatedObject(self, &kSearchLeavingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGRSearchDock *dock = objc_getAssociatedObject(self, &kDockKey);
     if (dock) {
         [dock restoreField];
         objc_setAssociatedObject(self, &kDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        NSNumber *alpha = objc_getAssociatedObject(self, &kNavigationAlphaKey);
-        controller.navigationController.navigationBar.alpha = alpha.doubleValue;
     }
     %orig;
+    // Do not expose the old field during the outgoing transition. On a
+    // cancelled interactive pop, viewWillAppear and layout can dock it again.
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    restoreNativeBar((UIViewController *)self);
 }
 %end
 %end
@@ -152,6 +195,13 @@ static void dockPlaylistField(UIViewController *controller) {
     if (!SGBelowiOS26()) return;
     %init;
     Class search = SGRSwiftClass(@"ListUXPlatform_FreeTierPlaylistImpl", @"FTPSearchViewController");
-    if (search) %init(SGRPlaylistFindDock, _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController = search);
+    if (search) {
+        %init(SGRPlaylistFindDock, _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController = search);
+        SGRObserveBarPasses(^(UIView *view) {
+            if (![view isKindOfClass:UINavigationBar.class]) return;
+            UIViewController *top = SGRNavigationOf(view).topViewController;
+            if ([top isKindOfClass:search]) hideNativeBar(top, (UINavigationBar *)view);
+        });
+    }
     SGRequireClasses(@[@"SPTSearchBar"]);
 }
