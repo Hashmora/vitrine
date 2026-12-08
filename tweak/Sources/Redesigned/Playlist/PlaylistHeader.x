@@ -527,12 +527,10 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 @property(nonatomic, strong) UILabel *label;
 @property(nonatomic) CGFloat progress, startTranslation, restOffsetY;
 @property(nonatomic) BOOL armed, expanded, released, gestureCommitted, revealFinished;
-@property(nonatomic) NSUInteger revealGeneration, restGeneration;
-@property(nonatomic) BOOL restCheckPending, correctedRest;
+@property(nonatomic) NSUInteger revealGeneration;
 - (void)panChanged:(UIPanGestureRecognizer *)pan;
 - (CGFloat)restingOffsetForList:(UIScrollView *)list;
 - (void)restorePullRest;
-- (void)checkSettledRest;
 - (void)commitReveal;
 @end
 
@@ -574,41 +572,6 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
     CGPoint offset = list.contentOffset;
     offset.y = self.restOffsetY;
     [list setContentOffset:offset animated:NO];
-}
-
-// UIKit can settle at -adjustedContentInset.top, which includes the now
-// concealed search toolbar. That is not the redesign's original resting
-// position. Do not clamp a live pan: let the cover grow and the native bounce
-// finish first, then scroll out any residual reserved chrome once per gesture.
-- (void)checkSettledRest {
-    UIScrollView *list = self.list;
-    if (!list.window || self.gestureCommitted || self.released || self.field.isFirstResponder || self.correctedRest) return;
-    CGFloat rest = [self restingOffsetForList:list];
-    if (!isfinite(rest) || list.contentOffset.y >= rest - 1) return;
-    if (self.restCheckPending) return;
-    self.restCheckPending = YES;
-    NSUInteger generation = self.restGeneration;
-    CGFloat offset = list.contentOffset.y;
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        typeof(self) self = weakSelf;
-        if (!self || self.restGeneration != generation) return;
-        self.restCheckPending = NO;
-        UIScrollView *live = self.list;
-        if (!live.window || self.gestureCommitted || self.released || self.field.isFirstResponder || self.correctedRest) return;
-        CGFloat target = [self restingOffsetForList:live];
-        if (!isfinite(target) || live.contentOffset.y >= target - 1) return;
-        if (live.tracking || live.dragging || live.decelerating || fabs(live.contentOffset.y - offset) > 0.5) {
-            [self checkSettledRest];
-            return;
-        }
-        self.correctedRest = YES;
-        CGPoint point = live.contentOffset;
-        point.y = target;
-        // Native animated scrolling invokes the header's own scroll updates;
-        // an instantaneous bounds write would snap the hero and metadata.
-        [live setContentOffset:point animated:!SGRReduceMotion()];
-    });
 }
 
 - (void)removePreviewAnimated:(BOOL)animated committed:(BOOL)committed {
@@ -748,9 +711,6 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
     if (self.gestureCommitted && pan.state != UIGestureRecognizerStateBegan) return;
     CGFloat translation = [pan translationInView:self.list.window ?: self.list].y;
     if (pan.state == UIGestureRecognizerStateBegan) {
-        self.restGeneration++;
-        self.restCheckPending = NO;
-        self.correctedRest = NO;
         [self removePreviewAnimated:NO committed:NO];
         self.gestureCommitted = NO;
         self.armed = [self canArm:pan];
@@ -788,7 +748,6 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
                 [self commitReveal];
             } else {
                 [self removePreviewAnimated:YES committed:NO];
-                [self checkSettledRest];
             }
             break;
         }
@@ -796,7 +755,6 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
         case UIGestureRecognizerStateFailed: {
             self.armed = NO;
             [self removePreviewAnimated:YES committed:NO];
-            [self checkSettledRest];
             break;
         }
         default: break;
@@ -815,10 +773,6 @@ void SGRPlaylistFindDidReturn(UIView *page) {
     if (!pull || !pull.gestureCommitted) return;
     pull.gestureCommitted = NO;
     pull.released = NO;
-    pull.correctedRest = NO;
-    pull.restGeneration++;
-    pull.restCheckPending = NO;
-    [pull checkSettledRest];
 }
 
 static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
@@ -841,13 +795,6 @@ static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
     pull.field = (UITextField *)field;
     pull.accessory = accessory;
     if (!isfinite([pull restingOffsetForList:pull.list])) return NO;
-    static char kPullRestFollowerKey;
-    __weak SGRPlaylistFindPull *weakPull = pull;
-    SGRFollowOffset(pull.list, &kPullRestFollowerKey, ^(UIScrollView *scroll) {
-        SGRPlaylistFindPull *live = weakPull;
-        if (live.list == scroll) [live checkSettledRest];
-    });
-    [pull checkSettledRest];
     return YES;
 }
 static void glassUp(UIView *box, const void *key) {
