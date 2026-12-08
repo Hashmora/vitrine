@@ -11,7 +11,7 @@
 // geometry, glyphs and actions (including Spotify's menu anchors), not the visible
 // header. Unsupported pages and open menus temporarily use their existing controls.
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
-static char kHeaderMorphKey, kHostGlassKey, kHostDimKey;
+static char kHeaderMorphKey, kHostGlassKey, kHostDimKey, kHostSortMorphGlassKey;
 static NSString *const kHeaderMorphOpacity = @"sgr.header.host.opacity";
 
 @interface SGRHeaderHostState : NSObject
@@ -19,6 +19,8 @@ static NSString *const kHeaderMorphOpacity = @"sgr.header.host.opacity";
 @property(nonatomic, strong) NSArray<UIView *> *originals;
 @property(nonatomic, strong) NSArray<NSValue *> *frames;
 @property(nonatomic) BOOL grouped;
+@property(nonatomic, weak) UIView *page;
+@property(nonatomic) BOOL playlistGroup;
 @end
 @implementation SGRHeaderHostState
 @end
@@ -103,6 +105,8 @@ static SGRHeaderHostState *headerHostState(UIView *page, UIView *host) {
     state.originals = originals;
     state.frames = frames;
     state.grouped = grouped;
+    state.page = page;
+    state.playlistGroup = holder && right.count && right.firstObject.sharedGlass;
     return state;
 }
 
@@ -124,6 +128,8 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
 @property(nonatomic, weak) SGRMirrorButton *menuSource;
 @property(nonatomic) CFTimeInterval menuUntil;
 @property(nonatomic) BOOL running, scheduled, menuCheckScheduled;
+@property(nonatomic, weak) UIView *lastPage;
+@property(nonatomic) BOOL lastPlaylistGroup, lastGrouped;
 - (void)refresh;
 - (void)schedule;
 @end
@@ -159,6 +165,7 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
 - (void)clear {
     [self restoreOriginalsExcept:@[]];
     self.host.hidden = YES;
+    self.lastPage = nil; self.lastPlaylistGroup = NO; self.lastGrouped = NO;
     for (SGRHeaderHostSlot *slot in self.slots) { slot.original = nil; slot.enabled = NO; slot.isAccessibilityElement = NO; }
 }
 - (void)ensureHost:(UIView *)root {
@@ -225,6 +232,16 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
 }
 - (void)applyState:(SGRHeaderHostState *)state animated:(BOOL)animated {
     if (!state) { [self clear]; return; }
+    BOOL sortMorph = animated && !self.running && !self.host.hidden && !SGRReduceMotion() &&
+        self.lastPage == state.page && self.lastPlaylistGroup && state.playlistGroup && self.lastGrouped != state.grouped;
+    UIView *rightPane = self.panes[1];
+    SGRHeaderHostSlot *sortSlot = self.slots[2];
+    CGPoint oldSortCentre = sortSlot.center;
+    CGFloat oldSortAlpha = sortSlot.alpha;
+    if (sortMorph) SGRGlassNoteLeaving(rightPane);
+    self.lastPage = state.page;
+    self.lastPlaylistGroup = state.playlistGroup;
+    self.lastGrouped = state.grouped;
     self.host.hidden = NO;
     struct { CGRect frames[3], paneFrames[3]; CGFloat alphas[3], paneAlphas[3]; } target = {0};
     BOOL changed = NO;
@@ -283,7 +300,28 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
             }
         }
     };
-    if (animated && changed && !SGRReduceMotion()) [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0
+    if (sortMorph) {
+        // Use the same glass shape/arrival spring as the original page-owned
+        // Sort + More group. Keep the actual persistent controls in the host.
+        [UIView performWithoutAnimation:layout];
+        CASpringAnimation *slide = [CASpringAnimation animationWithKeyPath:@"position.x"];
+        slide.additive = YES;
+        slide.fromValue = @(oldSortCentre.x - sortSlot.center.x);
+        slide.toValue = @0;
+        slide.stiffness = 320; slide.damping = 26;
+        slide.duration = slide.settlingDuration;
+        [sortSlot.layer addAnimation:slide forKey:@"sgr.playlist.sort.slide"];
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @(oldSortAlpha); fade.toValue = @(sortSlot.alpha);
+        fade.duration = 0.22;
+        fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        [sortSlot.layer addAnimation:fade forKey:@"sgr.playlist.sort.fade"];
+        SGRGlassMorphFromLeaving(rightPane, ^UIView *(UIView *host) {
+            UIView *glass = SGGlassFor(host, &kHostSortMorphGlassKey);
+            glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            return glass;
+        });
+    } else if (animated && changed && !SGRReduceMotion()) [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0
         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:layout completion:nil];
     else if (!animated || changed) layout();
 }
