@@ -649,8 +649,8 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
     self.expanded = full;
     self.revealFinished = NO;
     NSUInteger generation = ++self.revealGeneration;
-    CGFloat width = full ? MAX(48, CGRectGetWidth(safe) - 16 - 48 - 8) : smallWidth;
-    CGFloat centre = CGRectGetMidX(safe) - (full ? 28 : 0);
+    CGFloat width = full ? MAX(48, CGRectGetWidth(safe) - 16) : smallWidth;
+    CGFloat centre = CGRectGetMidX(safe);
     SGRPlaylistPullPreview *preview = self.preview;
     UIImageView *icon = self.icon;
     UILabel *label = self.label;

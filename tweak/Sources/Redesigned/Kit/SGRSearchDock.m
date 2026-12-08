@@ -41,6 +41,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     UIViewAutoresizing _originMask;
     BOOL _originTranslates;
     BOOL _addedMagnifier;
+    BOOL _closeSeparated;
     UITextFieldViewMode _originLeftMode, _originClearMode;
 }
 
@@ -105,6 +106,12 @@ BOOL SGRSendSearchAction(UIControl *control) {
     [dock addSubview:dock->_close];
     BOOL focused = field.isFirstResponder;
     BOOL fromPull = preview && preview.window == window;
+    // The full-width pull preview has no reserved Cancel slot. Start the
+    // real dock with the same silhouette; detach Close only on handoff.
+    dock->_closeSeparated = !fromPull || SGRReduceMotion();
+    dock->_close.alpha = dock->_closeSeparated ? 1 : 0;
+    dock->_close.userInteractionEnabled = dock->_closeSeparated;
+    dock->_close.accessibilityElementsHidden = !dock->_closeSeparated;
     [window addSubview:dock];
     dock.translatesAutoresizingMaskIntoConstraints = NO;
     dock.bottom = [dock.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor
@@ -138,6 +145,24 @@ BOOL SGRSendSearchAction(UIControl *control) {
             if (fromPull) preview.alpha = 0;
         } completion:^(__unused BOOL finished) { if (fromPull) [preview removeFromSuperview]; }];
     } else if (fromPull) [preview removeFromSuperview];
+    if (!dock->_closeSeparated) {
+        // Use the glass group's existing 0.38s/0.8 spring. The new circle
+        // starts inside the right edge, not in an already empty slot.
+        [dock layoutIfNeeded];
+        dock->_closeSeparated = YES;
+        [UIView animateWithDuration:0.38 delay:0.08 usingSpringWithDamping:0.8 initialSpringVelocity:0
+            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+            animations:^{
+                [dock setNeedsLayout];
+                [dock layoutIfNeeded];
+                dock->_close.alpha = 1;
+            } completion:^(__unused BOOL finished) {
+                if (dock->_field && dock.window) {
+                    dock->_close.userInteractionEnabled = YES;
+                    dock->_close.accessibilityElementsHidden = NO;
+                }
+            }];
+    }
     return dock;
 }
 
@@ -145,18 +170,21 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     UIView *glass = SGGlassFor(host, paneKey);
     glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     glass.frame = host.bounds;
-    SGShapeGlass(glass, kHeight / 2, YES);
+    CGFloat radius = CGRectGetHeight(host.bounds) / 2;
+    SGShapeGlass(glass, radius, YES);
     if (SGBelowiOS26()) {
-        SGRDarkenGlass(glass, dimKey, kHeight / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
-        SGRGlassSetFilm(glass, YES, kHeight / 2);
+        SGRDarkenGlass(glass, dimKey, radius, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+        SGRGlassSetFilm(glass, YES, radius);
     }
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = CGRectGetWidth(self.bounds);
-    _capsule.frame = CGRectMake(0, 0, MAX(0, width - kHeight - kGap), kHeight);
-    _close.frame = CGRectMake(width - kHeight, 0, kHeight, kHeight);
+    _capsule.frame = CGRectMake(0, 0, MAX(0, width - (_closeSeparated ? kHeight + kGap : 0)), kHeight);
+    CGFloat diameter = _closeSeparated ? kHeight : 34;
+    CGFloat x = _closeSeparated ? width - kHeight : width - 58;
+    _close.frame = CGRectMake(x, (kHeight - diameter) / 2, diameter, diameter);
     _field.frame = CGRectInset(_capsule.bounds, 12, 0);
     stylePane(_capsule, &kFieldPane, &kFieldDim);
     stylePane(_close, &kClosePane, &kCloseDim);
