@@ -40,7 +40,7 @@ static const CGFloat kDissolve = 0.46, kTopScrim = 140, kTopScrimAlpha = 0.28;
 // the hero from; and an artwork view narrower than this is a placeholder glyph rather than the cover.
 static const CGFloat kMinHero = 120, kMinCover = 80;
 // Pull-to-find has its own feedback; the artwork should not be its progress indicator.
-static const CGFloat kFindPullDistance = 48, kFindHeroStretch = 16;
+static const CGFloat kFindPullDistance = 42, kFindHeroStretch = 6;
 static char kFindPullKey;
 
 static char kCoverKey, kMetaKey, kPlayKey, kLayoutKey, kToolbarKey, kScrimKey, kBarScrimKey;
@@ -494,7 +494,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
     CGFloat top = list.contentOffset.y + list.adjustedContentInset.top;
     BOOL downward = velocity.y > fabs(velocity.x) || translation.y > fabs(translation.x);
     return list.window && self.field.window == list.window && !self.field.isFirstResponder &&
-           list.scrollEnabled && downward && top <= MIN(48, CGRectGetHeight(self.accessory.bounds)) + 2;
+           list.scrollEnabled && downward && top <= 2;
 }
 
 - (void)limitOverscroll:(UIScrollView *)list {
@@ -585,7 +585,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
         // A drag that began further down the list only counts after reaching
         // its top. A recognizer that starts at the top counts from frame one.
         CGFloat top = self.list.contentOffset.y + self.list.adjustedContentInset.top;
-        self.startTranslation = MAX(0, translation - MAX(0, -top) - 2);
+        self.startTranslation = MAX(0, translation - MAX(0, -top) - 4);
     }
     CGFloat progress = self.armed ? MAX(0, MIN(1, (translation - self.startTranslation) / kFindPullDistance)) : 0;
     switch (pan.state) {
@@ -598,6 +598,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
             break;
         case UIGestureRecognizerStateEnded: {
             BOOL commit = self.armed && progress >= 1 && self.field.window && self.field.window == self.list.window;
+            if (self.armed) [self limitOverscroll:self.list];
             self.armed = NO;
             if (commit) {
                 [self showProgress:1];
