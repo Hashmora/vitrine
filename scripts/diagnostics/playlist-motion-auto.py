@@ -20,6 +20,8 @@ PREVIEW = 'Vitrine.PlaylistFindPullPreview'
 BLUR = 'Vitrine.PlaylistFindPullBlur'
 SORT = 'Vitrine.PlaylistSort'
 HOST = 'Vitrine.SharedNavigationHeader'
+DROPDOWN = 'Vitrine.Dropdown.Panel'
+DURATION = 'now-playing-bar-duration'
 EDIT = 'queue-edit-button'
 EDIT_CLOSE = 'queue-close-edit-button'
 
@@ -29,7 +31,7 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort'), default='all')
     p.add_argument('--no-video', action='store_true')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
@@ -67,7 +69,9 @@ def main():
         (folder/'tree.txt').write_text(req('tree'))
         geometry = {}
         ids = (LIST, 'SPTFreeTierPlaylistSearchTableView', '_contentViewContainer', 'PL.Header', SORT,
-               HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, PREVIEW, BLUR, EDIT, EDIT_CLOSE)
+               HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
+               DROPDOWN, DURATION, 'Components.UI.ProgressBarUnitNowPlaying', 'SPTNowPlayingSliderV2',
+               '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage')
         for identifier in ids:
             r = req('find', id=identifier); geometry[identifier] = {'find':r}
             for v in r.get('views', [])[:3]:
@@ -177,6 +181,18 @@ def main():
         initial = req('state')
         if not initial.get('ok'): raise RuntimeError('SG_DRIVER unavailable')
         save(root/'meta.json', {'udid':a.udid,'port':a.port,'initial':initial, 'playlist_uri':a.playlist_uri, 'mode':'automatic; actions use SG_DRIVER; no manual gestures'})
+        if a.section == 'sort':
+            if a.playlist_uri:
+                if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
+                sim('openurl', a.udid, a.playlist_uri)
+            wait_id(LIST, 15); rest()
+            def open_sort():
+                button = wait_id(SORT)
+                action('tap', id=SORT, index=button['index'])
+                wait_id(DROPDOWN, 5)
+            transition('sort_owned_dropdown', open_sort)
+            # Keep the actual menu on screen for the captured evidence. No
+            # sorting choice is made or persisted by this diagnostic.
         if a.section in ('all','playlist'):
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
