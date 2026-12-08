@@ -1858,7 +1858,9 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
     forwardTap(source);
 }
 - (void)showPrompt:(BOOL)show {
-    _icon.alpha = _prompt.alpha = show ? 1 : 0;
+    // The borrowed capsule remains the focused field's glass and magnifier.
+    _icon.alpha = 1;
+    _prompt.alpha = show ? 1 : 0;
 }
 - (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed {
     if (SGRLegacySearchTransitionOwnsPill(self)) return;

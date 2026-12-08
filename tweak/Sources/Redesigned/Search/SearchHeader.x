@@ -122,7 +122,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic) BOOL floatingEntry;
 @property(nonatomic) CGFloat entryDestination, originalAlpha;
 @property(nonatomic) NSUInteger entryEpoch;
-@property(nonatomic) CGRect fieldTarget;
+@property(nonatomic) CGRect fieldTarget, cancelTarget;
 @end
 
 static SGRLegacySearchDock *sg_dock;
@@ -233,7 +233,12 @@ static void finishFloatingEntry(SGRLegacySearchDock *dock) {
     ++dock.entryEpoch;
     [UIView performWithoutAnimation:^{
         [dock.fieldBacking.layer removeAllAnimations];
+        [dock.cancelBacking.layer removeAllAnimations];
         [dock insertSubview:dock.fieldBacking atIndex:0];
+        [dock addSubview:dock.cancelBacking];
+        [dock addSubview:dock.closeButton];
+        dock.cancelBacking.frame = dock.cancelTarget;
+        dock.closeButton.frame = dock.cancelTarget;
         dock.fieldBacking.frame = dock.fieldTarget;
         [dock.fieldBacking layoutIfNeeded];
         SGRLegacySearchPillShowsPrompt(dock.fieldBacking, NO);
@@ -252,9 +257,15 @@ static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
     UIView *pill = dock.fieldBacking;
     // Sample the presentation frame before changing any model geometry.
     CGRect from = presentationFrameInWindow(pill);
+    UIView *close = dock.cancelBacking;
+    CGRect closeFrom = presentationFrameInWindow(close);
+    CGFloat closeAlpha = close.layer.presentationLayer ? ((CALayer *)close.layer.presentationLayer).opacity : close.alpha;
     NSUInteger epoch = ++dock.entryEpoch;
     [UIView performWithoutAnimation:^{
         [pill.layer removeAllAnimations];
+        [close.layer removeAllAnimations];
+        close.frame = closeFrom;
+        close.alpha = closeAlpha;
         pill.frame = from;
         [pill layoutIfNeeded];
         dock.bottomConstraint.constant = constant;
@@ -265,17 +276,22 @@ static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
     if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
     CGRect to = CGRectOffset(dock.fieldTarget, CGRectGetMinX(safe)+kDockMargin,
         CGRectGetMaxY(safe)+constant-kDockHeight);
+    CGRect closeTo = CGRectOffset(dock.cancelTarget, CGRectGetMinX(safe)+kDockMargin,
+        CGRectGetMaxY(safe)+constant-kDockHeight);
     SGLog(@"legacy search: browse morph %@ -> %@ in %.3f s", NSStringFromCGRect(from), NSStringFromCGRect(to), duration);
     if (CGRectIsEmpty(to) || !CGRectIntersectsRect(to, window.bounds) || SGRReduceMotion() || duration <= 0) {
         finishFloatingEntry(dock);
         return;
     }
     [window bringSubviewToFront:pill];
+    [window bringSubviewToFront:close];
     // One CGRect animation: both edges and Y share exactly the same progress.
     // When the right edges agree, its trajectory is strictly vertical.
     [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState |
         UIViewAnimationOptionAllowUserInteraction animations:^{
         pill.frame = to;
+        close.frame = closeTo;
+        close.alpha = 1;
         [pill layoutIfNeeded];
     } completion:^(BOOL finished) {
         if (sg_dock == dock && dock.entryEpoch == epoch) finishFloatingEntry(dock);
@@ -537,7 +553,8 @@ static void undockSearch(UIViewController *header, BOOL animate);
     CGFloat midX = MIN(CGRectGetWidth(self.bounds)-kDockHeight/2, MAX(kDockHeight/2, CGRectGetMidX(c)));
     self.fieldTarget = CGRectMake(CGRectGetMinX(f), 0, MAX(1, MIN(CGRectGetWidth(f), midX-kDockHeight/2-kDockGap-CGRectGetMinX(f))), kDockHeight);
     if (!self.floatingEntry) self.fieldBacking.frame = self.fieldTarget;
-    self.cancelBacking.frame = CGRectMake(midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
+    self.cancelTarget = CGRectMake(midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
+    if (!self.floatingEntry || self.cancelBacking.superview == self) self.cancelBacking.frame = self.cancelTarget;
     if (!SGRLegacySearchTransitionOwnsPill(self.fieldBacking))
         dockMaterial(self.fieldBacking, &kDockFieldKey, &kDockFieldDim, &kDockFieldFilm);
     dockMaterial(self.cancelBacking, &kDockCancelKey, &kDockCancelDim, &kDockCancelFilm);
@@ -561,9 +578,9 @@ static void undockSearch(UIViewController *header, BOOL animate);
     self.clearButton.frame = CGRectMake(CGRectGetMaxX(self.fieldTarget)-44, 0, 44, kDockHeight);
     self.clearButton.accessibilityLabel = clear.accessibilityLabel;
     [self bringSubviewToFront:self.clearButton];
-    self.closeButton.frame = self.cancelBacking.frame;
+    self.closeButton.frame = self.closeButton.superview == self.cancelBacking ? self.cancelBacking.bounds : self.cancelTarget;
     self.closeButton.accessibilityLabel = cancel.accessibilityLabel ?: NSLocalizedString(@"Cancel", nil);
-    [self bringSubviewToFront:self.closeButton];
+    if (self.closeButton.superview == self) [self bringSubviewToFront:self.closeButton];
     adjustDockList(self);
     self.layingOut = NO;
 }
@@ -612,6 +629,10 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     sg_dock = nil;
     ++dock.entryEpoch;
     dock.floatingEntry = NO;
+    if (dock.cancelBacking.superview != dock) {
+        [dock.cancelBacking.layer removeAllAnimations];
+        [dock.cancelBacking removeFromSuperview];
+    }
     UIView *row = dock.nativeRow;
     row.alpha = dock.originalAlpha;
     if (SGRLegacySearchTransitionOwnsPill(dock.fieldBacking)) restoreBrowsePill(animate);
@@ -749,8 +770,18 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         }
         if (dock.floatingEntry) {
             [UIView performWithoutAnimation:^{
-                row.alpha = dock.cancelBacking.alpha = dock.closeButton.alpha = dock.clearButton.alpha = 0;
+                row.alpha = dock.clearButton.alpha = 0;
+                // The X starts at the bottom centre, and follows the same
+                // window-coordinate animation as the borrowed pill.
+                [window addSubview:dock.cancelBacking];
+                dock.cancelBacking.frame = CGRectMake(CGRectGetMidX(window.bounds)-kDockHeight/2,
+                    CGRectGetMidY(sg_originFrame)-kDockHeight/2, kDockHeight, kDockHeight);
+                [dock.cancelBacking addSubview:dock.closeButton];
+                dock.closeButton.frame = dock.cancelBacking.bounds;
+                dock.closeButton.alpha = 1;
+                dock.cancelBacking.alpha = 0;
                 [window bringSubviewToFront:pill];
+                [window bringSubviewToFront:dock.cancelBacking];
             }];
             if (keyboardOverlap(window) > 0) {
                 NSTimeInterval remaining = sg_keyboardDuration - (CACurrentMediaTime() - sg_keyboardBegan);
@@ -781,7 +812,12 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         if (!CGAffineTransformEqualToTransform(wrapper.transform, moved)) wrapper.transform = moved;
     }
     if (dock.floatingEntry && dock.fieldBacking.superview == window) {
-        if (window.subviews.lastObject != dock.fieldBacking) [window bringSubviewToFront:dock.fieldBacking];
+        if (dock.cancelBacking.superview == window) {
+            if (window.subviews.lastObject != dock.cancelBacking) {
+                [window bringSubviewToFront:dock.fieldBacking];
+                [window bringSubviewToFront:dock.cancelBacking];
+            }
+        } else if (window.subviews.lastObject != dock.fieldBacking) [window bringSubviewToFront:dock.fieldBacking];
     } else if (window.subviews.lastObject != dock) [window bringSubviewToFront:dock];
     [dock setNeedsLayout];
     return YES;
