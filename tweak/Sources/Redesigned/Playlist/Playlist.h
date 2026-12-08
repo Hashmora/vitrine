@@ -36,6 +36,7 @@ void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton
 // An in-flight pull preview consumed only by the playlist's native find page.
 UIView *SGRPlaylistPendingPullPreview(UIWindow *window);
 void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview);
+void SGRPlaylistFindDidReturn(UIView *page);
 
 // The playlist page `view` is on, or nil: SPTFreeTierPlaylistEncoreHeaderViewController's own view, the one
 // the tree names PL.Header, for anything under the header, and FTPViewController's view for the list.
