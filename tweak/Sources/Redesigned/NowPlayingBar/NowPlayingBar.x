@@ -184,7 +184,7 @@ static void roundView(UIView *view, CGFloat radius) {
     view.layer.cornerCurve = kCACornerCurveContinuous;
 }
 
-static void restyleCardContent(UIView *card, BOOL compactGlass) {
+static void restyleCardContent(UIView *card, BOOL nativeDuration) {
     SGForEachView(card, ^(UIView *v) {
         if (inStrip(v, card)) return;
         CGSize size = v.bounds.size;
@@ -202,6 +202,9 @@ static void restyleCardContent(UIView *card, BOOL compactGlass) {
         }
         sg_cardArtwork = outer;
     });
+    // A named native duration slot is positioned separately, never also
+    // selected by the generic short-view heuristic.
+    if (nativeDuration) { sg_progress = nil; return; }
     __block UIView *progress = sg_progress;
     if (![progress isDescendantOfView:card]) {
         progress = nil;
@@ -213,8 +216,8 @@ static void restyleCardContent(UIView *card, BOOL compactGlass) {
         sg_progress = progress;
     }
     // Under the text, 226pt on a full width card, shorter on the one in the minimized tab bar.
-    CGFloat inset = compactGlass ? MAX(0, (card.bounds.size.height - SGRLegacyCompactSide) / 2) : 0;
-    CGRect target = CGRectMake(52, card.bounds.size.height - inset - 6, MAX(0, card.bounds.size.width - 160), 2);
+    CGRect inCard = CGRectMake(52, card.bounds.size.height - 6, MAX(0, card.bounds.size.width - 160), 2);
+    CGRect target = progress.superview ? [progress.superview convertRect:inCard fromView:card] : CGRectZero;
     if (progress && !CGRectEqualToRect(progress.frame, target)) {
         progress.frame = target;
         [progress setNeedsLayout];
@@ -222,26 +225,91 @@ static void restyleCardContent(UIView *card, BOOL compactGlass) {
     }
 }
 
-// The native duration slot can be a sibling of the painted card. Its 56pt
-// layout stays unchanged when the visible glass is narrowed to 48pt. Measure
-// in the glass host, then convert into the actual duration slot's parent.
-static void alignCompactProgress(UIView *duration, UIView *glass) {
-    UIView *track = duration.subviews.firstObject;
-    if (!track || !duration.superview) return;
-    CGAffineTransform placement = CGAffineTransformIdentity;
-    if (glass.window && duration.window == glass.window && CGRectGetWidth(duration.bounds) > 0) {
-        CGRect pane = [duration.superview convertRect:glass.bounds fromView:glass];
-        CGFloat bottom = 1;
-        CGFloat radius = CGRectGetHeight(pane) / 2;
-        CGFloat inset = radius - sqrt(MAX(0, bottom * (2 * radius - bottom)));
-        CGFloat width = MAX(0, CGRectGetWidth(pane) - 2 * inset);
-        CGFloat y = CGRectGetMaxY(pane) - bottom - CGRectGetHeight(duration.bounds) / 2;
-        placement = CGAffineTransformMake(width / CGRectGetWidth(duration.bounds), 0, 0, 1,
-                                          CGRectGetMidX(pane) - duration.center.x, y - duration.center.y);
+// A single owner for the named duration slot. Keep Spotify's slider and
+// its playback updates intact. Place only the inner drawing wrapper, in its
+// own parent's coordinate system, on the actual glass capsule's lower edge.
+// During the short geometry transition sample both presentation layers;
+// there is no second progress-only spring that can finish before the glass.
+@interface SGRDurationFollower : NSObject
+@property(nonatomic, weak) UIView *duration;
+@property(nonatomic, weak) UIView *glass;
+@property(nonatomic, weak) UIView *track;
+@property(nonatomic, strong) CADisplayLink *link;
+@property(nonatomic) CGRect lastPane, lastTrackBounds;
+@property(nonatomic) CGPoint lastTrackCenter;
+@property(nonatomic) CFTimeInterval until;
+- (void)follow:(UIView *)duration glass:(UIView *)glass;
+@end
+
+@implementation SGRDurationFollower
+- (void)stop {
+    [self.link invalidate];
+    self.link = nil;
+}
+- (BOOL)placePresentation:(BOOL)presentation {
+    UIView *duration = self.duration, *glass = self.glass, *track = self.track;
+    if (!duration.window || duration.window != glass.window || track.superview != duration) return NO;
+    CALayer *d = duration.layer, *g = glass.layer, *t = track.layer;
+    if (presentation && d.presentationLayer && g.presentationLayer && t.presentationLayer) {
+        d = d.presentationLayer;
+        g = g.presentationLayer;
+        t = t.presentationLayer;
     }
-    // Spotify owns the duration controller's constraints. Move its drawing
-    // inside that slot so an Auto Layout pass cannot undo the placement.
-    if (!CGAffineTransformEqualToTransform(track.transform, placement)) track.transform = placement;
+    CGRect pane = [d convertRect:g.bounds fromLayer:g];
+    CGFloat nativeWidth = CGRectGetWidth(t.bounds), stroke = CGRectGetHeight(t.bounds);
+    CGFloat height = CGRectGetHeight(pane), width = CGRectGetWidth(pane);
+    if (!isfinite(CGRectGetMidX(pane)) || !isfinite(CGRectGetMidY(pane)) ||
+        !isfinite(nativeWidth) || !isfinite(stroke) || !isfinite(height) || !isfinite(width) ||
+        nativeWidth <= 0 || stroke <= 0 || height < 20 || width < 40) return NO;
+    const CGFloat clearance = 1.0;
+    CGFloat radius = MIN(kCardRadius, height / 2);
+    CGFloat inset = MAX(8, SGRTabProgressInset(radius, clearance));
+    CGFloat visibleWidth = MIN(nativeWidth, MAX(1, width - 2 * inset));
+    CGPoint center = CGPointMake(CGRectGetMidX(pane), CGRectGetMaxY(pane) - clearance - stroke / 2);
+    CGAffineTransform placement = CGAffineTransformMake(visibleWidth / nativeWidth, 0, 0, 1,
+        center.x - t.position.x, center.y - t.position.y);
+    if (!CGAffineTransformEqualToTransform(track.transform, placement)) {
+        // Presentation geometry is already interpolated. Avoid animating the
+        // correction again, including on an intervening native layout pass.
+        [UIView performWithoutAnimation:^{ track.transform = placement; }];
+    }
+    return YES;
+}
+- (void)tick:(CADisplayLink *)link {
+    BOOL done = CACurrentMediaTime() >= self.until;
+    if (![self placePresentation:!done] || done) [self stop];
+}
+- (void)follow:(UIView *)duration glass:(UIView *)glass {
+    UIView *track = duration.subviews.firstObject;
+    if (!duration.window || duration.window != glass.window || !track) { [self stop]; return; }
+    CGRect pane = [duration convertRect:glass.bounds fromView:glass];
+    BOOL changed = self.duration != duration || self.glass != glass || self.track != track ||
+        !CGRectEqualToRect(pane, self.lastPane) || !CGRectEqualToRect(track.bounds, self.lastTrackBounds) ||
+        !CGPointEqualToPoint(track.center, self.lastTrackCenter);
+    BOOL first = self.duration != duration || self.track != track || self.glass != glass;
+    self.duration = duration; self.glass = glass; self.track = track;
+    self.lastPane = pane; self.lastTrackBounds = track.bounds; self.lastTrackCenter = track.center;
+    if (first || SGRReduceMotion()) {
+        [self stop];
+        [self placePresentation:NO];
+        return;
+    }
+    if (changed) {
+        self.until = CACurrentMediaTime() + MAX(0.85, UIView.inheritedAnimationDuration + 0.2);
+        if (!self.link) {
+            self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+            [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
+    }
+    [self placePresentation:self.link != nil];
+}
+@end
+
+static void alignDurationProgress(UIView *duration, UIView *glass) {
+    if (!duration || !glass) return;
+    static SGRDurationFollower *follower;
+    if (!follower) follower = [SGRDurationFollower new];
+    [follower follow:duration glass:glass];
 }
 
 // The strip's own pane, a strip high less the gaps, on the card's side the strip is on. It is the card's glass,
@@ -742,10 +810,17 @@ static void styleNowPlayingBar(UIViewController *container) {
         frame.origin.y = SGRTabCenteredOrigin(midY, frame.size.height);
     }
     CGFloat radius = compactGlass ? frame.size.height / 2 : MIN(kCardRadius, frame.size.height / 2);
+    UIView *duration = nil;
+    if (SGRLegacyTabBarOn()) {
+        static char kDurationKey;
+        duration = SGFindRemembered(bar, &kDurationKey, ^BOOL(UIView *view) {
+            return [view.accessibilityIdentifier isEqualToString:@"now-playing-bar-duration"];
+        });
+    }
     if (card) {
         roundView(card, radius);
         if (compactGlass) card.layer.cornerCurve = kCACornerCurveCircular;
-        restyleCardContent(card, compactGlass);
+        restyleCardContent(card, duration != nil);
     }
 
     UIView *glass = SGGlassFor(container.view, &kGlassKey);
@@ -754,14 +829,8 @@ static void styleNowPlayingBar(UIViewController *container) {
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
-    if (SGRLegacyTabBarOn()) {
-        static char kDurationKey;
-        UIView *duration = SGFindRemembered(bar, &kDurationKey, ^BOOL(UIView *view) {
-            return [view.accessibilityIdentifier isEqualToString:@"now-playing-bar-duration"];
-        });
-        alignCompactProgress(duration, compactGlass ? glass : nil);
-    }
     SGShapeGlass(glass, radius, compactGlass);
+    if (duration) alignDurationProgress(duration, glass);
     if (SGRLegacyTabBarOn()) glass.layer.cornerCurve = compactGlass || SGUseLegacyGlass() ? kCACornerCurveCircular : kCACornerCurveContinuous;
     // Dimmed as the tab bar's glass is, so the card's text and buttons stand out over a bright page (below iOS 26).
     BOOL legacyCapsule = SGRLegacyTabBarOn() && SGUseLegacyGlass();
@@ -856,11 +925,9 @@ void SGRNowPlayingBarRestoreLegacyCard(void) {
 - (void)viewDidLayoutSubviews {
     %orig;
     UIView *duration = ((UIViewController *)self).viewIfLoaded;
-    UIView *host = sg_inline ?: sg_searchShift;
-    if (host && [duration isDescendantOfView:host] &&
-        CGRectGetHeight(sg_cardGlass.bounds) == SGRLegacyCompactSide) {
-        alignCompactProgress(duration, sg_cardGlass);
-    }
+    UIView *host = sg_container.viewIfLoaded;
+    if (SGRLegacyTabBarOn() && host && [duration isDescendantOfView:host] && sg_cardGlass.window)
+        alignDurationProgress(duration, sg_cardGlass);
 }
 %end
 %end

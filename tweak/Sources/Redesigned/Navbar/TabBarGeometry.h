@@ -25,6 +25,14 @@ static inline double SGRTabSearchFieldWidth(double hostWidth, double margin, dou
     return fmax(0, hostWidth - 2 * margin - side - gap);
 }
 
+// At the lower edge of a rounded capsule, the full width is not inside
+// the curved corners. Use the chord at the bottom of the progress stroke.
+static inline double SGRTabProgressInset(double radius, double clearance) {
+    radius = fmax(0, radius);
+    clearance = fmax(0, fmin(radius, clearance));
+    return radius - sqrt(fmax(0, clearance * (2 * radius - clearance)));
+}
+
 // iOS 26.3 Music: 21pt rails, 62pt Search, 8pt gap; with three
 // regular tabs the 402pt viewport leaves exactly 290pt for the platter.
 static inline double SGRTabPinnedSearchWidth(double hostWidth, double searchSide,

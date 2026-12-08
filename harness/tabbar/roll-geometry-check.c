@@ -21,6 +21,14 @@ int main(void) {
         }
     }
     printf("compact/search geometry: %u configurations passed\n", rows);
+    unsigned chords = 0;
+    for (int h = 40; h <= 80; ++h) for (int w = 100; w <= 500; ++w) {
+        double r = fmin(24.0, h/2.0), inset = fmax(8, SGRTabProgressInset(r, 1));
+        assert(w - 2*inset > 0);
+        assert(hypot(r-inset, r-1) <= r+1e-8);
+        ++chords;
+    }
+    printf("progress capsule chords: %u configurations passed\n", chords);
     unsigned n = 0;
     for (int host = 320; host <= 500; ++host) {
         for (int count = 2; count <= 8; ++count) {
