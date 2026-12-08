@@ -537,11 +537,14 @@ static void placeInline(UIViewController *container) {
         // not Spotify's reserved expanded-bar room. Keep its controls intact.
         CGRect row = bar && bar.superview == view ? SGRTabBarGlassRow(view.superview) : CGRectNull;
         BOOL search = SGRLegacyTabBarOn() && SGRLegacyTabBarSearchMode() && !CGRectIsNull(row) && !CGRectIsNull(track);
-        CGFloat dy = search ? SGRTabSearchPlayerShift(CGRectGetMinY(row), SGRLegacySearchGap, SGRLegacyCompactSide, origin.y, CGRectGetMidY(track)) : 0;
+        // Only the lower search row is compact. Keep the player at its
+        // regular height and width above it, including its 8pt clearance.
+        CGFloat dy = search ? SGRTabSearchPlayerShift(CGRectGetMinY(row), SGRLegacySearchGap, track.size.height, origin.y, CGRectGetMidY(track)) : 0;
         CGAffineTransform move = CGAffineTransformMakeTranslation(0, dy);
         if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
         sg_searchShift = search ? view : nil;
-        if (!edgesTo(bar, row, origin)) restoreEdges(bar);
+        CGRect playerRow = search ? SGRLegacyTabBarExpandedGlassRow(view.superview) : row;
+        if (!edgesTo(bar, playerRow, origin)) restoreEdges(bar);
         if (bar) placeTexts(bar);
         return;
     }
@@ -730,7 +733,7 @@ static void styleNowPlayingBar(UIViewController *container) {
     CGRect frame = trackFrame(bar, card, strip, stripFrame, container.view, &stripAbove);
     if (CGRectIsNull(frame)) return;
 
-    BOOL compactGlass = SGRLegacyTabBarOn() && (sg_inline != nil || sg_searchShift != nil);
+    BOOL compactGlass = SGRLegacyTabBarOn() && sg_inline != nil;
     // Preserve artwork and glyph size; the visible pane, film and dim use
     // the same height/radius as the two neighboring controls.
     if (compactGlass) {

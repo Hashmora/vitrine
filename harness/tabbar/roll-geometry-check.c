@@ -12,8 +12,8 @@ int main(void) {
     for (int host = 320; host <= 500; ++host) {
         for (int track = 40; track <= 80; ++track) {
             double rowTop = 798, hostY = 720, mid = track / 2.0;
-            double shift = SGRTabSearchPlayerShift(rowTop, 8, 48, hostY, mid);
-            double bottom = hostY + mid + shift + 24;
+            double shift = SGRTabSearchPlayerShift(rowTop, 8, track, hostY, mid);
+            double bottom = hostY + mid + shift + track/2.0;
             assert(fabs(rowTop-bottom-8)<1e-8);
             assert(fabs(SGRTabCenteredOrigin(mid, 48)+24-mid)<1e-8);
             assert(fabs(28+48+12+SGRTabSearchFieldWidth(host, 28, 48, 12)+28-host)<1e-8);

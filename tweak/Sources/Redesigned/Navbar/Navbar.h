@@ -74,6 +74,7 @@ BOOL SGRLegacyNowPlayingHeld(void);
 void SGRLegacyApplyTabBarMinimized(BOOL minimized, BOOL animated);
 CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height);
 CGRect SGRLegacyTabBarGlassRow(UIView *host);
+CGRect SGRLegacyTabBarExpandedGlassRow(UIView *host);
 BOOL SGRLegacyTabBarSearchMode(void);
 // SearchField.x owns the original Browse button. The navbar may present a
 // bottom proxy only while that exact button is live; taps still go to Spotify.

@@ -2468,6 +2468,14 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
     return slot;
 }
 
+CGRect SGRLegacyTabBarExpandedGlassRow(UIView *host) {
+    UIView *stock = sg_stockBar;
+    SGRLegacyTabBar *bar = stock ? objc_getAssociatedObject(stock, &kBarKey) : nil;
+    if (!host || !bar.window || !bar.pinnedSearch || stock.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact)
+        return CGRectNull;
+    return CGRectInset([stock convertRect:stock.bounds toView:host], 21, 0);
+}
+
 CGRect SGRLegacyTabBarGlassRow(UIView *host) {
     UIView *stock = sg_stockBar;
     SGRLegacyTabBar *bar = stock ? objc_getAssociatedObject(stock, &kBarKey) : nil;
@@ -2478,8 +2486,7 @@ CGRect SGRLegacyTabBarGlassRow(UIView *host) {
         if (!barHost || CGRectIsEmpty(sg_leadFrame) || CGRectIsEmpty(sg_trailFrame)) return CGRectNull;
         return [barHost convertRect:CGRectUnion(sg_leadFrame, sg_trailFrame) toView:host];
     }
-    CGRect row = [stock convertRect:stock.bounds toView:host];
-    return CGRectInset(row, 21, 0);
+    return SGRLegacyTabBarExpandedGlassRow(host);
 }
 
 // What the bar's layout is made of that moves it when it changes: how many tabs, which one is set apart, whether the
