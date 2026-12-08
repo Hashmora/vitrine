@@ -24,6 +24,7 @@
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRAccent.h"
+#import "Redesigned/Kit/SGRSearchDock.h"
 #import "Redesigned/Home/Home.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Settings/SGPage.h"
@@ -775,7 +776,7 @@ static UIView *activeStockSource(UIView *stockBar) {
 // A window-hosted Search dock can outlive a tab selection/layout pass.
 static BOOL searchInputOwnsBar(UIView *stockBar) {
     UIView *active = activeStockSource(stockBar);
-    return SGRLegacySearchInputActive() && (!active || isSearchSource(active));
+    return SGRPlaylistSearchTabBarActive() || (SGRLegacySearchInputActive() && (!active || isSearchSource(active)));
 }
 
 // The outline and filled pictures of a tab, from Spotify's icon view, which draws only one. isActive is flipped,
@@ -2127,7 +2128,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     BOOL folded = bar.folded && trailSource;
     // One tab has nothing to shrink to: the capsule's tabs and the apart one make two at least (a folded one is
     // among the capsule's).
-    UIView *browseField = sg_searchMode ? SGRLegacyBrowseSearchField() : nil;
+    UIView *browseField = sg_searchMode && !SGRPlaylistSearchTabBarActive() ? SGRLegacyBrowseSearchField() : nil;
     BOOL inputActive = searchInputOwnsBar(stockBar);
     BOOL searchMode = sg_searchMode && (inputActive || (browseField && browseField.window == stockBar.window));
     BOOL enteringSearch = searchMode && !bar.searchApplied;
@@ -2871,6 +2872,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     makeRoom(containerOf(stockBar));
     UIView *liveSelection = activeStockSource(stockBar);
     SGRLegacyMainSearchTabBarDidLayout(!liveSelection || isSearchSource(liveSelection));
+    SGRPlaylistSearchTabBarDidLayout();
 }
 
 

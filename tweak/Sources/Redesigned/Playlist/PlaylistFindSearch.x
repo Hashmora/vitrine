@@ -244,7 +244,7 @@ static void dockPlaylistField(UIViewController *controller) {
         return;
     }
     SGRPlaylistConsumePullPreview(window, preview);
-    [dock enablePlaylistKeyboardParking];
+    [dock enablePlaylistKeyboardParkingForPage:controller.viewIfLoaded];
     objc_setAssociatedObject(controller, &kDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     hideNativeBar(controller, navigation);
     [controller.viewIfLoaded setNeedsLayout];

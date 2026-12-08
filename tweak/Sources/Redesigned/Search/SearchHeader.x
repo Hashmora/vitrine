@@ -363,13 +363,15 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
     }
     if (!dock.keyboardParked) return;
     CGRect slot = SGRLegacySearchTabBarSlot(dock.window);
+    BOOL changed = !CGRectIsNull(slot) && !CGRectEqualToRect(slot, dock.parkedSlot);
     if (!CGRectIsNull(slot)) dock.parkedSlot = slot;
     CGFloat bottom = parkedBottom(dock);
     if (returning || fabs(dock.bottomConstraint.constant-bottom) > 0.1) {
         dock.bottomConstraint.constant = bottom;
+        changed = YES;
     }
     // A changed horizontal slot needs a layout pass even when Y is unchanged.
-    [dock setNeedsLayout];
+    if (returning || changed) [dock setNeedsLayout];
     if (returning) dock.hidden = NO;
 }
 
@@ -431,7 +433,7 @@ BOOL SGRLegacySearchInputActive(void) {
         ![objc_getAssociatedObject(sg_dock.header, &kHeaderLeaving) boolValue];
 }
 BOOL SGRLegacySearchTransitionBlocksMinimize(void) {
-    return !sg_dock.tabSuspended && (SGRLegacySearchInputActive() || sg_originPill != nil);
+    return SGRPlaylistSearchTabBarActive() || (!sg_dock.tabSuspended && (SGRLegacySearchInputActive() || sg_originPill != nil));
 }
 
 BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill) {
