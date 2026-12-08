@@ -334,6 +334,8 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)hidePage;
 - (UIMenu *)ownedMenu;
 - (void)captureMoreSort;
+- (BOOL)beginSpecial;
+- (void)completeSpecialRows;
 - (BOOL)isMoreSortTitle:(NSString *)title identifier:(NSString *)identifier;
 - (BOOL)showOwnedMenu:(UIMenu *)menu;
 - (void)showSheetIfNoMenu;
@@ -624,8 +626,13 @@ static void raiseHost(UIWindow *window) {
         if (sg_requesting == session) sg_requesting = nil;
         if (sg_pendingSpecial == session) sg_pendingSpecial = nil;
         session->_failed = YES;
-        if (session.specialNativeSource && session.displayed && !session.ended)
-            SGRDropdownUpdate(session.anchor, [UIMenu menuWithChildren:[session unavailable]]);
+        if (session.specialNativeSource && !session.ended) {
+            if (session.displayed) SGRDropdownUpdate(session.anchor, [UIMenu menuWithChildren:[session unavailable]]);
+            else {
+                session.ended = YES;
+                if (session.anchor.session == session) session.anchor.session = nil;
+            }
+        }
         SGLog(@"system menu: Spotify's sheet did not come %.0f s after it was asked for", kRequestWindow);
         session->_waiting = NO;
         NSArray<dispatch_block_t> *waiting = session->_whenRead;
@@ -722,13 +729,15 @@ static void raiseHost(UIWindow *window) {
 
 - (UIMenu *)ownedMenu {
     [self captureMoreSort];
-    NSArray<UIMenuElement *> *rows = _groups ? [self rowElements] : (self.specialNativeSource ? nil : [self storedElements]);
+    NSArray<UIMenuElement *> *rows = _groups ? [self rowElements] : [self storedElements];
+    if (self.playlistSort || self.libraryCreate) {
+        return rows.count ? [UIMenu menuWithTitle:@"" image:nil identifier:kTopMenu options:0 children:rows] : nil;
+    }
     if (!rows.count) {
         UIAction *pending = [UIAction actionWithTitle:@"Loading options…" image:nil identifier:@"Vitrine.Dropdown.DeferredStatus" handler:^(UIAction *action) {}];
         pending.attributes = UIMenuElementAttributesDisabled;
         rows = @[pending];
     }
-    if (self.playlistSort || self.libraryCreate) return [UIMenu menuWithTitle:@"" image:nil identifier:kTopMenu options:0 children:rows];
     if (!self.items) {
         NSArray<UIMenuElement *> *children = [self pageElements:rows];
         // One canonical Sort action, independent of both cached and native More rows.
@@ -762,6 +771,26 @@ static void raiseHost(UIWindow *window) {
                           identifier:kMoreMenu options:0 children:rows];
     [children addObject:inlineGroup(@[more])];
     return [UIMenu menuWithTitle:@"" image:nil identifier:kTopMenu options:0 children:children];
+}
+
+// Use exactly the stored-row path used by the other direct menus. On a
+// cold cache there are no truthful rows to show: wait invisibly, never
+// display a placeholder panel or expose the source sheet while it loads.
+- (BOOL)beginSpecial {
+    UIMenu *menu = [self ownedMenu];
+    if (menu) return [self showOwnedMenu:menu];
+    if (!self.anchor.window || !self.specialNativeSource) return NO;
+    [self requestSheet];
+    return YES;
+}
+- (void)completeSpecialRows {
+    if (self.kind.length) [self storeRows];
+    if (self.direct && !self.displayed && !self.ended && !self.revealed) {
+        if (![self showOwnedMenu:[self ownedMenu]]) { [self reveal]; return; }
+    } else [self refreshMore];
+    NSArray<dispatch_block_t> *waiting = _whenRead;
+    _whenRead = [NSMutableArray array];
+    for (dispatch_block_t block in waiting) block();
 }
 
 - (BOOL)showOwnedMenu:(UIMenu *)menu {
@@ -1250,7 +1279,8 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
     for (NSArray<SGRSheetRow *> *group in _groups) {
         NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
         for (SGRSheetRow *row in group) {
-            if (!row.quick && ![self isMoreSortTitle:row.title identifier:row.identifier]) [actions addObject:[self elementFor:row]];
+            if (!row.quick && ![self isMoreSortTitle:row.title identifier:row.identifier])
+                [actions addObject:(self.playlistSort || self.libraryCreate) ? [self actionFor:row] : [self elementFor:row]];
         }
         if (actions.count) [groups addObject:inlineGroup(actions)];
     }
@@ -1290,6 +1320,7 @@ static void rememberPage(NSString *kind) {
 // Picking one waits for the live rows and fires the row of that title (fireTitle).
 - (NSArray<UIMenuElement *> *)storedElements {
     if (!self.direct && !self.kind.length) return nil;
+    if ((self.playlistSort || self.libraryCreate) && !self.kind.length) return nil;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSArray<NSArray<NSDictionary *> *> *groups = [defaults arrayForKey:storedKey(self.kind)];
     NSString *from = self.kind;
@@ -1324,7 +1355,8 @@ static void rememberPage(NSString *kind) {
             if ([subtitle isKindOfClass:NSString.class]) action.subtitle = subtitle;
             else subtitle = nil;
             if ([row[@"enabled"] isEqual:@NO]) action.attributes = UIMenuElementAttributesDisabled;
-            UIMenu *page = [row[@"enabled"] isEqual:@NO] ? nil : [self storedPageMenuFor:title image:image subtitle:action.subtitle];
+            if (self.playlistSort && [row[@"checked"] boolValue]) action.state = UIMenuElementStateOn;
+            UIMenu *page = (self.playlistSort || self.libraryCreate || [row[@"enabled"] isEqual:@NO]) ? nil : [self storedPageMenuFor:title image:image subtitle:action.subtitle];
             [actions addObject:page ?: action];
         }
         if (actions.count) [elements addObject:inlineGroup(actions)];
@@ -1342,6 +1374,7 @@ static void rememberPage(NSString *kind) {
             NSMutableDictionary *stored = [@{@"title": row.title, @"enabled": @(row.enabled)} mutableCopy];
             if (row.subtitle.length) stored[@"subtitle"] = row.subtitle;
             if (row.identifier.length) stored[@"identifier"] = row.identifier;
+            if (self.playlistSort) stored[@"checked"] = @(row.checked);
             [rows addObject:stored];
         }
         if (rows.count) [groups addObject:rows];
@@ -1351,7 +1384,7 @@ static void rememberPage(NSString *kind) {
     SGRContextMenuStoreGlyphs(_groups);
     // A page's quick items go with its rows, which leave them out, so a menu opened from the stored rows after a relaunch
     // has its quick row too.
-    if (!self.items) {
+    if (!self.items && !self.playlistSort && !self.libraryCreate) {
         NSArray<NSString *> *quick = sg_quickSeen[self.kind ?: @""] ?: @[];
         for (NSString *kind in @[self.kind ?: @"", self.fallbackKind ?: @""]) {
             NSString *key = [storedKey(kind) stringByAppendingString:@".quick"];
@@ -1359,7 +1392,7 @@ static void rememberPage(NSString *kind) {
         }
     }
     if (![[defaults arrayForKey:storedKey(self.kind)] isEqual:groups]) [defaults setObject:groups forKey:storedKey(self.kind)];
-    if (self.fallbackKind.length && ![self.kind isEqualToString:self.fallbackKind]) rememberPage(self.kind);
+    if (self.kind.length && ((self.playlistSort || self.libraryCreate) || (self.fallbackKind.length && ![self.kind isEqualToString:self.fallbackKind]))) rememberPage(self.kind);
     if (self.fallbackKind.length && ![[defaults arrayForKey:storedKey(self.fallbackKind)] isEqual:groups]) {
         [defaults setObject:groups forKey:storedKey(self.fallbackKind)];
     }
@@ -1468,7 +1501,7 @@ static void rememberPage(NSString *kind) {
         _table = table;
         _groups = groups;
         SGLog(@"system menu: playlist sort read %ld live rows after %.3f s", (long)count, CACurrentMediaTime()-(self.touchedAt ?: self.takenAt));
-        [self refreshMore];
+        [self completeSpecialRows];
         return YES;
     }
     if ([self.sheet isKindOfClass:SGRLibraryCreateSheetClass()]) {
@@ -1476,7 +1509,7 @@ static void rememberPage(NSString *kind) {
         if (!rows.count) return NO;
         _groups = @[rows];
         SGLog(@"system menu: Library Create read %lu live rows after %.3f s", (unsigned long)rows.count, CACurrentMediaTime()-(self.touchedAt ?: self.takenAt));
-        [self refreshMore];
+        [self completeSpecialRows];
         return YES;
     }
     UITableView *table = tableIn(self.sheet.viewIfLoaded, 0);
@@ -1674,6 +1707,7 @@ static void rememberPage(NSString *kind) {
     for (NSArray<SGRSheetRow *> *group in _groups) {
         for (SGRSheetRow *row in group) {
             if ([row.title isEqualToString:title]) {
+                if ((self.playlistSort || self.libraryCreate) && !row.enabled) { [self dismissAll]; return; }
                 [self fire:row];
                 return;
             }
@@ -1912,16 +1946,30 @@ static SGRMenuAnchor *anchorIn(UIView *host) {
     return anchor;
 }
 
+static void specialKinds(UIView *source, SGRMenuSession *session) {
+    pageKinds(source, session);
+    NSString *page = session.kind;
+    BOOL exact = page.length && ![page isEqualToString:session.fallbackKind];
+    // Sort options depend on the exact playlist. If the URI cannot be
+    // established, do not borrow rows from a different playlist.
+    if (!page.length || (session.playlistSort && !exact)) { session.kind = nil; session.fallbackKind = nil; return; }
+    NSString *build = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"unknown";
+    NSString *language = NSBundle.mainBundle.preferredLocalizations.firstObject ?: NSLocale.preferredLanguages.firstObject ?: @"unknown";
+    session.kind = [NSString stringWithFormat:@"special.%@.%@.%@.%@", session.playlistSort ? @"sort" : @"create", build, language, page];
+    session.fallbackKind = nil;
+}
+
 BOOL SGROpenLegacyPlaylistSort(UIView *source, UIView *nativeSource) {
     if (!SGBelowiOS26() || !source.window || !nativeSource) return NO;
     SGRMenuAnchor *anchor = anchorIn(source);
-    if (SGRDropdownIsPresentingFrom(anchor)) return YES;
+    if (SGRDropdownIsPresentingFrom(anchor) || (anchor.session && !anchor.session.ended && !anchor.session.revealed)) return YES;
     SGRMenuSession *session = [SGRMenuSession new];
     session.direct = YES; session.opened = YES; session.playlistSort = YES;
     session.touchedAt = session.takenAt = CACurrentMediaTime();
     session.anchor = anchor; session.specialNativeSource = nativeSource;
+    specialKinds(source, session);
     anchor.session = session;
-    if ([session showOwnedMenu:[session ownedMenu]]) return YES;
+    if ([session beginSpecial]) return YES;
     anchor.session = nil;
     return NO;
 }
@@ -1938,6 +1986,7 @@ void SGRWatchLegacyLibraryCreateDropdown(UIView *source) {
 // Spotify's sheet asked for once it is up (shown). From the hidden anchor inside the ⋯, as readRows opens one.
 static void openFreshMenu(SGRMenuFront *front) {
     if (!front.window || !front.spotify || SGRDropdownIsPresentingFrom(front)) return;
+    if (front.libraryCreate && front.session && !front.session.ended && !front.session.revealed) return;
     SGRMenuSession *session = [SGRMenuSession new];
     session.direct = YES;
     session.opened = YES;
@@ -1948,10 +1997,11 @@ static void openFreshMenu(SGRMenuFront *front) {
     session.libraryCreate = front.libraryCreate;
     if (front.libraryCreate) session.specialNativeSource = front.spotify;
     session.kind = front.kind ? front.kind() : nil;
-    if (!front.items && !front.libraryCreate) pageKinds(front.spotify, session);
+    if (front.libraryCreate) specialKinds(front.spotify, session);
+    else if (!front.items) pageKinds(front.spotify, session);
     session.anchor = front;
     front.session = session;
-    if (![session showOwnedMenu:[session ownedMenu]]) {
+    if (!(front.libraryCreate ? [session beginSpecial] : [session showOwnedMenu:[session ownedMenu]])) {
         front.session = nil;
         if (front.libraryCreate) { SGRNoteLibraryCreateSource(front.spotify); SGRActivate(front.spotify); }
     }
@@ -2030,6 +2080,7 @@ static SGRMenuSession *takeOver(UIViewController *presented, NSString *via) {
         session.takenAt = CACurrentMediaTime();
         session.presented = presented;
         session.anchor = anchorIn(button);
+        specialKinds(button, session);
         objc_setAssociatedObject(presented, &kSessionKey, session, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return session;
     }
@@ -2074,7 +2125,8 @@ static SGRMenuSession *takeOver(UIViewController *presented, NSString *via) {
     session.takenAt = CACurrentMediaTime();
     session.presented = presented;
     session.anchor = anchorIn(button);
-    if (!library) pageKinds(button, session);
+    if (library) specialKinds(button, session);
+    else pageKinds(button, session);
     objc_setAssociatedObject(presented, &kSessionKey, session, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGLog(@"system menu: the ⋯ sheet taken over %@ (%@)", via, session.items ? @"the player's" : @"a page's");
     return session;
