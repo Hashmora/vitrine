@@ -16,6 +16,7 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 
 @interface SGRSearchDock ()
 @property (nonatomic, strong) NSLayoutConstraint *bottom;
+- (void)restoreFieldWithVerticalDismissal:(BOOL)vertical;
 @end
 
 BOOL SGRSendSearchAction(UIControl *control) {
@@ -103,6 +104,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     [dock->_close addTarget:dock action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [dock addSubview:dock->_close];
     BOOL focused = field.isFirstResponder;
+    BOOL fromPull = preview && preview.window == window;
     [window addSubview:dock];
     dock.translatesAutoresizingMaskIntoConstraints = NO;
     dock.bottom = [dock.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor
@@ -120,9 +122,11 @@ BOOL SGRSendSearchAction(UIControl *control) {
     sg_visibleDock = dock;
     [dock setNeedsLayout];
     [dock layoutIfNeeded];
-    if (focused && !field.isFirstResponder) [field becomeFirstResponder];
-    BOOL fromPull = preview && preview.window == window;
-    if (fromPull) origin = [preview convertRect:preview.bounds toView:window];
+    if ((focused || fromPull) && !field.isFirstResponder) [field becomeFirstResponder];
+    if (fromPull) {
+        CALayer *presentation = preview.layer.presentationLayer;
+        origin = presentation && preview.superview == window ? presentation.frame : [preview convertRect:preview.bounds toView:window];
+    }
     if (!SGRReduceMotion()) {
         CGFloat dy = CGRectGetMidY(origin) - CGRectGetMidY(dock.frame);
         dock.transform = CGAffineTransformMakeTranslation(0, fromPull ? dy : MAX(-24, MIN(24, dy)));
@@ -168,9 +172,22 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 
 - (void)closeTapped { if (_closeAction) _closeAction(); }
 
-- (void)restoreField {
+- (void)restoreField { [self restoreFieldWithVerticalDismissal:NO]; }
+- (void)restoreFieldVertically { [self restoreFieldWithVerticalDismissal:YES]; }
+
+- (void)restoreFieldWithVerticalDismissal:(BOOL)vertical {
     UITextField *field = _field;
     if (!field) return;
+    UIWindow *window = self.window;
+    BOOL animate = vertical && window && !SGRReduceMotion();
+    // Keep a visual copy while restoring the real input to Spotify and
+    // resigning the keyboard. Only the playlist uses this vertical exit.
+    UIView *fieldSnapshot = animate ? [field snapshotViewAfterScreenUpdates:NO] : nil;
+    if (fieldSnapshot) {
+        fieldSnapshot.frame = field.frame;
+        fieldSnapshot.userInteractionEnabled = NO;
+        [_capsule addSubview:fieldSnapshot];
+    }
     _field = nil;
     if (sg_visibleDock == self) sg_visibleDock = nil;
     field.clearButtonMode = _originClearMode;
@@ -191,7 +208,19 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
             [field removeFromSuperview];
         }
     }
-    [self removeFromSuperview];
+    if (!animate) { [self removeFromSuperview]; return; }
+    self.userInteractionEnabled = NO;
+    self.accessibilityElementsHidden = YES;
+    self.accessibilityIdentifier = nil;
+    // Translate the whole dock down with the keyboard rather than closing
+    // toward a horizontal slot. Its width and corner radii stay unchanged.
+    CGFloat y = MAX(48, CGRectGetMaxY(window.bounds) - CGRectGetMinY(self.frame) + 8);
+    [UIView animateWithDuration:0.28 delay:0
+        options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+        animations:^{
+            self.transform = CGAffineTransformMakeTranslation(0, y);
+            self.alpha = 0;
+        } completion:^(__unused BOOL finished) { [self removeFromSuperview]; }];
 }
 @end
 

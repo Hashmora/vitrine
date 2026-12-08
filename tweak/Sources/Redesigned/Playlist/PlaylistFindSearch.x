@@ -215,7 +215,7 @@ static void dockPlaylistField(UIViewController *controller) {
     objc_setAssociatedObject(self, &kSearchLeavingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGRSearchDock *dock = objc_getAssociatedObject(self, &kDockKey);
     if (dock) {
-        [dock restoreField];
+        [dock restoreFieldVertically];
         objc_setAssociatedObject(self, &kDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     %orig;
