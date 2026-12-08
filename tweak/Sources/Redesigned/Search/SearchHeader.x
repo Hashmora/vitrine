@@ -624,6 +624,8 @@ static void undockSearch(UIViewController *header, BOOL animate);
     if (!SGRLegacySearchTransitionOwnsPill(self.fieldBacking))
         dockMaterial(self.fieldBacking, &kDockFieldKey, &kDockFieldDim, &kDockFieldFilm);
     dockMaterial(self.cancelBacking, &kDockCancelKey, &kDockCancelDim, &kDockCancelFilm);
+    if (self.standaloneMagnifier.superview == self.fieldBacking)
+        [self.fieldBacking bringSubviewToFront:self.standaloneMagnifier];
     // Leave the actual Cancel control and its target/action alive. Only its
     // label is replaced visually with the X.
     SGForEachView(cancel, ^(UIView *v) { if ([v isKindOfClass:UILabel.class]) v.alpha = 0; });

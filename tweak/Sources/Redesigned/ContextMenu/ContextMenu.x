@@ -1419,7 +1419,7 @@ static void rememberPage(NSString *kind) {
             NSString *title = [row isKindOfClass:NSDictionary.class] ? row[@"title"] : nil;
             if (![title isKindOfClass:NSString.class]) continue;
             if ([self isMoreSortTitle:title identifier:row[@"identifier"]]) continue;
-            UIImage *image = SGRContextMenuStoredGlyph(title, row);
+            UIImage *image = self.playlistSort ? nil : SGRContextMenuStoredGlyph(title, row);
             UIAction *action = [UIAction actionWithTitle:title image:image identifier:self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", title] : nil handler:^(UIAction *picked) {
                 weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
             }];
