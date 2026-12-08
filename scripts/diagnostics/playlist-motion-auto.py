@@ -121,21 +121,26 @@ def main():
         if not (0 <= reserved < full and reserved <= 200 and abs(full-inset) <= 2):
             raise RuntimeError(f'Unexpected header geometry: full={full}, reserved={reserved}, inset={inset}')
         return reserved-full
-    def assert_rest(target, seconds=4):
+    def assert_top(target, seconds=4):
+        # Spotify can settle anywhere in the expanded header's native top
+        # interval. Do not demand a second programmatic scroll to its initial
+        # offset; that would mask the regression this test checks.
         deadline = time.monotonic() + seconds
+        lower = -rect(LIST, 'adjustedContentInset')[0]
         while time.monotonic() < deadline:
             actual = wait_id(LIST).get('contentOffset', [0,0])[1]
-            if abs(actual-target) <= 2: return
+            if lower - 2 <= actual <= target + 2 and shown(SORT):
+                return actual
             time.sleep(.15)
-        raise RuntimeError(f'Playlist did not return to native rest: target={target:.2f} actual={actual:.2f}')
+        raise RuntimeError(f'Playlist did not return to top with Sort: range={lower:.2f}..{target:.2f}, actual={actual:.2f}')
     def rest():
         target = rest_target()
         current = wait_id(LIST).get('contentOffset', [0,0])[1]
         delta = target - current
-        if abs(delta) > 1:
+        if current > target + 2:
             action('scroll', id=LIST, by=f'0,{delta}', animated=1)
             time.sleep(.6)
-        assert_rest(target)
+        assert_top(target)
         if shown(DOCK): raise RuntimeError('Unexpected focus on ordinary return to top')
         return target
     def swipe(dy, duration=.55, hold=0, reverse=False, probe=False):
@@ -168,10 +173,10 @@ def main():
         if shown(DOCK): raise RuntimeError('Short pull incorrectly triggered focus')
         if shown('Vitrine.PlaylistFindPullPreview') or shown('Vitrine.PlaylistFindPullBlur'):
             raise RuntimeError('Short pull left a preview/backdrop on screen')
-        assert_rest(target)
+        assert_top(target)
     def verify_close(target):
         wait_id(LIST, 6)
-        assert_rest(target)
+        assert_top(target)
         if shown(DOCK): raise RuntimeError('Dock remained after close')
         if shown('Vitrine.PlaylistFindPullBlur'): raise RuntimeError('Pull backdrop remained after close')
     result = 0
@@ -201,9 +206,14 @@ def main():
             save(root/'native-rest.json', {'offsetY':native_rest})
             transition('01_sort_collapse', lambda: swipe(-220))
             transition('02_sort_expand', rest)
+            # Native top return must retain the sort affordance after any
+            # delayed work has had time to run. No additional scroll here.
+            time.sleep(2)
+            assert_top(native_rest)
+            snap(root/'02_top_after_settle')
             # A short pull must neither enter focus nor change the header's rest.
             def short():
-                held_without_focus(swipe(18, .35, .45, probe=True), False)
+                held_without_focus(swipe(34, .35, .45, probe=True), False)
                 verify_short(native_rest)
             transition('03_pull_short', short)
             rest()
