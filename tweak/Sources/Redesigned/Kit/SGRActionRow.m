@@ -473,6 +473,7 @@ static BOOL indicatorOn(UIView *button, BOOL *found) {
 }
 
 - (void)sgr_tap {
+    if (self.willActivate) self.willActivate(self);
     UIView *source = self.source;
     // Spotify's own button is off, so a tap on it would do nothing either.
     if ([source isKindOfClass:UIControl.class] && !((UIControl *)source).enabled) return;

@@ -31,6 +31,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Playlist.h"
+#import "Redesigned/ContextMenu/ContextMenu.h"
 
 NSString *const SGRPlaylistCurationIdentifier = @"PlaylistCuration.Row.CurationActionsToolbar";
 
@@ -141,6 +142,8 @@ static void placeSort(UIView *page, SGRMirrorButton *more, UIView *button) {
     if (SGRGlassGroupMenuOpen(more) || SGRGlassGroupMenuOpen(existing)) return;
     SGRMirrorButton *pinned = SGRPinnedTrailing(page, &kPinnedSortKey, button, hasMore ? 1 : 0, glyph);
     pinned.accessibilityIdentifier = @"Vitrine.PlaylistSort";
+    if (SGBelowiOS26() && !pinned.willActivate)
+        pinned.willActivate = ^(SGRMirrorButton *sender) { SGRNotePlaylistSortSource(sender); };
     pinned.accessibilityLabel = button.superview.accessibilityLabel ?: button.accessibilityLabel ?: NSLocalizedString(@"Sort", nil);
     UIView *holder = objc_getAssociatedObject(page, &kPinnedGroupHolderKey);
     BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden;
