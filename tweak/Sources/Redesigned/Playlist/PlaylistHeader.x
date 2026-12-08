@@ -533,11 +533,11 @@ void SGRPlaylistReleasePullBackdrop(UIView *view, BOOL animated) {
     UIViewPropertyAnimator *animator = preview.backdropAnimator;
     if (animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
         animator.reversed = YES;
-        [animator continueAnimationWithTimingParameters:nil durationFactor:0.22];
+        [animator continueAnimationWithTimingParameters:nil durationFactor:0.12];
     }
     // The effect animator pauses at its endpoints. Always remove the
     // temporary views, including on an interrupted navigation transition.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [preview removeFromSuperview];
     });
 }

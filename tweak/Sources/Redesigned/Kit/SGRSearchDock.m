@@ -16,6 +16,9 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 
 @interface SGRSearchDock ()
 @property (nonatomic, strong) NSLayoutConstraint *bottom;
+@property (nonatomic) BOOL pullEntering;
+@property (nonatomic, weak) UIView *pullPreview;
+- (void)liftPullTo:(CGFloat)constant duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve;
 - (void)restoreFieldWithVerticalDismissal:(BOOL)vertical;
 - (void)refreshNativeClear;
 - (void)restoreNativeClear;
@@ -104,7 +107,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
     CGRect origin = [field convertRect:field.bounds toView:window];
     CGFloat overlap = keyboardOverlap(window);
-    dock.frame = CGRectMake(CGRectGetMinX(safe) + kMargin, CGRectGetMaxY(safe) - kHeight - kGap - overlap,
+    dock.frame = CGRectMake(CGRectGetMinX(safe) + kMargin, CGRectGetMaxY(safe) - kHeight - kGap - (preview && !SGRReduceMotion() ? 0 : overlap),
                             CGRectGetWidth(safe) - 2 * kMargin, kHeight);
     dock->_capsule = [UIView new];
     [dock addSubview:dock->_capsule];
@@ -122,13 +125,15 @@ BOOL SGRSendSearchAction(UIControl *control) {
     // The full-width pull preview has no reserved Cancel slot. Start the
     // real dock with the same silhouette; detach Close only on handoff.
     dock->_closeSeparated = !fromPull || SGRReduceMotion();
+    dock.pullEntering = fromPull && !SGRReduceMotion();
+    dock.pullPreview = fromPull ? preview : nil;
     dock->_close.alpha = dock->_closeSeparated ? 1 : 0;
     dock->_close.userInteractionEnabled = dock->_closeSeparated;
     dock->_close.accessibilityElementsHidden = !dock->_closeSeparated;
     [window addSubview:dock];
     dock.translatesAutoresizingMaskIntoConstraints = NO;
     dock.bottom = [dock.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor
-                                                   constant:-kGap - overlap];
+                                                   constant: dock.pullEntering ? -kGap : -kGap - overlap];
     [NSLayoutConstraint activateConstraints:@[
         [dock.leadingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.leadingAnchor constant:kMargin],
         [dock.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-kMargin],
@@ -143,45 +148,37 @@ BOOL SGRSendSearchAction(UIControl *control) {
     [field addTarget:dock action:@selector(searchTextChanged:) forControlEvents:UIControlEventEditingChanged];
     [dock setNeedsLayout];
     [dock layoutIfNeeded];
-    if ((focused || fromPull) && !field.isFirstResponder) [field becomeFirstResponder];
-    if (fromPull) {
-        CALayer *presentation = preview.layer.presentationLayer;
-        origin = presentation && preview.superview == window ? presentation.frame : [preview convertRect:preview.bounds toView:window];
-    }
-    if (!SGRReduceMotion()) {
-        CGFloat dy = CGRectGetMidY(origin) - CGRectGetMidY(dock.frame);
-        dock.transform = CGAffineTransformMakeTranslation(0, fromPull ? dy : MAX(-24, MIN(24, dy)));
-        dock.alpha = 0;
-        [UIView animateWithDuration:0.23 delay:0 options:UIViewAnimationOptionCurveEaseOut |
-            UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-            dock.transform = CGAffineTransformIdentity;
-            dock.alpha = 1;
-            if (fromPull) preview.alpha = 0;
-        } completion:^(__unused BOOL finished) {
-            if (fromPull) { if (handoff) handoff(); else [preview removeFromSuperview]; }
-        }];
-    } else if (fromPull) {
-        preview.alpha = 0;
-        if (handoff) dispatch_async(dispatch_get_main_queue(), handoff);
-        else [preview removeFromSuperview];
-    }
-    if (!dock->_closeSeparated) {
-        // Use the glass group's existing 0.38s/0.8 spring. The new circle
-        // starts inside the right edge, not in an already empty slot.
+    if (dock.pullEntering) {
+        // Both layers start at the full-width preview's resting position.
+        // The keyboard notification owns the single width/Y/close animation.
+        dock->_field.alpha = 0;
+        [dock->_capsule setNeedsLayout];
+        [window layoutIfNeeded];
         [dock layoutIfNeeded];
-        dock->_closeSeparated = YES;
-        [UIView animateWithDuration:0.38 delay:0.08 usingSpringWithDamping:0.8 initialSpringVelocity:0
-            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-            animations:^{
-                [dock setNeedsLayout];
-                [dock layoutIfNeeded];
-                dock->_close.alpha = 1;
-            } completion:^(__unused BOOL finished) {
-                if (dock->_field && dock.window) {
-                    dock->_close.userInteractionEnabled = YES;
-                    dock->_close.accessibilityElementsHidden = NO;
-                }
-            }];
+        if (handoff) dispatch_async(dispatch_get_main_queue(), handoff);
+        if ((focused || fromPull) && !field.isFirstResponder) [field becomeFirstResponder];
+        if (dock.pullEntering && keyboardOverlap(window) > 1)
+            [dock liftPullTo:-kGap-keyboardOverlap(window) duration:0.25 curve:UIViewAnimationOptionCurveEaseInOut];
+        __weak SGRSearchDock *weakDock = dock;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SGRSearchDock *live = weakDock;
+            if (live.pullEntering && live.window) [live liftPullTo:-kGap-keyboardOverlap(live.window) duration:0.25 curve:UIViewAnimationOptionCurveEaseInOut];
+        });
+    } else {
+        if ((focused || fromPull) && !field.isFirstResponder) [field becomeFirstResponder];
+        if (fromPull) {
+            preview.alpha = 0;
+            if (handoff) dispatch_async(dispatch_get_main_queue(), handoff);
+            else [preview removeFromSuperview];
+        } else if (!SGRReduceMotion()) {
+            CGFloat dy = CGRectGetMidY(origin) - CGRectGetMidY(dock.frame);
+            dock.transform = CGAffineTransformMakeTranslation(0, MAX(-24, MIN(24, dy)));
+            dock.alpha = 0;
+            [UIView animateWithDuration:0.23 delay:0 options:UIViewAnimationOptionCurveEaseOut |
+                UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+                    dock.transform = CGAffineTransformIdentity; dock.alpha = 1;
+                } completion:nil];
+        }
     }
     return dock;
 }
@@ -203,12 +200,33 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     CGFloat width = CGRectGetWidth(self.bounds);
     _capsule.frame = CGRectMake(0, 0, MAX(0, width - (_closeSeparated ? kHeight + kGap : 0)), kHeight);
     CGFloat diameter = _closeSeparated ? kHeight : 34;
-    CGFloat x = _closeSeparated ? width - kHeight : width - 58;
+    CGFloat x = _closeSeparated ? width - kHeight : (width - diameter) / 2;
     _close.frame = CGRectMake(x, (kHeight - diameter) / 2, diameter, diameter);
     _field.frame = CGRectInset(_capsule.bounds, 12, 0);
     stylePane(_capsule, &kFieldPane, &kFieldDim);
     stylePane(_close, &kClosePane, &kCloseDim);
     [self refreshNativeClear];
+}
+
+- (void)liftPullTo:(CGFloat)constant duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve {
+    if (!self.pullEntering || !_field || !self.window) return;
+    self.pullEntering = NO;
+    UIWindow *window = self.window;
+    UIView *preview = self.pullPreview;
+    [window layoutIfNeeded]; [self layoutIfNeeded];
+    self.bottom.constant = constant;
+    _closeSeparated = YES;
+    [UIView animateWithDuration:MAX(0.01,duration) delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState |
+        UIViewAnimationOptionAllowUserInteraction animations:^{
+            [window layoutIfNeeded]; [self setNeedsLayout]; [self layoutIfNeeded];
+            self->_field.alpha = 1; self->_close.alpha = 1;
+            preview.alpha = 0;
+        } completion:^(__unused BOOL finished) {
+            if (self->_field && self.window) {
+                self->_close.userInteractionEnabled = YES;
+                self->_close.accessibilityElementsHidden = NO;
+            }
+        }];
 }
 
 - (void)searchTextChanged:(UITextField *)field {
@@ -283,6 +301,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 - (void)restoreFieldWithVerticalDismissal:(BOOL)vertical {
     UITextField *field = _field;
     if (!field) return;
+    self.pullEntering = NO;
+    field.alpha = 1;
     UIWindow *window = self.window;
     BOOL animate = vertical && window && !SGRReduceMotion();
     // Keep a visual copy while restoring the real input to Spotify and
@@ -338,6 +358,11 @@ static void updateKeyboard(NSNotification *note) {
     UIWindow *window = dock.window;
     if (!window) return;
     CGFloat constant = -kGap - keyboardOverlap(window);
+    if (dock.pullEntering) {
+        if (keyboardOverlap(window) > 0) [dock liftPullTo:constant duration:[note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]
+            curve:([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16)];
+        return;
+    }
     if (dock.bottom.constant == constant) return;
     dock.bottom.constant = constant;
     NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];

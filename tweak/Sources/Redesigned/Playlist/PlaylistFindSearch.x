@@ -171,13 +171,13 @@ static void finishPullHandoff(UIViewController *controller, UIView *preview, NSU
     BOOL ready = [list isKindOfClass:UICollectionView.class] && list.window == page.window &&
         !list.hidden && list.alpha > 0.01 && CGRectGetHeight(list.bounds) > 0 &&
         ((UICollectionView *)list).visibleCells.count > 0;
-    if (ready || attempt >= 20) {
+    if (ready || attempt >= 12) {
         objc_setAssociatedObject(controller, &kPullHandoffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGRPlaylistReleasePullBackdrop(preview, YES);
         return;
     }
     __weak UIViewController *weakController = controller;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.03*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIViewController *live = weakController;
         if (live) finishPullHandoff(live, preview, attempt+1);
         else SGRPlaylistReleasePullBackdrop(preview, NO);
