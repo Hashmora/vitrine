@@ -2,6 +2,7 @@
 
 @interface SGRSearchDock : UIView
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close;
++ (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview;
 - (void)restoreField;
 - (CGFloat)bottomClearanceForView:(UIView *)view;
 @end

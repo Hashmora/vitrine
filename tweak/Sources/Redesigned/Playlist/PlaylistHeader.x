@@ -29,6 +29,7 @@
 // fire Spotify's own concealed controls, so every action, state and language stays Spotify's.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRSearchDock.h"
 #import "Playlist.h"
 #import <objc/message.h>
 
@@ -39,7 +40,7 @@ static const CGFloat kDissolve = 0.46, kTopScrim = 140, kTopScrimAlpha = 0.28;
 // the hero from; and an artwork view narrower than this is a placeholder glyph rather than the cover.
 static const CGFloat kMinHero = 120, kMinCover = 80;
 // Pull-to-find has its own feedback; the artwork should not be its progress indicator.
-static const CGFloat kFindPullDistance = 64, kFindHeroStretch = 20;
+static const CGFloat kFindPullDistance = 48, kFindHeroStretch = 16;
 static char kFindPullKey;
 
 static char kCoverKey, kMetaKey, kPlayKey, kLayoutKey, kToolbarKey, kScrimKey, kBarScrimKey;
@@ -441,31 +442,70 @@ static SGRHeaderInfo *applyInfo(UIView *block, UIView *headerRoot, UIViewControl
 
 // A playlist's artwork and track list are siblings. Track the pull on their page,
 // but leave Spotify's scrolling and native search action in charge.
-static char kPullGlassKey, kPullDimKey;
-@interface SGRPlaylistFindPull : NSObject <UIGestureRecognizerDelegate>
+static char kPullGlassKey, kPullDimKey, kPullOffsetKey, kPullPreviewKey;
+
+// A committed preview stays in the same window until the real playlist
+// search dock consumes it. If Spotify doesn't present the page, remove it.
+static void stagePullPreview(UIView *preview) {
+    UIWindow *window = preview.window;
+    if (!window) return;
+    UIView *old = objc_getAssociatedObject(window, &kPullPreviewKey);
+    if (old != preview) [old removeFromSuperview];
+    objc_setAssociatedObject(window, &kPullPreviewKey, preview, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIWindow *weakWindow = window;
+    __weak UIView *weakPreview = preview;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIWindow *live = weakWindow;
+        UIView *pending = weakPreview;
+        if (pending && objc_getAssociatedObject(live, &kPullPreviewKey) == pending) {
+            objc_setAssociatedObject(live, &kPullPreviewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [pending removeFromSuperview];
+        }
+    });
+}
+
+UIView *SGRPlaylistPendingPullPreview(UIWindow *window) {
+    return window ? objc_getAssociatedObject(window, &kPullPreviewKey) : nil;
+}
+
+void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
+    if (window && preview && SGRPlaylistPendingPullPreview(window) == preview)
+        objc_setAssociatedObject(window, &kPullPreviewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+@interface SGRPlaylistFindPull : NSObject
 @property(nonatomic, weak) UITextField *field;
 @property(nonatomic, weak) UIScrollView *list;
 @property(nonatomic, weak) UIView *accessory;
 @property(nonatomic, strong) UIView *preview;
 @property(nonatomic, strong) UIImageView *icon;
 @property(nonatomic, strong) UILabel *label;
-@property(nonatomic) CGFloat progress;
+@property(nonatomic) CGFloat progress, startTranslation;
+@property(nonatomic) BOOL armed, clamping;
 - (void)panChanged:(UIPanGestureRecognizer *)pan;
+- (void)limitOverscroll:(UIScrollView *)list;
 @end
 
 @implementation SGRPlaylistFindPull
-- (BOOL)gestureRecognizerShouldBegin:(UIPanGestureRecognizer *)pan {
+- (BOOL)canArm:(UIPanGestureRecognizer *)pan {
     UIScrollView *list = self.list;
-    CGPoint velocity = [pan velocityInView:pan.view];
+    CGPoint velocity = [pan velocityInView:list];
+    CGPoint translation = [pan translationInView:list];
     CGFloat top = list.contentOffset.y + list.adjustedContentInset.top;
+    BOOL downward = velocity.y > fabs(velocity.x) || translation.y > fabs(translation.x);
     return list.window && self.field.window == list.window && !self.field.isFirstResponder &&
-           list.scrollEnabled && velocity.y > fabs(velocity.x) &&
-           top <= CGRectGetHeight(self.accessory.bounds) + 2;
+           list.scrollEnabled && downward && top <= MIN(48, CGRectGetHeight(self.accessory.bounds)) + 2;
 }
 
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)pan
-        shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    return other == self.list.panGestureRecognizer;
+- (void)limitOverscroll:(UIScrollView *)list {
+    if (!self.armed || self.clamping || list != self.list || !list.dragging) return;
+    CGFloat top = list.contentOffset.y + list.adjustedContentInset.top;
+    if (top >= -kFindHeroStretch) return;
+    self.clamping = YES;
+    CGPoint offset = list.contentOffset;
+    offset.y = -list.adjustedContentInset.top - kFindHeroStretch;
+    [list setContentOffset:offset animated:NO];
+    self.clamping = NO;
 }
 
 - (void)removePreviewAnimated:(BOOL)animated committed:(BOOL)committed {
@@ -480,7 +520,7 @@ static char kPullGlassKey, kPullDimKey;
         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
         animations:^{
             preview.alpha = 0;
-            if (!committed) preview.transform = CGAffineTransformMakeScale(0.86, 0.86);
+            if (!committed) preview.transform = CGAffineTransformMakeScale(MIN(1, 82 / MAX(82, preview.bounds.size.width)), 0.7);
         } completion:^(__unused BOOL finished) { [preview removeFromSuperview]; }];
 }
 
@@ -508,47 +548,90 @@ static char kPullGlassKey, kPullDimKey;
         [window addSubview:preview];
     }
     self.progress = progress;
-    // Match SGRSearchDock's resting field frame. Interpolate the width from
-    // a circle at its trailing end, rather than zooming a whole screenshot.
+    // Like the SpringBoard Search capsule: grow symmetrically around the
+    // screen's centre first. Only the last part gives the close button room.
     CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
-    CGFloat height = 48, right = CGRectGetMaxX(safe) - 8 - height - 8;
-    CGFloat maxWidth = MAX(height, right - CGRectGetMinX(safe) - 8);
-    CGFloat eased = progress * progress * (3 - 2 * progress);
-    CGFloat width = height + (maxWidth - height) * eased;
-    self.preview.frame = CGRectMake(right - width, CGRectGetMaxY(safe) - height - 8, width, height);
-    UIView *glass = SGRGlassFillBox(self.preview, &kPullGlassKey, YES);
-    SGRDarkenGlass(glass, &kPullDimKey, height / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
-    self.icon.frame = CGRectMake(0, 0, height, height);
-    self.label.frame = CGRectMake(height - 6, 0, MAX(0, width - height), height);
-    self.label.alpha = MAX(0, MIN(1, (progress - 0.20) / 0.45));
+    CGFloat maxWidth = MAX(48, CGRectGetWidth(safe) - 16 - 48 - 8);
+    CGFloat eased = 1 - (1 - progress) * (1 - progress);
+    CGFloat width = MIN(82, maxWidth) + (maxWidth - MIN(82, maxWidth)) * eased;
+    CGFloat height = 32 + 16 * eased;
+    CGFloat shift = MAX(0, (progress - 0.65) / 0.35);
+    shift = shift * shift * (3 - 2 * shift);
+    CGFloat centre = CGRectGetMidX(safe) - 28 * shift;
+    CGFloat bottom = CGRectGetMaxY(safe) - 8;
+    [UIView performWithoutAnimation:^{
+        self.preview.frame = CGRectMake(centre - width / 2, bottom - height, width, height);
+        self.preview.alpha = MIN(1, progress * 8);
+        UIView *glass = SGRGlassFillBox(self.preview, &kPullGlassKey, YES);
+        SGRDarkenGlass(glass, &kPullDimKey, height / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+        // The small Search button starts with a centred glyph. It slides to
+        // the input's leading inset as the label becomes legible.
+        CGFloat glyphX = (width - 48) / 2 * (1 - eased);
+        self.icon.frame = CGRectMake(glyphX, 0, 48, height);
+        self.label.frame = CGRectMake(glyphX + 42, 0, MAX(0, width - glyphX - 54), height);
+        self.label.alpha = MAX(0, MIN(1, (progress - 0.12) / 0.35));
+    }];
 }
 
 - (void)panChanged:(UIPanGestureRecognizer *)pan {
-    CGFloat distance = MAX(0, [pan translationInView:pan.view].y);
-    CGFloat progress = MIN(1, distance / kFindPullDistance);
+    if (pan != self.list.panGestureRecognizer) return;
+    CGFloat translation = [pan translationInView:self.list].y;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        self.armed = [self canArm:pan];
+        self.startTranslation = 0;
+    }
+    if (pan.state == UIGestureRecognizerStateChanged && !self.armed && [self canArm:pan]) {
+        self.armed = YES;
+        // A drag that began further down the list only counts after reaching
+        // its top. A recognizer that starts at the top counts from frame one.
+        CGFloat top = self.list.contentOffset.y + self.list.adjustedContentInset.top;
+        self.startTranslation = MAX(0, translation - MAX(0, -top) - 2);
+    }
+    CGFloat progress = self.armed ? MAX(0, MIN(1, (translation - self.startTranslation) / kFindPullDistance)) : 0;
     switch (pan.state) {
         case UIGestureRecognizerStateBegan:
         case UIGestureRecognizerStateChanged:
-            [self showProgress:progress];
+            if (self.armed) {
+                [self limitOverscroll:self.list];
+                [self showProgress:progress];
+            }
             break;
         case UIGestureRecognizerStateEnded: {
-            BOOL commit = progress >= 1 && self.field.window && self.field.window == self.list.window;
+            BOOL commit = self.armed && progress >= 1 && self.field.window && self.field.window == self.list.window;
+            self.armed = NO;
             if (commit) {
                 [self showProgress:1];
+                UIView *preview = self.preview;
+                UIWindow *window = preview.window;
+                stagePullPreview(preview);
                 commit = [self.field becomeFirstResponder];
+                if (commit) {
+                    // The native find controller now owns the handoff. Keep
+                    // the preview on screen until its dock is ready.
+                    self.preview = nil;
+                    self.icon = nil;
+                    self.label = nil;
+                    self.progress = 0;
+                    break;
+                }
+                SGRPlaylistConsumePullPreview(window, preview);
             }
-            [self removePreviewAnimated:YES committed:commit];
+            [self removePreviewAnimated:YES committed:NO];
             break;
         }
         case UIGestureRecognizerStateCancelled:
         case UIGestureRecognizerStateFailed:
+            self.armed = NO;
             [self removePreviewAnimated:YES committed:NO];
             break;
         default: break;
     }
 }
 
-- (void)dealloc { [_preview removeFromSuperview]; }
+- (void)dealloc {
+    [_list.panGestureRecognizer removeTarget:self action:@selector(panChanged:)];
+    [_preview removeFromSuperview];
+}
 @end
 
 static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
@@ -560,13 +643,16 @@ static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
     SGRPlaylistFindPull *pull = objc_getAssociatedObject(page, &kFindPullKey);
     if (!pull) {
         pull = [SGRPlaylistFindPull new];
-        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:pull action:@selector(panChanged:)];
-        pan.delegate = pull;
-        pan.cancelsTouchesInView = NO;
-        [page addGestureRecognizer:pan];
         objc_setAssociatedObject(page, &kFindPullKey, pull, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    pull.list = (UIScrollView *)view;
+    if (pull.list != view) {
+        [pull.list.panGestureRecognizer removeTarget:pull action:@selector(panChanged:)];
+        pull.list = (UIScrollView *)view;
+        pull.armed = NO;
+        [pull.list.panGestureRecognizer addTarget:pull action:@selector(panChanged:)];
+        __weak SGRPlaylistFindPull *weakPull = pull;
+        SGRFollowOffset(pull.list, &kPullOffsetKey, ^(UIScrollView *scroll) { [weakPull limitOverscroll:scroll]; });
+    }
     pull.field = (UITextField *)field;
     pull.accessory = accessory;
     return YES;

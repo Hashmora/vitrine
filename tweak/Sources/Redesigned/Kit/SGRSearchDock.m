@@ -44,6 +44,10 @@ BOOL SGRSendSearchAction(UIControl *control) {
 }
 
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close {
+    return [self showField:field close:close fromPreview:nil];
+}
+
++ (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview {
     UIWindow *window = field.window;
     UIView *parent = field.superview;
     if (!window || !parent || window.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact) return nil;
@@ -117,15 +121,19 @@ BOOL SGRSendSearchAction(UIControl *control) {
     [dock setNeedsLayout];
     [dock layoutIfNeeded];
     if (focused && !field.isFirstResponder) [field becomeFirstResponder];
+    BOOL fromPull = preview && preview.window == window;
+    if (fromPull) origin = [preview convertRect:preview.bounds toView:window];
     if (!SGRReduceMotion()) {
-        dock.transform = CGAffineTransformMakeTranslation(0, MAX(-24, MIN(24, CGRectGetMidY(origin) - CGRectGetMidY(dock.frame))));
+        CGFloat dy = CGRectGetMidY(origin) - CGRectGetMidY(dock.frame);
+        dock.transform = CGAffineTransformMakeTranslation(0, fromPull ? dy : MAX(-24, MIN(24, dy)));
         dock.alpha = 0;
         [UIView animateWithDuration:0.23 delay:0 options:UIViewAnimationOptionCurveEaseOut |
             UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
             dock.transform = CGAffineTransformIdentity;
             dock.alpha = 1;
-        } completion:nil];
-    }
+            if (fromPull) preview.alpha = 0;
+        } completion:^(__unused BOOL finished) { if (fromPull) [preview removeFromSuperview]; }];
+    } else if (fromPull) [preview removeFromSuperview];
     return dock;
 }
 

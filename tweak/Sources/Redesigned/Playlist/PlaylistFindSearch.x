@@ -96,6 +96,8 @@ static void dockPlaylistField(UIViewController *controller) {
     __weak UIViewController *weakController = controller;
     __weak UIBarButtonItem *nativeCancel = cancel;
     __weak UISearchBar *nativeBar = bar;
+    UIWindow *window = field.window;
+    UIView *preview = SGRPlaylistPendingPullPreview(window);
     SGRSearchDock *dock = [SGRSearchDock showField:field close:^{
         UIBarButtonItem *item = nativeCancel;
         if (item.action && [UIApplication.sharedApplication sendAction:item.action to:item.target from:item forEvent:nil]) return;
@@ -107,8 +109,9 @@ static void dockPlaylistField(UIViewController *controller) {
         UIViewController *page = weakController;
         UINavigationController *nav = page.navigationController;
         if (page && nav.topViewController == page) [nav popViewControllerAnimated:YES];
-    }];
+    } fromPreview:preview];
     if (!dock) return;
+    SGRPlaylistConsumePullPreview(window, preview);
     objc_setAssociatedObject(controller, &kDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(controller, &kNavigationAlphaKey, @(navigation.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     navigation.alpha = 0;
