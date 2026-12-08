@@ -134,6 +134,94 @@ void SGRPlaylistTakeSort(UIView *page, UIView *button) {
 static char kPinnedSortKey, kPinnedSortSlotKey, kCurationSortKey;
 static char kPinnedMoreForSortKey, kPinnedGroupHolderKey, kPinnedGroupGlassKey, kPinnedGroupDimKey;
 
+static char kPinnedSortListKey, kPinnedSortFollowerKey, kSortCollapsedKey, kSortMorphGlassKey;
+
+// Read the same normalized offset as the other redesigned pages. A small
+// hysteresis band avoids repeatedly starting a spring at the same scroll edge.
+static UIScrollView *sortList(UIView *page) {
+    UIView *list = SGRFindByIdentifier(page, SGRPlaylistListIdentifier, &kPinnedSortListKey);
+    if (![list isKindOfClass:UIScrollView.class])
+        list = SGRFindByIdentifier(page, @"CollectionArtistView.tableView", NULL);
+    return [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
+}
+
+static CGFloat sortScroll(UIScrollView *list) {
+    return list ? MAX(0, list.contentOffset.y + list.adjustedContentInset.top) : 0;
+}
+
+static void sortVisibility(SGRMirrorButton *button, CGFloat alpha, BOOL animated) {
+    button.userInteractionEnabled = alpha > 0.99;
+    button.isAccessibilityElement = alpha > 0.99;
+    if (fabs(button.alpha - alpha) < 0.001) return;
+    if (animated && !SGRReduceMotion()) SGRAnimate(SGRMotionRespond, ^{ button.alpha = alpha; }, nil);
+    else button.alpha = alpha;
+}
+
+static void layoutSort(UIView *page, SGRMirrorButton *pinned, SGRMirrorButton *more, CGFloat scrolled) {
+    if (!pinned || SGRGlassGroupMenuOpen(more) || SGRGlassGroupMenuOpen(pinned)) return;
+    BOOL hasMore = more && !more.hidden && more.superview == page;
+    UIView *holder = objc_getAssociatedObject(page, &kPinnedGroupHolderKey);
+    BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden;
+    if (!grouped) {
+        pinned.sharedGlass = NO;
+        more.sharedGlass = NO;
+        if (holder) {
+            SGRGlassGroupPillInside(holder, @[], &kPinnedGroupGlassKey, CGSizeZero);
+            objc_setAssociatedObject(holder, &kSortCollapsedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        // Liked Songs (or a page without More): fade in place, like Home and Search.
+        sortVisibility(pinned, SGBelowiOS26() ? MAX(0, 1 - scrolled / 48) : 1, NO);
+        return;
+    }
+    CGFloat side = SGRGlassCircleSize;
+    if (!holder) {
+        holder = [UIView new];
+        holder.userInteractionEnabled = NO;
+        holder.accessibilityElementsHidden = YES;
+        holder.accessibilityIdentifier = @"Vitrine.PlaylistTrailingGroup";
+        objc_setAssociatedObject(page, &kPinnedGroupHolderKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSNumber *previous = objc_getAssociatedObject(holder, &kSortCollapsedKey);
+    BOOL collapsed = previous.boolValue ? scrolled > 24 : scrolled >= 48;
+    BOOL changed = previous && previous.boolValue != collapsed;
+    BOOL animate = changed && holder.window && SGUseLegacyGlass() && !SGRReduceMotion();
+    if (animate) SGRGlassNoteLeaving(holder); // same morph as Queue Edit -> Close
+    CGFloat width = collapsed ? side : 2 * side;
+    CGRect frame = CGRectMake(CGRectGetMaxX(more.frame) - width, CGRectGetMinY(more.frame), width, side);
+    if (!CGRectEqualToRect(holder.frame, frame)) holder.frame = frame;
+    CGPoint center = CGPointMake(more.center.x - (collapsed ? 0 : side), more.center.y);
+    if (!CGPointEqualToPoint(pinned.center, center)) pinned.center = center;
+    // Keep both button hit targets on the page, not inside the moving glass.
+    UIView *lower = [page.subviews indexOfObjectIdenticalTo:more] < [page.subviews indexOfObjectIdenticalTo:pinned] ? more : pinned;
+    NSUInteger index = [page.subviews indexOfObjectIdenticalTo:lower];
+    if (holder.superview != page || index == 0 || [page.subviews indexOfObjectIdenticalTo:holder] != index - 1)
+        [page insertSubview:holder belowSubview:lower];
+    pinned.sharedGlass = YES;
+    more.sharedGlass = YES;
+    UIView *pane = SGRGlassGroupPillInside(holder, collapsed ? @[more] : @[pinned, more], &kPinnedGroupGlassKey, frame.size);
+    SGRDarkenGlass(pane, &kPinnedGroupDimKey, side / 2, SGRBarDim);
+    if (collapsed && SGUseLegacyGlass()) SGGlassInteractiveViaPeers(more, holder, pane, @[more]);
+    objc_setAssociatedObject(holder, &kSortCollapsedKey, @(collapsed), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    sortVisibility(pinned, collapsed ? 0 : 1, animate);
+    if (animate) {
+        // The sort glyph moves into the right circle while its hit target is
+        // disabled. More stays fixed. Model positions remain layout-owned.
+        CASpringAnimation *slide = [CASpringAnimation animationWithKeyPath:@"position.x"];
+        slide.additive = YES;
+        slide.fromValue = @(collapsed ? -side : side);
+        slide.toValue = @0;
+        slide.stiffness = 320;
+        slide.damping = 26;
+        slide.duration = slide.settlingDuration;
+        [pinned.layer addAnimation:slide forKey:@"sgr.playlist.sort.slide"];
+        SGRGlassMorphFromLeaving(holder, ^UIView *(UIView *host) {
+            UIView *glass = SGGlassFor(host, &kSortMorphGlassKey);
+            glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            return glass;
+        });
+    }
+}
+
 static void placeSort(UIView *page, SGRMirrorButton *more, UIView *button) {
     static UIImage *glyph;
     if (!glyph) glyph = [UIImage systemImageNamed:@"arrow.up.arrow.down"];
@@ -145,36 +233,17 @@ static void placeSort(UIView *page, SGRMirrorButton *more, UIView *button) {
     if (SGBelowiOS26() && !pinned.willActivate)
         pinned.willActivate = ^(SGRMirrorButton *sender) { SGRNotePlaylistSortSource(sender); };
     pinned.accessibilityLabel = button.superview.accessibilityLabel ?: button.accessibilityLabel ?: NSLocalizedString(@"Sort", nil);
-    UIView *holder = objc_getAssociatedObject(page, &kPinnedGroupHolderKey);
-    BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden;
-    if (!grouped) {
-        pinned.sharedGlass = NO;
-        more.sharedGlass = NO;
-        if (holder) SGRGlassGroupPillInside(holder, @[], &kPinnedGroupGlassKey, CGSizeZero);
-        return;
-    }
-    CGFloat side = SGRGlassCircleSize;
-    // Two independent hit targets, side by side, on one continuous pane.
-    pinned.center = CGPointMake(more.center.x - side, more.center.y);
-    if (!holder) {
-        holder = [UIView new];
-        holder.userInteractionEnabled = NO;
-        holder.accessibilityElementsHidden = YES;
-        holder.accessibilityIdentifier = @"Vitrine.PlaylistTrailingGroup";
-        objc_setAssociatedObject(page, &kPinnedGroupHolderKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    CGRect frame = CGRectMake(more.center.x - side * 1.5, more.center.y - side / 2, 2 * side, side);
-    if (!CGRectEqualToRect(holder.frame, frame)) holder.frame = frame;
-    // Keep the material above the artwork and native header but beneath both buttons.
-    // They stay siblings: SGRPinnedMoreNoteTap and the menu anchor rely on that.
-    UIView *lower = [page.subviews indexOfObjectIdenticalTo:more] < [page.subviews indexOfObjectIdenticalTo:pinned] ? more : pinned;
-    NSUInteger index = [page.subviews indexOfObjectIdenticalTo:lower];
-    if (holder.superview != page || index == 0 || [page.subviews indexOfObjectIdenticalTo:holder] != index - 1)
-        [page insertSubview:holder belowSubview:lower];
-    pinned.sharedGlass = YES;
-    more.sharedGlass = YES;
-    UIView *pane = SGRGlassGroupPillInside(holder, @[pinned, more], &kPinnedGroupGlassKey, frame.size);
-    SGRDarkenGlass(pane, &kPinnedGroupDimKey, side / 2, SGRBarDim);
+    UIScrollView *list = SGBelowiOS26() ? sortList(page) : nil;
+    layoutSort(page, pinned, more, sortScroll(list));
+    __weak UIView *weakPage = page;
+    SGRFollowOffset(list, &kPinnedSortFollowerKey, ^(UIScrollView *scroll) {
+        UIView *live = weakPage;
+        if (!live.window || ![scroll isDescendantOfView:live]) return;
+        SGRMirrorButton *current = objc_getAssociatedObject(live, &kPinnedSortKey);
+        SGRMirrorButton *peer = objc_getAssociatedObject(live, &kPinnedMoreForSortKey);
+        if (!current) return;
+        layoutSort(live, current, peer, sortScroll(scroll));
+    });
 }
 
 void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton) {
