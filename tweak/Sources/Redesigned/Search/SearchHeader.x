@@ -1072,7 +1072,13 @@ static BOOL inSearchPage(UIView *container) {
 - (void)setFrame:(CGRect)frame {
     %orig;
     SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && !dock.layingOut && (UIView *)self == dock.insetText)
+    if (dock.ready && !dock.aligningText && !dock.layingOut && [(UIView *)self isDescendantOfView:dock.nativeRow])
+        alignSearchText(dock, fieldFill(dock.nativeRow));
+}
+- (void)setTextContainerInset:(UIEdgeInsets)inset {
+    %orig;
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock.ready && !dock.aligningText && !dock.layingOut && [(UIView *)self isDescendantOfView:dock.nativeRow])
         alignSearchText(dock, fieldFill(dock.nativeRow));
 }
 - (void)layoutSubviews {

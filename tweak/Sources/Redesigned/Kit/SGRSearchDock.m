@@ -5,6 +5,9 @@
 static const CGFloat kHeight = 48, kGap = 8, kMargin = 8;
 static char kFieldPane, kClosePane, kFieldDim, kCloseDim, kBackPane, kBackDim;
 static CGRect sg_keyboardFrame;
+static CFTimeInterval sg_keyboardBegan;
+static NSTimeInterval sg_keyboardDuration;
+static UIViewAnimationOptions sg_keyboardCurve;
 static __weak SGRSearchDock *sg_visibleDock;
 
 static CGFloat keyboardOverlap(UIWindow *window) {
@@ -172,8 +175,10 @@ BOOL SGRSendSearchAction(UIControl *control) {
         [dock layoutIfNeeded];
         if (preview.superview == window) [window bringSubviewToFront:preview];
         if ((focused || fromPull) && !field.isFirstResponder) [field becomeFirstResponder];
-        if (dock.pullEntering && keyboardOverlap(window) > 1)
-            [dock liftPullTo:-kGap-keyboardOverlap(window) duration:0.25 curve:UIViewAnimationOptionCurveEaseInOut];
+        if (dock.pullEntering && keyboardOverlap(window) > 1) {
+            NSTimeInterval remaining = sg_keyboardDuration - (CACurrentMediaTime() - sg_keyboardBegan);
+            [dock liftPullTo:-kGap-keyboardOverlap(window) duration:remaining > 0.02 ? remaining : 0.18 curve:sg_keyboardCurve];
+        }
         __weak SGRSearchDock *weakDock = dock;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             SGRSearchDock *live = weakDock;
@@ -444,14 +449,15 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 static void updateKeyboard(NSNotification *note) {
     sg_keyboardFrame = [note.name isEqualToString:UIKeyboardWillHideNotification] ? CGRectZero :
         [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    sg_keyboardBegan = CACurrentMediaTime();
+    sg_keyboardDuration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    sg_keyboardCurve = [note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
     SGRSearchDock *dock = sg_visibleDock;
     UIWindow *window = dock.window;
     if (!window) return;
     CGFloat overlap = keyboardOverlap(window);
     CGFloat constant = -kGap - overlap;
-    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    UIViewAnimationOptions curve = [note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
-    [dock moveKeyboardTo:constant overlap:overlap duration:duration curve:curve];
+    [dock moveKeyboardTo:constant overlap:overlap duration:sg_keyboardDuration curve:sg_keyboardCurve];
 }
 
 __attribute__((constructor))
