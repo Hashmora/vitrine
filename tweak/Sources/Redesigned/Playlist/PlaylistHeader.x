@@ -40,7 +40,7 @@ static const CGFloat kDissolve = 0.46, kTopScrim = 140, kTopScrimAlpha = 0.28;
 // the hero from; and an artwork view narrower than this is a placeholder glyph rather than the cover.
 static const CGFloat kMinHero = 120, kMinCover = 80;
 // Give the native header rubber band a head start; the search is a separate gesture phase.
-static const CGFloat kFindPullLeadIn = 40, kFindPullDistance = 42;
+static const CGFloat kFindPullLeadIn = 44, kFindPullDistance = 42;
 static char kFindPullKey;
 
 static char kCoverKey, kMetaKey, kPlayKey, kLayoutKey, kToolbarKey, kScrimKey, kBarScrimKey;
