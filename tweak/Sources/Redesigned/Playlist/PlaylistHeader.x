@@ -39,8 +39,8 @@ static const CGFloat kDissolve = 0.46, kTopScrim = 140, kTopScrimAlpha = 0.28;
 // A header whose cover square is smaller than this is one mid collapse or mid load, not one to measure
 // the hero from; and an artwork view narrower than this is a placeholder glyph rather than the cover.
 static const CGFloat kMinHero = 120, kMinCover = 80;
-// Pull-to-find has its own feedback; the artwork should not be its progress indicator.
-static const CGFloat kFindPullDistance = 42;
+// Give the native header rubber band a head start; the search is a separate gesture phase.
+static const CGFloat kFindPullLeadIn = 28, kFindPullDistance = 42;
 static char kFindPullKey;
 
 static char kCoverKey, kMetaKey, kPlayKey, kLayoutKey, kToolbarKey, kScrimKey, kBarScrimKey;
@@ -442,7 +442,7 @@ static SGRHeaderInfo *applyInfo(UIView *block, UIView *headerRoot, UIViewControl
 
 // A playlist's artwork and track list are siblings. Track the pull on their page,
 // but leave Spotify's scrolling and native search action in charge.
-static char kPullGlassKey, kPullDimKey, kPullOffsetKey, kPullPreviewKey, kPullHeaderKey, kPullContentKey;
+static char kPullGlassKey, kPullDimKey, kPullPreviewKey, kPullHeaderKey, kPullContentKey;
 
 // A committed preview stays in the same window until the real playlist
 // search dock consumes it. If Spotify doesn't present the page, remove it.
@@ -528,10 +528,9 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 @property(nonatomic, strong) UIImageView *icon;
 @property(nonatomic, strong) UILabel *label;
 @property(nonatomic) CGFloat progress, startTranslation, restOffsetY;
-@property(nonatomic) BOOL armed, clamping, expanded, released, gestureCommitted, revealFinished;
+@property(nonatomic) BOOL armed, expanded, released, gestureCommitted, revealFinished;
 @property(nonatomic) NSUInteger revealGeneration;
 - (void)panChanged:(UIPanGestureRecognizer *)pan;
-- (void)limitOverscroll:(UIScrollView *)list;
 - (CGFloat)restingOffsetForList:(UIScrollView *)list;
 - (void)restorePullRest;
 - (void)commitReveal;
@@ -566,31 +565,15 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
            list.scrollEnabled && downward && list.contentOffset.y <= rest + 2;
 }
 
-// Keep the native header at its original expanded geometry. This is a
-// one-sided clamp; ordinary scrolling, including returning to the top,
-// remains native. Never rewrite contentInset or use the preview as layout.
-- (void)limitOverscroll:(UIScrollView *)list {
-    if (self.clamping || list != self.list || !list.window || self.field.window != list.window) return;
-    if (!self.armed && !list.tracking && !list.dragging && !list.decelerating) return;
-    CGFloat rest = self.armed ? self.restOffsetY : [self restingOffsetForList:list];
-    if (!isfinite(rest) || list.contentOffset.y >= rest - 0.1) return;
-    self.clamping = YES;
-    CGPoint offset = list.contentOffset;
-    offset.y = rest;
-    [list setContentOffset:offset animated:NO];
-    self.clamping = NO;
-}
-
-// Never leave the header below its native resting position. Do not rewind a
-// normal scroll when a gesture reverses or finishes above that boundary.
+// Do not write the list offset while tracking, decelerating, or cancelling.
+// Spotify owns the artwork stretch and its rubber-band return. Only a
+// committed search restores the starting geometry behind the preview blur.
 - (void)restorePullRest {
     UIScrollView *list = self.list;
     if (!list.window || !isfinite(self.restOffsetY) || list.contentOffset.y >= self.restOffsetY - 0.1) return;
-    self.clamping = YES;
     CGPoint offset = list.contentOffset;
     offset.y = self.restOffsetY;
     [list setContentOffset:offset animated:NO];
-    self.clamping = NO;
 }
 
 - (void)removePreviewAnimated:(BOOL)animated committed:(BOOL)committed {
@@ -748,20 +731,17 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
         self.armed = NO;
         [self removePreviewAnimated:YES committed:NO];
     }
-    CGFloat progress = self.armed ? MAX(0, MIN(1, (translation - self.startTranslation) / kFindPullDistance)) : 0;
+    CGFloat progress = self.armed ? MAX(0, MIN(1, (translation - self.startTranslation - kFindPullLeadIn) / kFindPullDistance)) : 0;
     switch (pan.state) {
         case UIGestureRecognizerStateBegan:
         case UIGestureRecognizerStateChanged:
             if (self.armed) {
-                [self limitOverscroll:self.list];
                 [self showProgress:progress];
             }
             break;
         case UIGestureRecognizerStateEnded: {
             BOOL reached = self.armed && progress >= 1 && self.field.window && self.field.window == self.list.window;
-            BOOL wasArmed = self.armed;
             self.armed = NO;
-            if (wasArmed) [self restorePullRest];
             if (reached) {
                 self.released = YES;
                 [self showProgress:1];
@@ -774,9 +754,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
         }
         case UIGestureRecognizerStateCancelled:
         case UIGestureRecognizerStateFailed: {
-            BOOL wasArmed = self.armed;
             self.armed = NO;
-            if (wasArmed) [self restorePullRest];
             [self removePreviewAnimated:YES committed:NO];
             break;
         }
@@ -806,18 +784,10 @@ static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
         pull.list = (UIScrollView *)view;
         pull.armed = NO;
         [pull.list.panGestureRecognizer addTarget:pull action:@selector(panChanged:)];
-        __weak SGRPlaylistFindPull *weakPull = pull;
-        SGRFollowOffset(pull.list, &kPullOffsetKey, ^(UIScrollView *scroll) { [weakPull limitOverscroll:scroll]; });
     }
     pull.field = (UITextField *)field;
     pull.accessory = accessory;
     if (!isfinite([pull restingOffsetForList:pull.list])) return NO;
-    // On return from the native find controller, Spotify may still carry an
-    // overscrolled offset. Correct only the portion outside the native rest.
-    if (!pull.armed && !pull.list.tracking && !pull.list.dragging && !pull.list.decelerating) {
-        pull.restOffsetY = [pull restingOffsetForList:pull.list];
-        [pull restorePullRest];
-    }
     return YES;
 }
 static void glassUp(UIView *box, const void *key) {
