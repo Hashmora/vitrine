@@ -70,6 +70,8 @@ static char kAnchorKey, kFrontKey, kPlacedKey, kSessionKey, kSpecialRowsKey;
 
 @class SGRMenuSession;
 static void pageKinds(UIView *button, SGRMenuSession *session);
+static void specialKinds(UIView *source, SGRMenuSession *session);
+static NSNotificationName const kSortRowsChanged = @"Vitrine.PlaylistSort.RowsChanged";
 @class SGRMenuAnchor;
 static SGRMenuAnchor *anchorIn(UIView *host);
 @class SGRMenuFront;
@@ -295,6 +297,8 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 @property (nonatomic) BOOL playlistSort, libraryCreate;
 @property (nonatomic, weak) UIView *specialNativeSource;
 @property (nonatomic) BOOL moreSortResolved, moreSortVisible;
+@property (nonatomic, strong) SGRMenuSession *transitionParent;
+@property (nonatomic) BOOL waitingForSortTransition;
 @property (nonatomic, strong) UIView *moreSortSource;
 @property (nonatomic, copy) NSString *moreSortTitle;
 // The mod's button over the player's ⋯ this menu was opened from, to open a fresh menu from when Spotify's sheet has gone.
@@ -334,6 +338,8 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)hidePage;
 - (UIMenu *)ownedMenu;
 - (void)captureMoreSort;
+- (BOOL)beginMoreSortTransition;
+- (void)startMoreSortTransition;
 - (BOOL)beginSpecial;
 - (void)completeSpecialRows;
 - (BOOL)isMoreSortTitle:(NSString *)title identifier:(NSString *)identifier;
@@ -629,8 +635,11 @@ static void raiseHost(UIWindow *window) {
         if (session.specialNativeSource && !session.ended) {
             if (session.displayed) SGRDropdownUpdate(session.anchor, [UIMenu menuWithChildren:[session unavailable]]);
             else {
-                session.ended = YES;
-                if (session.anchor.session == session) session.anchor.session = nil;
+                if (session.transitionParent) SGRDropdownDismissFrom(session.anchor);
+                else {
+                    session.ended = YES;
+                    if (session.anchor.session == session) session.anchor.session = nil;
+                }
             }
         }
         SGLog(@"system menu: Spotify's sheet did not come %.0f s after it was asked for", kRequestWindow);
@@ -720,6 +729,58 @@ static void raiseHost(UIWindow *window) {
     self.moreSortTitle = title;
     self.moreSortVisible = visible;
 }
+// Keep the More presentation alive while resolving the actual sort picker.
+// A cold cache leaves the original panel in place, never a loading row.
+- (BOOL)beginMoreSortTransition {
+    if (self.waitingForSortTransition) return YES;
+    if (self.ended || self.moreSortVisible || !self.moreSortSource.window || !SGRDropdownHoldForRows(self.anchor)) return NO;
+    self.waitingForSortTransition = YES;
+    if (_groups || self.presented.presentingViewController || !_requested) {
+        [self startMoreSortTransition];
+    } else {
+        // A More sheet already on its way must not be confused with Sort.
+        __weak SGRMenuSession *weakSelf = self;
+        if (!_whenRead) _whenRead = [NSMutableArray array];
+        [_whenRead addObject:^{ [weakSelf startMoreSortTransition]; }];
+        _waiting = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kRequestWindow*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SGRMenuSession *live = weakSelf;
+            if (live.waitingForSortTransition && !live.ended && live.anchor.session == live)
+                SGRDropdownDismissFrom(live.anchor);
+        });
+    }
+    return YES;
+}
+- (void)startMoreSortTransition {
+    SGRMenuAnchor *anchor = self.anchor;
+    if (!self.waitingForSortTransition || self.ended || anchor.session != self || !SGRDropdownIsPresentingFrom(anchor)) return;
+    self.waitingForSortTransition = NO;
+    UIView *source = self.moreSortSource;
+    UIView *more = self.spotify ?: anchor.superview;
+    if (!source.window || !more.window) { SGRDropdownDismissFrom(anchor); return; }
+    SGRMenuSession *next = [SGRMenuSession new];
+    next.transitionParent = self;
+    next.direct = YES; next.opened = YES; next.playlistSort = YES;
+    next.touchedAt = next.takenAt = CACurrentMediaTime();
+    next.anchor = anchor; next.specialNativeSource = source;
+    specialKinds(more, next);
+    // Freeze the old reader before dismissing its hidden sheet. The finish
+    // block for the shared glass now routes to the new session.
+    self.ended = YES;
+    _waiting = NO; [_poll invalidate]; _poll = nil;
+    [_whenRead removeAllObjects]; self.pick = nil;
+    if (sg_requesting == self) sg_requesting = nil;
+    anchor.session = next;
+    void (^open)(void) = ^{
+        if (next.ended || anchor.session != next || !SGRDropdownIsPresentingFrom(anchor)) return;
+        if (![next beginSpecial]) { SGRDropdownDismissFrom(anchor); }
+    };
+    UIViewController *presented = self.presented;
+    if (presented.presentingViewController && !presented.isBeingDismissed)
+        [presented dismissViewControllerAnimated:NO completion:open];
+    else open();
+}
+
 - (BOOL)isMoreSortTitle:(NSString *)title identifier:(NSString *)identifier {
     if (!self.moreSortSource) return NO;
     if ([identifier isEqualToString:@"Vitrine.PlaylistMenu.Sort"]) return YES;
@@ -745,8 +806,8 @@ static void raiseHost(UIWindow *window) {
         if (self.moreSortSource && title.length && !self.moreSortVisible) {
             __weak SGRMenuSession *weakSelf = self;
             UIAction *sort = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"arrow.up.arrow.down"]
-                identifier:@"Vitrine.PlaylistMenu.Sort" handler:^(UIAction *picked) {
-                weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
+                identifier:SGRDropdownSortAction handler:^(UIAction *picked) {
+                if (![weakSelf beginMoreSortTransition]) weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
             }];
             // Put Sort inside the first ordinary group, never in its own
             // inline group (which adds an unwanted divider).
@@ -798,8 +859,14 @@ static void raiseHost(UIWindow *window) {
     SGRMenuAnchor *anchor = self.anchor;
     if (!anchor.window || !menu) return NO;
     __weak SGRMenuSession *weakSelf = self;
+    if (self.transitionParent) {
+        BOOL moved = SGRDropdownMorphToRows(anchor, ^UIMenu *{ return [weakSelf ownedMenu]; }, kSortRowsChanged, self);
+        if (moved) [self shown];
+        return moved;
+    }
     BOOL opened = SGRDropdownPresent(anchor, menu, ^(UIMenuElement *selection) {
         SGRMenuSession *session = weakSelf;
+        if (anchor.session.transitionParent == session && session) session = anchor.session;
         if (!session) return;
         if (selection) SGRDropdownPerformAction(selection);
         [session menuEnded];
@@ -1353,7 +1420,7 @@ static void rememberPage(NSString *kind) {
             if (![title isKindOfClass:NSString.class]) continue;
             if ([self isMoreSortTitle:title identifier:row[@"identifier"]]) continue;
             UIImage *image = SGRContextMenuStoredGlyph(title, row);
-            UIAction *action = [UIAction actionWithTitle:title image:image identifier:nil handler:^(UIAction *picked) {
+            UIAction *action = [UIAction actionWithTitle:title image:image identifier:self.playlistSort ? SGRDropdownSortOption : nil handler:^(UIAction *picked) {
                 weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
             }];
             NSString *subtitle = row[@"subtitle"];
@@ -1411,12 +1478,13 @@ static void rememberPage(NSString *kind) {
 // The live rows came while More shows the stored ones or the loading row: More is put right in place.
 - (void)refreshMore {
     if (!self.displayed || self.ended) return;
-    SGRDropdownUpdate(self.anchor, [self ownedMenu]);
+    if (self.transitionParent) [NSNotificationCenter.defaultCenter postNotificationName:kSortRowsChanged object:self];
+    else SGRDropdownUpdate(self.anchor, [self ownedMenu]);
 }
 
 - (UIAction *)actionFor:(SGRSheetRow *)row {
     __weak SGRMenuSession *weakSelf = self;
-    UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:nil handler:^(UIAction *picked) {
+    UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:self.playlistSort ? SGRDropdownSortOption : nil handler:^(UIAction *picked) {
         weakSelf.pick = ^{ [weakSelf fire:row]; };
     }];
     action.subtitle = row.subtitle;

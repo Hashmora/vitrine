@@ -34,5 +34,11 @@ BOOL SGRDropdownPresentAdaptiveContent(UIView *anchor, UIViewController *content
 BOOL SGRDropdownPresentLiveRows(UIView *anchor, UIMenu *(^builder)(void), NSNotificationName name, id object);
 void SGRDropdownRefreshContentSize(UIViewController *content);
 
+// A row can wait for its native provider while the existing panel remains
+// visible, then use the same in-place hosted glass morph as the player.
+BOOL SGRDropdownHoldForRows(UIView *anchor);
+BOOL SGRDropdownMorphToRows(UIView *anchor, UIMenu *(^builder)(void), NSNotificationName name, id object);
+#define SGRDropdownSortAction @"Vitrine.PlaylistMenu.Sort"
+#define SGRDropdownSortOption @"Vitrine.PlaylistSort.Option"
 #define SGRDropdownSpeedAction @"com.vitrine.dropdown.speed"
 #define SGRDropdownLyricsAction @"com.vitrine.dropdown.lyrics"

@@ -1500,7 +1500,9 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     press.pick = self.choose;
     BOOL enabled = !(dropdownAttributes(element) & UIMenuElementAttributesDisabled);
     press.enabled = enabled;
-    if (self.liveSourceRows) {
+    BOOL sortOption = [element isKindOfClass:UIAction.class] &&
+        [((UIAction *)element).identifier isEqualToString:SGRDropdownSortOption];
+    if (self.liveSourceRows || sortOption) {
         if (!enabled) press.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
         if ([element isKindOfClass:UIAction.class] && ((UIAction *)element).state == UIMenuElementStateOn)
             press.accessibilityTraits |= UIAccessibilityTraitSelected;
@@ -1509,7 +1511,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     if ([element isKindOfClass:UIAction.class]) {
         NSString *identifier = ((UIAction *)element).identifier;
         if ([identifier isEqualToString:@"Vitrine.Dropdown.DeferredStatus"] ||
-            [identifier isEqualToString:@"Vitrine.PlaylistMenu.Sort"])
+            [identifier isEqualToString:SGRDropdownSortAction] || [identifier isEqualToString:SGRDropdownSortOption])
             press.accessibilityIdentifier = identifier;
     }
     if (element.subtitle.length) press.accessibilityValue = element.subtitle;
@@ -1529,14 +1531,14 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     CGFloat labelHeight = tallSubtitle || wrapsTitle ? 44 : 23;
     CGFloat labelWidth = tallSubtitle ? 144 : 166;
     UILabel *name = textLabel(element.title, [UIFont systemFontOfSize:17 weight:UIFontWeightRegular], foreground);
-    CGFloat labelX = self.liveSourceRows ? 14 : 50;
-    if (self.liveSourceRows) labelWidth = 186;
+    CGFloat labelX = self.liveSourceRows && !sortOption ? 14 : 50;
+    if (self.liveSourceRows && !sortOption) labelWidth = 186;
     name.frame = CGRectMake(labelX, labelY, labelWidth, labelHeight);
     name.numberOfLines = tallSubtitle || wrapsTitle ? 2 : 1;
     [press addSubview:name];
     if (element.subtitle.length) {
         UILabel *detail = textLabel(element.subtitle, [UIFont systemFontOfSize:13], [UIColor colorWithWhite:1 alpha:enabled ? 0.65 : 0.32]);
-        detail.frame = CGRectMake(labelX, tallSubtitle ? 54 : 32, self.liveSourceRows ? 186 : 166, 18);
+        detail.frame = CGRectMake(labelX, tallSubtitle ? 54 : 32, self.liveSourceRows && !sortOption ? 186 : 166, 18);
         detail.numberOfLines = 1;
         [press addSubview:detail];
     }
@@ -1548,7 +1550,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
         [press addSubview:chevron];
     } else if ([element isKindOfClass:UIAction.class] && ((UIAction *)element).state == UIMenuElementStateOn) {
         UIImageView *tick;
-        if (self.homeFilterRoot) {
+        if (self.homeFilterRoot || sortOption) {
             // Keep the UIAction state intact (also for accessibility), but
             // match the native Home filter: small check in the leading icon slot.
             UIImageSymbolConfiguration *symbol =
@@ -1561,7 +1563,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
             tick = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark"]];
             tick.frame = CGRectMake(206, (h-20)/2, 18, 20);
         }
-        tick.tintColor = self.liveSourceRows ? SGRAccent() : UIColor.whiteColor;
+        tick.tintColor = self.liveSourceRows && !sortOption ? SGRAccent() : UIColor.whiteColor;
         [press addSubview:tick];
     }
     [self.body addSubview:press];
@@ -2238,6 +2240,7 @@ static __weak SGRDropdownPresentation *sg_hostedTransition;
 @property (nonatomic) CGRect origin;
 @property (nonatomic) BOOL closing;
 @property (nonatomic) BOOL popping;
+@property (nonatomic) BOOL waitingForOwnedRows;
 @property (nonatomic, weak) UITouch *sourceTouch;
 @property (nonatomic, weak) UIWindow *sourceTouchWindow;
 @property (nonatomic) CGPoint sourceTouchOrigin;
@@ -2840,10 +2843,18 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     }];
 }
 - (void)choose:(UIMenuElement *)element {
-    if (self.closing || self.popping || self.hostedTransitioning) return;
+    if (self.closing || self.popping || self.hostedTransitioning || self.waitingForOwnedRows) return;
     [self clearSourceTouch];
     if ([element isKindOfClass:UIMenu.class]) { [self pushMenu:(UIMenu *)element title:element.title]; return; }
     if (dropdownAttributes(element) & (UIMenuElementAttributesDisabled | UIMenuElementAttributesHidden)) return;
+    if (self.legacyMorph && self.panels.count == 1 && [element isKindOfClass:UIAction.class] &&
+        [((UIAction *)element).identifier isEqualToString:SGRDropdownSortAction]) {
+        // Unlike a normal row, Sort obtains another native list. Do not
+        // collapse the source panel before that list has arrived.
+        SGRDropdownPerformAction(element);
+        if (!self.waitingForOwnedRows && !self.liveRowsBuilder) [self dismiss:nil];
+        return;
+    }
     if (self.legacyMorph && self.panels.count == 1 && [element isKindOfClass:UIAction.class] &&
         ([((UIAction *)element).identifier isEqualToString:SGRDropdownSpeedAction] ||
          [((UIAction *)element).identifier isEqualToString:SGRDropdownLyricsAction])) {
@@ -3729,6 +3740,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     panel.userInteractionEnabled = NO;
     self.hostedTransitioning = YES;
     self.liveRowsBuilder = builder;
+    self.waitingForOwnedRows = NO;
     self.morphPendingRoot = nil;
     CGRect from = panel.frame;
     UIView *old = [panel.scroll snapshotViewAfterScreenUpdates:NO];
@@ -4000,6 +4012,20 @@ BOOL SGRDropdownPresentLiveRows(UIView *anchor, UIMenu *(^builder)(void), NSNoti
         sg_currentDropdown.anchor.window == anchor.window &&
         (sg_currentDropdown.anchor == anchor || [sg_currentDropdown.anchor isDescendantOfView:anchor]) &&
         [sg_currentDropdown transitionToLiveRows:builder notification:name object:object];
+}
+BOOL SGRDropdownHoldForRows(UIView *anchor) {
+    SGRDropdownPresentation *live = sg_currentDropdown;
+    if (!anchor.window || live.anchor != anchor || !live.legacyMorph || live.closing || live.popping ||
+        live.panels.count != 1 || live.liveRowsBuilder || live.embedded || live.waitingForOwnedRows) return NO;
+    [live finishPlayerMorph];
+    live.waitingForOwnedRows = YES;
+    live.panels.firstObject.userInteractionEnabled = NO;
+    return YES;
+}
+BOOL SGRDropdownMorphToRows(UIView *anchor, UIMenu *(^builder)(void), NSNotificationName name, id object) {
+    SGRDropdownPresentation *live = sg_currentDropdown;
+    return anchor.window && live.anchor == anchor && live.waitingForOwnedRows &&
+        [live transitionToLiveRows:builder notification:name object:object];
 }
 BOOL SGRDropdownPresentAdaptiveContent(UIView *anchor, UIViewController *content, CGSize preferredSize) {
     return sgrDropdownPresentHostedContent(anchor, content, preferredSize, YES);
