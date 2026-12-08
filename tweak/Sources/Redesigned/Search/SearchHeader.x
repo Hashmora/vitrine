@@ -120,6 +120,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic) BOOL hasInset, layingOut;
 @property(nonatomic) CGFloat topRoom;
 @property(nonatomic) BOOL floatingEntry;
+@property(nonatomic) CGFloat entryDestination, originalAlpha;
 @property(nonatomic) NSUInteger entryEpoch;
 @property(nonatomic) CGRect fieldTarget;
 @end
@@ -236,7 +237,8 @@ static void finishFloatingEntry(SGRLegacySearchDock *dock) {
         dock.fieldBacking.frame = dock.fieldTarget;
         [dock.fieldBacking layoutIfNeeded];
         SGRLegacySearchPillShowsPrompt(dock.fieldBacking, NO);
-        dock.nativeRow.alpha = dock.cancelBacking.alpha = dock.closeButton.alpha = dock.clearButton.alpha = 1;
+        dock.nativeRow.alpha = dock.originalAlpha;
+        dock.cancelBacking.alpha = dock.closeButton.alpha = dock.clearButton.alpha = 1;
         [dock setNeedsLayout]; [dock layoutIfNeeded];
     }];
 }
@@ -244,7 +246,9 @@ static void finishFloatingEntry(SGRLegacySearchDock *dock) {
 static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
                               NSTimeInterval duration, UIViewAnimationOptions curve) {
     UIWindow *window = dock.window;
-    if (sg_dock != dock || !dock.floatingEntry || !window) return;
+    if (sg_dock != dock || !dock.floatingEntry || !window || !dock.ready) return;
+    if (dock.entryEpoch && fabs(dock.entryDestination - constant) < 0.1) return;
+    dock.entryDestination = constant;
     UIView *pill = dock.fieldBacking;
     // Sample the presentation frame before changing any model geometry.
     CGRect from = presentationFrameInWindow(pill);
@@ -257,7 +261,11 @@ static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
         [window setNeedsLayout]; [window layoutIfNeeded];
         [dock setNeedsLayout]; [dock layoutIfNeeded];
     }];
-    CGRect to = [dock convertRect:dock.fieldTarget toView:window];
+    CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
+    if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+    CGRect to = CGRectOffset(dock.fieldTarget, CGRectGetMinX(safe)+kDockMargin,
+        CGRectGetMaxY(safe)+constant-kDockHeight);
+    SGLog(@"legacy search: browse morph %@ -> %@ in %.3f s", NSStringFromCGRect(from), NSStringFromCGRect(to), duration);
     if (CGRectIsEmpty(to) || !CGRectIntersectsRect(to, window.bounds) || SGRReduceMotion() || duration <= 0) {
         finishFloatingEntry(dock);
         return;
@@ -270,7 +278,7 @@ static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
         pill.frame = to;
         [pill layoutIfNeeded];
     } completion:^(BOOL finished) {
-        if (finished && sg_dock == dock && dock.entryEpoch == epoch) finishFloatingEntry(dock);
+        if (sg_dock == dock && dock.entryEpoch == epoch) finishFloatingEntry(dock);
     }];
 }
 
@@ -288,10 +296,10 @@ static void keyboardChanged(NSNotification *note) {
     sg_keyboardCurve = (UIViewAnimationOptions)([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16);
     SGRLegacySearchDock *dock = sg_dock;
     UIWindow *window = dock.window;
-    if (!window || !dock.bottomConstraint) return;
+    if (!window || !dock.bottomConstraint || !dock.ready) return;
     CGFloat constant = -kDockGap - keyboardOverlap(window);
     if (dock.floatingEntry) {
-        if (keyboardOverlap(window) > 0) moveFloatingEntry(dock, constant, MAX(0.01, sg_keyboardDuration), sg_keyboardCurve);
+        if (keyboardOverlap(window) > 0 || dock.entryEpoch) moveFloatingEntry(dock, constant, MAX(0.01, sg_keyboardDuration), sg_keyboardCurve);
         return;
     }
     if (fabs(dock.bottomConstraint.constant - constant) < 0.1) return;
@@ -314,6 +322,7 @@ BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill) {
 static CGRect presentationFrameInWindow(UIView *view) {
     CALayer *layer = view.layer.presentationLayer;
     CALayer *window = view.window.layer.presentationLayer;
+    if (layer && view.superview == view.window && !CGRectIsEmpty(layer.frame)) return layer.frame;
     if (layer && window) return [layer convertRect:layer.bounds toLayer:window];
     return [view convertRect:view.bounds toView:view.window];
 }
@@ -604,6 +613,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     ++dock.entryEpoch;
     dock.floatingEntry = NO;
     UIView *row = dock.nativeRow;
+    row.alpha = dock.originalAlpha;
     if (SGRLegacySearchTransitionOwnsPill(dock.fieldBacking)) restoreBrowsePill(animate);
     restoreDockList(dock);
     dock.filterRow.transform = dock.filterTransform;
@@ -653,6 +663,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         dock.header = header;
         dock.page = page;
         dock.nativeRow = row;
+        dock.originalAlpha = row.alpha;
         dock.originalParent = row.superview;
         dock.originalIndex = [row.superview.subviews indexOfObject:row];
         dock.originalFrame = row.frame;
@@ -715,6 +726,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         // Reveal only after reparenting, in the same main-thread pass.
         // The visibility check below must see the real native opacity.
         releaseStagedRow(header);
+        dock.originalAlpha = row.alpha;
         row.translatesAutoresizingMaskIntoConstraints = YES;
         row.autoresizingMask = UIViewAutoresizingNone;
         [window layoutIfNeeded];
