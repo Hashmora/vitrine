@@ -61,7 +61,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     UIImage *_nativeClearImage, *_clearGlyph;
     UIColor *_nativeClearTint;
     CGAffineTransform _nativeClearTransform;
-    NSString *_nativeClearIdentifier;
+    NSString *_nativeClearIdentifier, *_originInputIdentifier;
     UITextFieldViewMode _originLeftMode, _originClearMode;
 }
 
@@ -276,6 +276,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 - (void)enablePlaylistKeyboardParking {
     if (self.playlistKeyboardParking || !self.window) return;
     self.playlistKeyboardParking = YES;
+    _originInputIdentifier = _field.accessibilityIdentifier;
+    _field.accessibilityIdentifier = @"Vitrine.LocalSearchTextField";
     _back = [UIButton buttonWithType:UIButtonTypeSystem];
     [_back setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:
         [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
@@ -413,6 +415,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     _field = nil;
     if (sg_visibleDock == self) sg_visibleDock = nil;
     field.clearButtonMode = _originClearMode;
+    if (self.playlistKeyboardParking) field.accessibilityIdentifier = _originInputIdentifier;
     if (_addedMagnifier) {
         field.leftView = nil;
         field.leftViewMode = _originLeftMode;

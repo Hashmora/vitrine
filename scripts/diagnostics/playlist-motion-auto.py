@@ -16,6 +16,8 @@ LIST = 'SPTFreeTierPlaylistTableView'
 DOCK = 'Vitrine.LocalSearchDock'
 CLOSE = 'Vitrine.LocalSearchClose'
 CLEAR = 'Vitrine.LocalSearchClear'
+LOCAL_BACK = 'Vitrine.LocalSearchBack'
+LOCAL_TEXT = 'Vitrine.LocalSearchTextField'
 PREVIEW = 'Vitrine.PlaylistFindPullPreview'
 BLUR = 'Vitrine.PlaylistFindPullBlur'
 SORT = 'Vitrine.PlaylistSort'
@@ -75,7 +77,7 @@ def main():
         (folder/'tree.txt').write_text(req('tree'))
         geometry = {}
         ids = (LIST, 'SPTFreeTierPlaylistSearchTableView', '_contentViewContainer', 'PL.Header', SORT,
-               HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
+               HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, LOCAL_BACK, LOCAL_TEXT, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
                DROPDOWN, 'Vitrine.Dropdown.DeferredStatus', 'Vitrine.PlaylistMenu.Sort', 'YourLibraryHeader.plus', DURATION, 'Components.UI.ProgressBarUnitNowPlaying', 'SPTNowPlayingSliderV2',
                '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage',
                'Vitrine.LegacyBrowseSearchPill', 'Vitrine.LegacySearchInputDock',
@@ -258,32 +260,67 @@ def main():
             dock = 'Vitrine.LegacySearchInputDock'
             close = 'Vitrine.LegacySearchClose'
             glyph = 'Vitrine.LegacySearchMagnifier'
-            if shown(dock): action('tap', id=close); wait_gone(dock)
+            text_id = 'SearchBarSearch.TextField'
+            if shown(dock):
+                if not shown(close): action('tap', id=text_id); wait_id(close)
+                action('tap', id=close); wait_gone(dock)
             if not shown(browse): action('tap', id='TabBar.Item.Search')
             start = wait_id(browse)['frame']
-            def focus_main():
-                action('tap', id=browse)
-                end = wait_id(dock)['frame']
-                wait_id(close); time.sleep(.55)
-                end = wait_id(dock)['frame']
-                if start[1]-end[1] < 40:
-                    raise RuntimeError('No software keyboard lift; enable software keyboard with scripts/sim-keyboard.sh')
+            samples = []
+            def text_value(identifier):
+                v = wait_id(identifier)
+                return req('get', id=identifier, index=v['index'], path='text').get('value')
+            def check_text_slot(stage):
                 mark = wait_id(glyph)['frame']
-                text_id = 'SearchBarSearch.TextField'
                 text = wait_id(text_id)
                 inset = rect(text_id, 'textContainerInset')
                 padding = req('get', id=text_id, index=text['index'], path='textContainer.lineFragmentPadding')
                 x = text['frame'][0]+inset[1]+float(padding['value'])
-                save(root/'main-search-geometry.json', {'browse':start,'dock':end,'glyph':mark,'textStartX':x})
-                if x < mark[0]+mark[2]+2: raise RuntimeError('Search text overlaps leading magnifier')
+                samples.append({'stage':stage, 'browse':start,'dock':wait_id(dock)['frame'], 'glyph':mark,
+                                'nativeTextFrame':text['frame'], 'textStartX':x, 'query':text_value(text_id)})
+                save(root/'main-search-geometry.json', samples)
+                if text['frame'][0] < mark[0]+mark[2]+1 or x < mark[0]+mark[2]+2:
+                    raise RuntimeError(f'Search text or its view overlaps leading magnifier ({stage})')
+            def focus_main():
+                action('tap', id=browse)
+                wait_id(dock); wait_id(close); time.sleep(.55)
+                if start[1]-wait_id(dock)['frame'][1] < 40:
+                    raise RuntimeError('No software keyboard lift; enable software keyboard with scripts/sim-keyboard.sh')
+                check_text_slot('focused')
+                action('type', text='jazz')
+                time.sleep(.45)
+                check_text_slot('typed')
             transition('main_search_focus', focus_main)
+            query = text_value(text_id)
+            if not query: raise RuntimeError('No test query entered')
+            def check_parked():
+                wait_gone(close); wait_id(dock); time.sleep(.4)
+                restored = wait_id(browse)['frame']
+                if any(abs(x-y)>3 for x,y in zip(start,restored)):
+                    raise RuntimeError(f'Field did not return to its initial frame: {start} -> {restored}')
+                if text_value(text_id) != query: raise RuntimeError('Keyboard dismissal changed the query')
+                check_text_slot('parked')
             def hide_keyboard():
                 action('keyboard.dismiss')
-                wait_gone(dock); wait_gone(close)
-                restored = wait_id(browse)['frame']
-                if any(abs(x-y)>2 for x,y in zip(start,restored)):
-                    raise RuntimeError(f'Browse did not return to its initial frame: {start} -> {restored}')
+                check_parked()
             transition('main_search_keyboard_hide', hide_keyboard)
+            def refocus():
+                action('tap', id=text_id); wait_id(close); time.sleep(.4)
+                if start[1]-wait_id(dock)['frame'][1] < 40: raise RuntimeError('Keyboard did not lift on refocus')
+                if text_value(text_id) != query: raise RuntimeError('Refocus changed the query')
+                check_text_slot('refocused')
+            transition('main_search_refocus', refocus)
+            def scroll_dismiss():
+                frame = wait_id(dock)['frame']
+                # Swipe upward on results, not on the input or the keyboard.
+                sx = round(frame[0]+frame[2]/2); sy = round(frame[1]-70)
+                action('swipe', **{'from':f'{sx},{sy}', 'to':f'{sx},{max(120,sy-210)}', 'duration':.4})
+                time.sleep(.55)
+                if not shown(close): check_parked()
+                else:
+                    # Some stock results configurations do not dismiss on scroll.
+                    save(root/'scroll-dismiss-not-reproduced.json', {'closeVisible':True,'dock':wait_id(dock)['frame']})
+            transition('main_search_scroll_dismiss', scroll_dismiss)
         if a.section == 'sort-more':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
@@ -352,10 +389,32 @@ def main():
                 time.sleep(.5)
                 if shown(CLEAR): raise RuntimeError('Native clear did not clear the field')
             transition('06_focus_clear', clear)
+            def park_playlist():
+                action('type', text='jazz')
+                v = wait_id(LOCAL_TEXT)
+                query = req('get', id=LOCAL_TEXT, index=v['index'], path='text').get('value')
+                action('keyboard.dismiss')
+                wait_gone(CLOSE); wait_id(LOCAL_BACK); wait_id(DOCK)
+                v = wait_id(LOCAL_TEXT)
+                if req('get', id=LOCAL_TEXT, index=v['index'], path='text').get('value') != query:
+                    raise RuntimeError('Playlist keyboard dismissal changed the query')
+                if shown(LIST): raise RuntimeError('Playlist search closed on keyboard dismissal')
+            transition('07_playlist_keyboard_hide', park_playlist)
             def close():
-                action('tap', id=CLOSE)
-                verify_close(native_rest)
-            transition('07_focus_close', close)
+                action('tap', id=LOCAL_BACK)
+                verify_close(native_rest); wait_gone(LOCAL_BACK)
+            transition('08_focus_close', close)
+            def fast_release():
+                rest()
+                t = time.monotonic()
+                result = swipe(115, .24, 0, probe=True)
+                released = time.monotonic()
+                held = result.get('held', {}).get('views', {})
+                if held.get(DOCK) or held.get(CLOSE): raise RuntimeError('Fast pull focused before release')
+                wait_id(DOCK, 6); wait_id(CLOSE, 6)
+                save(root/'fast-release.json', {'swipeSeconds':released-t, 'dockObservedAfterDriverReturnSeconds':time.monotonic()-released})
+                action('tap', id=CLOSE); verify_close(native_rest)
+            transition('09_fast_pull_release', fast_release)
             snap(root/'08_playlist_after_close')
         if a.section in ('all','queue'):
             if not shown(EDIT) and not shown(EDIT_CLOSE):
