@@ -1420,7 +1420,7 @@ static void rememberPage(NSString *kind) {
             if (![title isKindOfClass:NSString.class]) continue;
             if ([self isMoreSortTitle:title identifier:row[@"identifier"]]) continue;
             UIImage *image = SGRContextMenuStoredGlyph(title, row);
-            UIAction *action = [UIAction actionWithTitle:title image:image identifier:self.playlistSort ? SGRDropdownSortOption : nil handler:^(UIAction *picked) {
+            UIAction *action = [UIAction actionWithTitle:title image:image identifier:self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", title] : nil handler:^(UIAction *picked) {
                 weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
             }];
             NSString *subtitle = row[@"subtitle"];
@@ -1484,7 +1484,7 @@ static void rememberPage(NSString *kind) {
 
 - (UIAction *)actionFor:(SGRSheetRow *)row {
     __weak SGRMenuSession *weakSelf = self;
-    UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:self.playlistSort ? SGRDropdownSortOption : nil handler:^(UIAction *picked) {
+    UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", row.title] : nil handler:^(UIAction *picked) {
         weakSelf.pick = ^{ [weakSelf fire:row]; };
     }];
     action.subtitle = row.subtitle;

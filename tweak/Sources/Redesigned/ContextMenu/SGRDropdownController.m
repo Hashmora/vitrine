@@ -1501,7 +1501,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     BOOL enabled = !(dropdownAttributes(element) & UIMenuElementAttributesDisabled);
     press.enabled = enabled;
     BOOL sortOption = [element isKindOfClass:UIAction.class] &&
-        [((UIAction *)element).identifier isEqualToString:SGRDropdownSortOption];
+        [((UIAction *)element).identifier hasPrefix:SGRDropdownSortOption];
     if (self.liveSourceRows || sortOption) {
         if (!enabled) press.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
         if ([element isKindOfClass:UIAction.class] && ((UIAction *)element).state == UIMenuElementStateOn)
@@ -1511,8 +1511,8 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     if ([element isKindOfClass:UIAction.class]) {
         NSString *identifier = ((UIAction *)element).identifier;
         if ([identifier isEqualToString:@"Vitrine.Dropdown.DeferredStatus"] ||
-            [identifier isEqualToString:SGRDropdownSortAction] || [identifier isEqualToString:SGRDropdownSortOption])
-            press.accessibilityIdentifier = identifier;
+            [identifier isEqualToString:SGRDropdownSortAction] || sortOption)
+            press.accessibilityIdentifier = sortOption ? SGRDropdownSortOption : identifier;
     }
     if (element.subtitle.length) press.accessibilityValue = element.subtitle;
     UIColor *foreground = (dropdownAttributes(element) & UIMenuElementAttributesDestructive)
@@ -3739,6 +3739,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     [panel resetElastic]; [panel.resolution cancel]; panel.resolution = nil;
     panel.userInteractionEnabled = NO;
     self.hostedTransitioning = YES;
+    BOOL ownedRows = self.waitingForOwnedRows;
     self.liveRowsBuilder = builder;
     self.waitingForOwnedRows = NO;
     self.morphPendingRoot = nil;
@@ -3747,7 +3748,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     old.frame = panel.bounds; old.userInteractionEnabled = NO;
     if (old) [panel addSubview:old];
     panel.morphOutgoingContent = old;
-    panel.liveSourceRows = YES;
+    panel.liveSourceRows = !ownedRows; // Sort keeps the standalone list geometry.
     CGRect target = [self configureLiveRows:menu inPanel:panel];
     panel.frame = from;
     panel.scroll.contentOffset = CGPointZero;
