@@ -17,6 +17,7 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 @interface SGRSearchDock ()
 @property (nonatomic, strong) NSLayoutConstraint *bottom;
 @property (nonatomic) BOOL pullEntering;
+@property (nonatomic) CGFloat pullStartWidth;
 @property (nonatomic, weak) UIView *pullPreview;
 @property (nonatomic, copy) void (^pullHandoff)(void);
 - (void)liftPullTo:(CGFloat)constant duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve;
@@ -130,6 +131,12 @@ BOOL SGRSendSearchAction(UIControl *control) {
     dock->_closeSeparated = !fromPull || SGRReduceMotion();
     dock.pullEntering = fromPull && !SGRReduceMotion();
     dock.pullPreview = fromPull ? preview : nil;
+    if (dock.pullEntering) {
+        CALayer *visible = preview.layer.presentationLayer;
+        CGRect frame = visible ? visible.frame : preview.frame;
+        dock.pullStartWidth = CGRectGetWidth(frame);
+        dock->_capsule.alpha = 0;
+    }
     dock.pullHandoff = dock.pullEntering ? handoff : nil;
     dock->_close.alpha = dock->_closeSeparated ? 1 : 0;
     dock->_close.userInteractionEnabled = dock->_closeSeparated;
@@ -164,7 +171,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
         if (dock.pullEntering && keyboardOverlap(window) > 1)
             [dock liftPullTo:-kGap-keyboardOverlap(window) duration:0.25 curve:UIViewAnimationOptionCurveEaseInOut];
         __weak SGRSearchDock *weakDock = dock;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.30*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             SGRSearchDock *live = weakDock;
             if (live.pullEntering && live.window) [live liftPullTo:-kGap-keyboardOverlap(live.window) duration:0.25 curve:UIViewAnimationOptionCurveEaseInOut];
         });
@@ -202,7 +209,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = CGRectGetWidth(self.bounds);
-    _capsule.frame = CGRectMake(0, 0, MAX(0, width - (_closeSeparated ? kHeight + kGap : 0)), kHeight);
+    CGFloat capsuleWidth = self.pullEntering && self.pullStartWidth > 0 ? MIN(width, self.pullStartWidth) : MAX(0, width - (_closeSeparated ? kHeight + kGap : 0));
+    _capsule.frame = CGRectMake(self.pullEntering ? (width-capsuleWidth)/2 : 0, 0, capsuleWidth, kHeight);
     CGFloat diameter = _closeSeparated ? kHeight : 34;
     CGFloat x = _closeSeparated ? width - kHeight : (width - diameter) / 2;
     _close.frame = CGRectMake(x, (kHeight - diameter) / 2, diameter, diameter);
@@ -214,17 +222,31 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 
 - (void)liftPullTo:(CGFloat)constant duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve {
     if (!self.pullEntering || !_field || !self.window) return;
-    self.pullEntering = NO;
     UIWindow *window = self.window;
     UIView *preview = self.pullPreview;
+    // Freeze the presentation frame of the already moving preview, not its
+    // final model frame. A fast release can arrive halfway through expansion.
+    if (preview.superview == window) {
+        CALayer *visible = preview.layer.presentationLayer;
+        CGRect frame = visible ? visible.frame : preview.frame;
+        if (!CGRectIsEmpty(frame)) {
+            [UIView performWithoutAnimation:^{
+                [preview.layer removeAllAnimations];
+                preview.frame = frame;
+                self.pullStartWidth = CGRectGetWidth(frame);
+                [self setNeedsLayout]; [self layoutIfNeeded];
+            }];
+        }
+    }
     void (^handoff)(void) = self.pullHandoff; self.pullHandoff = nil;
     [window layoutIfNeeded]; [self layoutIfNeeded];
+    self.pullEntering = NO;
     self.bottom.constant = constant;
     _closeSeparated = YES;
     [UIView animateWithDuration:MAX(0.01,duration) delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState |
         UIViewAnimationOptionAllowUserInteraction animations:^{
             [window layoutIfNeeded]; [self setNeedsLayout]; [self layoutIfNeeded];
-            self->_field.alpha = self->_originAlpha; self->_close.alpha = 1;
+            self->_capsule.alpha = 1; self->_field.alpha = self->_originAlpha; self->_close.alpha = 1;
             if (preview.superview == window) preview.frame = [self->_capsule convertRect:self->_capsule.bounds toView:window];
             preview.alpha = 0;
         } completion:^(__unused BOOL finished) {

@@ -702,12 +702,11 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
         animations:layout completion:finished];
 }
 
-// The native focus is allowed only after the independent full reveal has
-// completed. A short/reversed/cancelled gesture invalidates that completion.
-// Holding the full preview never starts input. Only releasing at the
-// threshold commits; reversing before release can still cancel.
+// Crossing the full-reveal threshold arms the native focus. Only a
+// released gesture commits; the already-running reveal is handed to the
+// keyboard transition rather than waiting at the bottom for its completion.
 - (void)commitReveal {
-    if (self.gestureCommitted || self.armed || !self.released || !self.expanded || !self.revealFinished || self.progress < 1) return;
+    if (self.gestureCommitted || self.armed || !self.released || !self.expanded || self.progress < 1) return;
     UITextField *field = self.field;
     UIView *preview = self.preview;
     UIWindow *window = preview.window;
@@ -774,7 +773,8 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
             if (reached) {
                 self.released = YES;
                 [self showProgress:1];
-                // If the spring is still running, its completion owns focus.
+                // Do not wait for the spring on a fast release. The dock
+                // takes over its presentation geometry.
                 [self commitReveal];
             } else {
                 [self removePreviewAnimated:YES committed:NO];
