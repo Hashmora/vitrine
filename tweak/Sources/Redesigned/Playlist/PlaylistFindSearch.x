@@ -81,9 +81,24 @@ static char kDockKey, kSearchLeavingKey, kNativeBarStateKey;
 @interface SGRPlaylistNativeBarState : NSObject
 @property(nonatomic, weak) UINavigationBar *bar;
 @property(nonatomic) BOOL layerHidden, interaction, accessibilityHidden;
+@property(nonatomic, weak) UIView *backdrop;
+@property(nonatomic, strong) CALayer *backdropOriginalMask, *backdropSuppressionMask;
+@property(nonatomic) BOOL backdropLayerHidden, backdropInteraction, backdropAccessibilityHidden;
 @end
 @implementation SGRPlaylistNativeBarState
 @end
+
+static void restoreSearchBackdrop(SGRPlaylistNativeBarState *state) {
+    UIView *blur = state.backdrop;
+    if (!blur) return;
+    if (blur.layer.mask == state.backdropSuppressionMask) blur.layer.mask = state.backdropOriginalMask;
+    blur.layer.hidden = state.backdropLayerHidden;
+    blur.userInteractionEnabled = state.backdropInteraction;
+    blur.accessibilityElementsHidden = state.backdropAccessibilityHidden;
+    state.backdrop = nil;
+    state.backdropOriginalMask = nil;
+    state.backdropSuppressionMask = nil;
+}
 
 static void hideNativeBar(UIViewController *controller, UINavigationBar *bar) {
     if (!bar || !SGRPlaylistSearchDock(controller)) return;
@@ -100,6 +115,28 @@ static void hideNativeBar(UIViewController *controller, UINavigationBar *bar) {
     if (!bar.layer.hidden) bar.layer.hidden = YES;
     if (bar.userInteractionEnabled) bar.userInteractionEnabled = NO;
     if (!bar.accessibilityElementsHidden) bar.accessibilityElementsHidden = YES;
+
+    // Spotify's blur is a sibling of SPNavigationBar, not a descendant.
+    // Keep its layout intact, but suppress drawing and hit testing while the
+    // relocated field is active. The mask survives a native setHidden:NO.
+    UIView *blur = SGRBarBlurOf(controller.navigationController);
+    if (blur != state.backdrop) {
+        restoreSearchBackdrop(state);
+        if (blur) {
+            state.backdrop = blur;
+            state.backdropOriginalMask = blur.layer.mask;
+            state.backdropSuppressionMask = [CALayer layer];
+            state.backdropLayerHidden = blur.layer.hidden;
+            state.backdropInteraction = blur.userInteractionEnabled;
+            state.backdropAccessibilityHidden = blur.accessibilityElementsHidden;
+        }
+    }
+    if (blur) {
+        if (blur.layer.mask != state.backdropSuppressionMask) blur.layer.mask = state.backdropSuppressionMask;
+        if (!blur.layer.hidden) blur.layer.hidden = YES;
+        if (blur.userInteractionEnabled) blur.userInteractionEnabled = NO;
+        if (!blur.accessibilityElementsHidden) blur.accessibilityElementsHidden = YES;
+    }
 }
 
 static void restoreNativeBar(UIViewController *controller) {
@@ -110,6 +147,8 @@ static void restoreNativeBar(UIViewController *controller) {
     bar.layer.hidden = state.layerHidden;
     bar.userInteractionEnabled = state.interaction;
     bar.accessibilityElementsHidden = state.accessibilityHidden;
+    restoreSearchBackdrop(state);
+    SGRSyncBarBlur(controller.navigationController);
 }
 
 SGRSearchDock *SGRPlaylistSearchDock(UIViewController *controller) {
