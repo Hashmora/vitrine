@@ -676,9 +676,10 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 
 // The native focus is allowed only after the independent full reveal has
 // completed. A short/reversed/cancelled gesture invalidates that completion.
-// A long hold can show the keyboard before release, just like SpringBoard.
+// Holding the full preview never starts input. Only releasing at the
+// threshold commits; reversing before release can still cancel.
 - (void)commitReveal {
-    if (self.gestureCommitted || !(self.armed || self.released) || !self.expanded || !self.revealFinished || self.progress < 1) return;
+    if (self.gestureCommitted || self.armed || !self.released || !self.expanded || !self.revealFinished || self.progress < 1) return;
     UITextField *field = self.field;
     UIView *preview = self.preview;
     UIWindow *window = preview.window;
