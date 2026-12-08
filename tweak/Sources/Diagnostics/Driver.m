@@ -134,6 +134,8 @@ static void deliver(UITouch *touch) {
 }
 
 static NSArray<UIWindow *> *windows(void);
+static BOOL isShown(UIView *view);
+static UIView *firstResponder(void);
 
 // The window a finger at `screen` lands in: the highest one that takes a touch there.
 static UIWindow *windowAt(CGPoint screen) {
@@ -155,10 +157,11 @@ static NSArray *pair(CGPoint p) {
 // A finger down at `from`, moved to `to` over `duration` s at 60 Hz, held still `hold` s, lifted at `to`.
 // With no hold the last move is the lift, so a quick one flings.
 static NSTimeInterval sPress;
-static NSDictionary *finger(CGPoint from, CGPoint to, NSTimeInterval duration, NSTimeInterval hold) {
+static NSDictionary *fingerWithProbe(CGPoint from, CGPoint to, NSTimeInterval duration, NSTimeInterval hold,
+                                     NSValue *returnPoint, NSTimeInterval returnDuration, NSArray<NSString *> *probeIDs) {
     requireTouches();
     __block UITouch *touch = nil;
-    NSDictionary *down = onMain(^id {
+    NSMutableDictionary *down = [onMain(^id {
         UIWindow *window = windowAt(from);
         if (!window) fail(@"no window takes a touch at {%.0f, %.0f}", from.x, from.y);
         CGPoint at = [window convertPoint:from fromWindow:nil];
@@ -174,7 +177,7 @@ static NSDictionary *finger(CGPoint from, CGPoint to, NSTimeInterval duration, N
         [touch setTimestamp:NSProcessInfo.processInfo.systemUptime];
         deliver(touch);
         return @{@"window" : NSStringFromClass(window.class), @"hit" : NSStringFromClass(view.class) ?: @"nil"};
-    });
+    }) mutableCopy];
     void (^move)(CGPoint, UITouchPhase) = ^(CGPoint point, UITouchPhase phase) {
         onMain(^id {
             [touch setTimestamp:NSProcessInfo.processInfo.systemUptime];
@@ -191,13 +194,43 @@ static NSDictionary *finger(CGPoint from, CGPoint to, NSTimeInterval duration, N
             pause_(1.0 / 60);
             CGFloat t = (CGFloat)i / steps;
             CGPoint at = CGPointMake(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
-            if (i == steps && hold <= 0) {
+            if (i == steps && hold <= 0 && !returnPoint && !probeIDs.count) {
                 move(at, UITouchPhaseEnded);
                 return down;
             }
             move(at, UITouchPhaseMoved);
         }
         pause_(hold);
+        if (probeIDs.count) {
+            // Read the UI while the same touch is still down. No concurrent
+            // driver command or second synthetic touch is needed.
+            down[@"held"] = onMain(^id {
+                NSMutableDictionary *views = [NSMutableDictionary dictionary];
+                for (NSString *identifier in probeIDs) views[identifier] = [NSMutableArray array];
+                for (UIWindow *window in windows()) {
+                    SGForEachView(window, ^(UIView *view) {
+                        NSMutableArray *matches = view.accessibilityIdentifier ? views[view.accessibilityIdentifier] : nil;
+                        if (!matches || !isShown(view)) return;
+                        CGRect frame = [view convertRect:view.bounds toView:nil];
+                        [matches addObject:@[@(CGRectGetMinX(frame)), @(CGRectGetMinY(frame)),
+                                             @(CGRectGetWidth(frame)), @(CGRectGetHeight(frame))]];
+                    });
+                }
+                UIView *responder = firstResponder();
+                return @{@"views": views, @"firstResponder": responder ? NSStringFromClass(responder.class) : @"",
+                         @"responderID": responder.accessibilityIdentifier ?: @""};
+            });
+        }
+        if (returnPoint) {
+            CGPoint back = returnPoint.CGPointValue;
+            NSUInteger steps = MAX(2, (NSUInteger)(returnDuration * 60));
+            for (NSUInteger i = 1; i <= steps; i++) {
+                pause_(1.0 / 60);
+                CGFloat t = (CGFloat)i / steps;
+                move(CGPointMake(to.x + (back.x - to.x) * t, to.y + (back.y - to.y) * t), UITouchPhaseMoved);
+            }
+            to = back;
+        }
         move(to, UITouchPhaseEnded);
     } @catch (NSException *exception) {
         // A finger left down would hold every later touch; lift it whatever happened.
@@ -208,6 +241,10 @@ static NSDictionary *finger(CGPoint from, CGPoint to, NSTimeInterval duration, N
         @throw exception;
     }
     return down;
+}
+
+static NSDictionary *finger(CGPoint from, CGPoint to, NSTimeInterval duration, NSTimeInterval hold) {
+    return fingerWithProbe(from, to, duration, hold, nil, 0, nil);
 }
 
 #pragma mark - finding views
@@ -763,7 +800,11 @@ static NSDictionary<NSString *, SGCommand> *commands(void) {
                 }
                 BOOL drag = [p[@"drag"] boolValue];
                 sPress = number(p, @"press", 0);
-                NSMutableDictionary *result = [finger(from, to, number(p, @"duration", drag ? 0.6 : 0.2), number(p, @"hold", drag ? 0.3 : 0)) mutableCopy];
+                NSValue *returnPoint = p[@"returnTo"] ? [NSValue valueWithCGPoint:parsePoint(p[@"returnTo"], @"returnTo")] : nil;
+                NSArray *probeIDs = p[@"probeIDs"] ? [p[@"probeIDs"] componentsSeparatedByString:@","] : nil;
+                NSTimeInterval returnDuration = MAX(0.05, MIN(2.0, number(p, @"returnDuration", 0.45)));
+                NSMutableDictionary *result = [fingerWithProbe(from, to, number(p, @"duration", drag ? 0.6 : 0.2),
+                    number(p, @"hold", drag ? 0.3 : 0), returnPoint, returnDuration, probeIDs) mutableCopy];
                 result[@"from"] = pair(from);
                 result[@"to"] = pair(to);
                 if (start[@"target"]) result[@"target"] = start[@"target"];

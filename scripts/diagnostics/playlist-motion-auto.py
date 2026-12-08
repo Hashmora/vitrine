@@ -15,6 +15,9 @@ import zipfile
 LIST = 'SPTFreeTierPlaylistTableView'
 DOCK = 'Vitrine.LocalSearchDock'
 CLOSE = 'Vitrine.LocalSearchClose'
+CLEAR = 'Vitrine.LocalSearchClear'
+PREVIEW = 'Vitrine.PlaylistFindPullPreview'
+BLUR = 'Vitrine.PlaylistFindPullBlur'
 SORT = 'Vitrine.PlaylistSort'
 HOST = 'Vitrine.SharedNavigationHeader'
 EDIT = 'queue-edit-button'
@@ -64,7 +67,7 @@ def main():
         (folder/'tree.txt').write_text(req('tree'))
         geometry = {}
         ids = (LIST, 'SPTFreeTierPlaylistSearchTableView', '_contentViewContainer', 'PL.Header', SORT,
-               HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, 'Vitrine.PlaylistFindPullPreview', 'Vitrine.PlaylistFindPullBlur', EDIT, EDIT_CLOSE)
+               HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, PREVIEW, BLUR, EDIT, EDIT_CLOSE)
         for identifier in ids:
             r = req('find', id=identifier); geometry[identifier] = {'find':r}
             for v in r.get('views', [])[:3]:
@@ -131,11 +134,31 @@ def main():
         assert_rest(target)
         if shown(DOCK): raise RuntimeError('Unexpected focus on ordinary return to top')
         return target
-    def swipe(dy, duration=.55, hold=0):
+    def swipe(dy, duration=.55, hold=0, reverse=False, probe=False):
         x,y,w,h = wait_id(LIST)['frame']
-        # Start on a track row rather than the non-scrolling sibling hero.
-        sx = round(x+w*.5); sy = round(y+h*.73)
-        action('swipe', **{'from':f'{sx},{sy}','to':f'{sx},{sy+dy}', 'duration':duration, 'hold':hold})
+        # Start on the scrolling list, clear of the player at the bottom.
+        sx = round(x+w*.5); sy = round(y+h*.65)
+        params = {'from':f'{sx},{sy}', 'to':f'{sx},{sy+dy}', 'duration':duration, 'hold':hold}
+        if reverse:
+            params.update(returnTo=f'{sx},{sy+12}', returnDuration=.55)
+        if probe:
+            params['probeIDs'] = ','.join((PREVIEW, BLUR, DOCK, CLOSE))
+        return action('swipe', **params)
+    def held_without_focus(result, full):
+        held = result.get('held')
+        if not held: raise RuntimeError('No held-touch sample; rebuild the updated SG_DRIVER')
+        views = held['views']
+        if views.get(DOCK) or views.get(CLOSE) or held.get('responderID') == 'PL.SearchViewController.SearchBar':
+            raise RuntimeError('Search focused before finger release')
+        if full:
+            frames = views.get(PREVIEW, [])
+            if not frames or not views.get(BLUR): raise RuntimeError('Full pull has no visible preview/blur')
+            width = max(r[2] for r in frames)
+            screen_width = max(r[2] for r in views[BLUR])
+            if width < screen_width - 25:
+                raise RuntimeError(f'Preview is not full-width while held: {width:.1f}')
+        elif views.get(PREVIEW) or views.get(BLUR):
+            raise RuntimeError('Native lead-in unexpectedly started search')
     def verify_short(target):
         time.sleep(.55)
         if shown(DOCK): raise RuntimeError('Short pull incorrectly triggered focus')
@@ -164,27 +187,40 @@ def main():
             transition('02_sort_expand', rest)
             # A short pull must neither enter focus nor change the header's rest.
             def short():
-                swipe(18, .35)
+                held_without_focus(swipe(18, .35, .45, probe=True), False)
                 verify_short(native_rest)
             transition('03_pull_short', short)
             rest()
+            def reverse():
+                held_without_focus(swipe(110, .8, .65, reverse=True, probe=True), True)
+                verify_short(native_rest)
+            transition('04_pull_reverse', reverse)
+            rest()
             def long():
-                swipe(95, .75, .55)
+                held_without_focus(swipe(110, .8, .65, probe=True), True)
                 wait_id(DOCK, 6)
-            transition('04_pull_open', long)
+                wait_id(CLOSE, 6)
+            transition('05_pull_release', long)
+            def clear():
+                action('type', text='jazz')
+                wait_id(CLEAR, 5)
+                action('tap', id=CLEAR)
+                time.sleep(.5)
+                if shown(CLEAR): raise RuntimeError('Native clear did not clear the field')
+            transition('06_focus_clear', clear)
             def close():
                 action('tap', id=CLOSE)
                 verify_close(native_rest)
-            transition('05_focus_close', close)
-            snap(root/'06_playlist_after_close')
+            transition('07_focus_close', close)
+            snap(root/'08_playlist_after_close')
         if a.section in ('all','queue'):
             if not shown(EDIT) and not shown(EDIT_CLOSE):
                 action('player.open'); wait_id('QueueButtonNowPlaying', 6)
                 action('tap', id='QueueButtonNowPlaying'); wait_id(EDIT, 6)
             if shown(EDIT_CLOSE): action('tap', id=EDIT_CLOSE); wait_id(EDIT)
-            transition('07_queue_edit', lambda: action('tap', id=EDIT))
+            transition('09_queue_edit', lambda: action('tap', id=EDIT))
             wait_id(EDIT_CLOSE)
-            transition('08_queue_close', lambda: action('tap', id=EDIT_CLOSE))
+            transition('10_queue_close', lambda: action('tap', id=EDIT_CLOSE))
             wait_id(EDIT)
     except Exception as exc:
         result = 1; save(root/'error.json', {'error':str(exc)}); print('Stopped:', exc, flush=True)
