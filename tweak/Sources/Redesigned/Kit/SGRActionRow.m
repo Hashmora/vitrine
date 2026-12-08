@@ -636,6 +636,7 @@ SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *source) {
     if (button.hidden != (source == nil)) button.hidden = source == nil;
     placeInCorner(page, button, NO, 0);
     if (SGRPinnedMoreHook && source) SGRPinnedMoreHook(button);
+    SGRHeaderHostRefreshForPage(page);
     return button;
 }
 
@@ -652,6 +653,7 @@ SGRMirrorButton *SGRPinnedTrailing(UIView *page, const void *key, UIView *source
     if (source) [button feedFrom:source];
     if (button.hidden != (source == nil)) button.hidden = source == nil;
     placeInCorner(page, button, NO, slot);
+    SGRHeaderHostRefreshForPage(page);
     return button;
 }
 
@@ -674,6 +676,7 @@ static SGRMirrorButton *pinBack(UIView *page, UIView *source) {
     if (source) [button feedFrom:source];
     if (button.hidden != (source == nil)) button.hidden = source == nil;
     placeInCorner(page, button, YES, 0);
+    SGRHeaderHostRefreshForPage(page);
     return button;
 }
 
@@ -690,6 +693,7 @@ void SGRPlacePinnedBack(UIView *page) {
     if (!button) return;
     keepOnTop(page, button);
     placeInCorner(page, button, YES, 0);
+    SGRHeaderHostRefreshForPage(page);
 }
 
 SGRMirrorButton *SGRPinnedBackIn(UIView *page) {

@@ -70,7 +70,9 @@
 - (void)feedFrom:(UIView *)source;
 @end
 
-// Experimental navigation transition rendering; original controls retain their actions.
+// Shared navigation header; page mirrors retain their source actions.
+void SGRHeaderHostRefreshForPage(UIView *page);
+BOOL SGRHeaderHostOwnsPage(UIView *page);
 BOOL SGRPinnedHeaderTrailing(UIView *view);
 UIImageView *SGRPinnedHeaderGlyph(SGRMirrorButton *button);
 

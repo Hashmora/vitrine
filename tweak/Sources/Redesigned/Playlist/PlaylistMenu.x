@@ -150,7 +150,7 @@ static UIScrollView *sortList(UIView *page) {
 static char kSortRestOffsetKey, kSortHasScrolledKey;
 static CGFloat sortScroll(UIScrollView *list) {
     if (!list) return 0;
-    CGFloat offset = list.contentOffset.y + list.adjustedContentInset.top;
+    CGFloat offset = MAX(0, list.contentOffset.y + list.adjustedContentInset.top);
     NSNumber *rest = objc_getAssociatedObject(list, &kSortRestOffsetKey);
     BOOL moving = list.tracking || list.dragging || list.decelerating;
     BOOL hasScrolled = [objc_getAssociatedObject(list, &kSortHasScrolledKey) boolValue];
@@ -187,6 +187,7 @@ static void layoutSort(UIView *page, SGRMirrorButton *pinned, SGRMirrorButton *m
         }
         // Liked Songs (or a page without More): fade in place, like Home and Search.
         sortVisibility(pinned, SGBelowiOS26() ? MAX(0, 1 - scrolled / 48) : 1, NO);
+        SGRHeaderHostRefreshForPage(page);
         return;
     }
     CGFloat side = SGRGlassCircleSize;
@@ -200,7 +201,7 @@ static void layoutSort(UIView *page, SGRMirrorButton *pinned, SGRMirrorButton *m
     NSNumber *previous = objc_getAssociatedObject(holder, &kSortCollapsedKey);
     BOOL collapsed = previous.boolValue ? scrolled > 24 : scrolled >= 48;
     BOOL changed = previous && previous.boolValue != collapsed;
-    BOOL animate = changed && holder.window && SGUseLegacyGlass() && !SGRReduceMotion();
+    BOOL animate = changed && holder.window && SGUseLegacyGlass() && !SGRReduceMotion() && !SGRHeaderHostOwnsPage(page);
     if (animate) SGRGlassNoteLeaving(holder); // same morph as Queue Edit -> Close
     CGFloat width = collapsed ? side : 2 * side;
     CGRect frame = CGRectMake(CGRectGetMaxX(more.frame) - width, CGRectGetMinY(more.frame), width, side);
@@ -219,6 +220,7 @@ static void layoutSort(UIView *page, SGRMirrorButton *pinned, SGRMirrorButton *m
     if (collapsed && SGUseLegacyGlass()) SGGlassInteractiveViaPeers(more, holder, pane, @[more]);
     objc_setAssociatedObject(holder, &kSortCollapsedKey, @(collapsed), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     sortVisibility(pinned, collapsed ? 0 : 1, animate);
+    SGRHeaderHostRefreshForPage(page);
     if (animate) {
         // The sort glyph moves into the right circle while its hit target is
         // disabled. More stays fixed. Model positions remain layout-owned.
