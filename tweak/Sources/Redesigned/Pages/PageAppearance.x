@@ -212,8 +212,6 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         [self clear];
         [self checkMenuLater];
     }
-    if ([source.accessibilityIdentifier isEqualToString:@"Vitrine.PlaylistSort"])
-        SGRNotePlaylistSortSource(source);
     [source sendActionsForControlEvents:UIControlEventTouchDown];
     [source sendActionsForControlEvents:UIControlEventTouchUpInside];
 }

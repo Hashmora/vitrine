@@ -11,6 +11,7 @@ BOOL SGRDropdownPresent(UIView *anchor, UIMenu *menu, SGRDropdownFinish finished
 // motion. Submenus are preserved by identifier when their data still exists.
 void SGRDropdownUpdate(UIView *anchor, UIMenu *menu);
 BOOL SGRDropdownIsPresentingFrom(UIView *anchor);
+void SGRDropdownDismissFrom(UIView *anchor);
 void SGRDropdownDismissHosted(UIViewController *content);
 // The application event stream follows the opening contact even when
 // UIKit cancels tracking on the source control during the window handoff.

@@ -23,6 +23,8 @@ UIControl *SGRSystemMenuFront(UIView *button);
 
 // Claim only the next sorting picker presented by a pinned playlist Sort button.
 void SGRNotePlaylistSortSource(UIView *button);
+BOOL SGROpenLegacyPlaylistSort(UIView *anchor, UIView *nativeSource);
+void SGRWatchLegacyLibraryCreateDropdown(UIView *source);
 
 // The glass the system menu has below iOS 26, on `host` under `key`: SGRMenuGlass (ContextMenuGlass.x) is what the
 // menu's platter gets (SGRMenuDim) and what the sliders' panel under the ⋯ takes for its background with a dim

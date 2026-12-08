@@ -3935,6 +3935,9 @@ void SGRDropdownUpdate(UIView *anchor, UIMenu *menu) {
 BOOL SGRDropdownIsPresentingFrom(UIView *anchor) {
     return anchor && sg_currentDropdown.anchor == anchor && sg_currentDropdown.window;
 }
+void SGRDropdownDismissFrom(UIView *anchor) {
+    if (anchor && sg_currentDropdown.anchor == anchor) [sg_currentDropdown dismiss:nil];
+}
 void SGRDropdownDismissHosted(UIViewController *content) {
     if (content && sg_currentDropdown.embedded == content) [sg_currentDropdown dismiss:nil];
 }

@@ -136,6 +136,22 @@ static char kPinnedMoreForSortKey, kPinnedGroupHolderKey, kPinnedGroupGlassKey, 
 
 static char kPinnedSortListKey, kPinnedSortFollowerKey, kSortCollapsedKey, kSortMorphGlassKey;
 
+// The page mirror keeps its model alpha even while the persistent header
+// supplies the presentation. Do not inspect its presentation opacity.
+static BOOL separateSortVisible(UIView *page) {
+    SGRMirrorButton *sort = objc_getAssociatedObject(page, &kPinnedSortKey);
+    return sort.window && sort.source && !sort.hidden && sort.alpha > 0.01;
+}
+UIView *SGRPlaylistMoreSortSource(UIView *more, NSString **title, BOOL *visible) {
+    UIView *page = more.superview;
+    if (!page || objc_getAssociatedObject(page, &kPinnedMoreForSortKey) != more) return nil;
+    SGRMirrorButton *sort = objc_getAssociatedObject(page, &kPinnedSortKey);
+    UIView *native = sort.source ?: objc_getAssociatedObject(page, &kSortKey);
+    if (title) *title = pillWord(native) ?: sort.accessibilityLabel;
+    if (visible) *visible = separateSortVisible(page);
+    return native;
+}
+
 // Read the same normalized offset as the other redesigned pages. A small
 // hysteresis band avoids repeatedly starting a spring at the same scroll edge.
 static UIScrollView *sortList(UIView *page) {
@@ -256,6 +272,8 @@ static void placeSort(UIView *page, SGRMirrorButton *more, UIView *button) {
     pinned.accessibilityIdentifier = @"Vitrine.PlaylistSort";
     if (SGBelowiOS26() && !pinned.willActivate)
         pinned.willActivate = ^(SGRMirrorButton *sender) { SGRNotePlaylistSortSource(sender); };
+    if (SGBelowiOS26() && !pinned.activateInstead)
+        pinned.activateInstead = ^BOOL(SGRMirrorButton *sender) { return SGROpenLegacyPlaylistSort(sender, sender.source); };
     pinned.accessibilityLabel = button.superview.accessibilityLabel ?: button.accessibilityLabel ?: NSLocalizedString(@"Sort", nil);
     UIScrollView *list = SGBelowiOS26() ? sortList(page) : nil;
     layoutSort(page, pinned, more, sortScroll(list));
@@ -369,6 +387,7 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 
 @interface SGRMenuBlock : UIView
 @property (nonatomic, weak) UIViewController *menu;
+@property (nonatomic, weak) UIView *page;
 - (void)showSort:(UIView *)sort mix:(UIView *)mix;
 - (CGFloat)wantedHeight;
 @end
@@ -380,6 +399,7 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     _sort = [[SGRMenuRow alloc] initWithFrame:CGRectZero];
+    _sort.accessibilityIdentifier = @"Vitrine.PlaylistMenu.Sort";
     _mix = [[SGRMenuRow alloc] initWithFrame:CGRectZero];
     for (SGRMenuRow *row in @[_sort, _mix]) {
         row.hidden = YES;
@@ -424,7 +444,11 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 - (void)sgr_rowTapped:(SGRMenuRow *)row {
     UIView *pill = row.pill;
     UIViewController *menu = self.menu;
+    UIView *more = objc_getAssociatedObject(self.page, &kPinnedMoreForSortKey);
+    BOOL legacySort = row == _sort && SGBelowiOS26() && more.window;
     void (^fire)(void) = ^{
+        if (legacySort && SGROpenLegacyPlaylistSort(more, pill)) return;
+        if (legacySort) SGRNotePlaylistSortSource(more);
         SGRActivate(pill);
         static BOOL logged;
         if (!logged) {
@@ -434,7 +458,7 @@ void SGRPlaylistTakeCuration(UIView *cell) {
         }
     };
     UIViewController *presented = menu.navigationController ?: menu;
-    if (presented.presentingViewController) [presented dismissViewControllerAnimated:YES completion:fire];
+    if (presented.presentingViewController) [presented dismissViewControllerAnimated:!legacySort completion:fire];
     else fire();
 }
 
@@ -499,6 +523,7 @@ static void install(UIViewController *menu) {
         }
         block = [[SGRMenuBlock alloc] initWithFrame:CGRectZero];
         block.menu = menu;
+        block.page = page;
         objc_setAssociatedObject(block, &kBlockKey, @(inFooter), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(menu, &kBlockKey, block, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -509,11 +534,16 @@ static void install(UIViewController *menu) {
     UIView *sort = nil, *mix = nil;
     pillsIn(curationIn(page), &sort, &mix);
     sort = objc_getAssociatedObject(page, &kSortKey) ?: sort;
+    if (SGBelowiOS26() && separateSortVisible(page)) sort = nil;
     [block showSort:sort mix:mix];
     // Nothing to show yet is not an answer: the page fills in as it lays out, and the next pass is asked
     // again rather than the sheet being written off.
     CGFloat height = [block wantedHeight];
-    if (height < 1) return;
+    if (height < 1) {
+        if (table.tableHeaderView == block) table.tableHeaderView = nil;
+        if (table.tableFooterView == block) table.tableFooterView = nil;
+        return;
+    }
 
     CGRect frame = CGRectMake(0, 0, width, height);
     UIView *placed = inFooter ? table.tableFooterView : table.tableHeaderView;
