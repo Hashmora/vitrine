@@ -31,7 +31,7 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search'), default='all')
     p.add_argument('--no-video', action='store_true')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
@@ -63,6 +63,12 @@ def main():
             if v: return v
             time.sleep(.15)
         raise RuntimeError(f'{identifier} not visible after {seconds}s')
+    def wait_gone(identifier, seconds=5):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if not shown(identifier): return
+            time.sleep(.12)
+        raise RuntimeError(f'{identifier} remains visible')
     def snap(folder):
         folder.mkdir(parents=True, exist_ok=True)
         save(folder/'state.json', req('state'))
@@ -71,11 +77,16 @@ def main():
         ids = (LIST, 'SPTFreeTierPlaylistSearchTableView', '_contentViewContainer', 'PL.Header', SORT,
                HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
                DROPDOWN, 'Vitrine.Dropdown.DeferredStatus', 'Vitrine.PlaylistMenu.Sort', 'YourLibraryHeader.plus', DURATION, 'Components.UI.ProgressBarUnitNowPlaying', 'SPTNowPlayingSliderV2',
-               '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage')
+               '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage',
+               'Vitrine.LegacyBrowseSearchPill', 'Vitrine.LegacySearchInputDock',
+               'Vitrine.LegacySearchClose', 'Vitrine.LegacySearchMagnifier',
+               'SearchBarSearch.TextField', 'Vitrine.PlaylistSort.Option')
         for identifier in ids:
             r = req('find', id=identifier); geometry[identifier] = {'find':r}
             for v in r.get('views', [])[:3]:
                 paths = ['frame', 'bounds', 'alpha', 'hidden', 'layer.hidden', 'layer.animationKeys', 'layer.presentationLayer.frame']
+                if identifier == 'SearchBarSearch.TextField':
+                    paths += ['textContainerInset', 'textContainer.lineFragmentPadding']
                 if identifier in (LIST, 'SPTFreeTierPlaylistSearchTableView'):
                     paths += ['contentOffset', 'contentInset', 'adjustedContentInset', 'tracking', 'dragging']
                 geometry[identifier][str(v['index'])] = {k:req('get', id=identifier, index=v['index'], path=k) for k in paths}
@@ -242,6 +253,69 @@ def main():
             wait_id(LIST, 15); rest()
             transition('sort_owned_dropdown', lambda: exercise_menu(SORT, 'playlist sort read '))
             # The last menu remains visible for the capture. No option is picked.
+        if a.section == 'main-search':
+            browse = 'Vitrine.LegacyBrowseSearchPill'
+            dock = 'Vitrine.LegacySearchInputDock'
+            close = 'Vitrine.LegacySearchClose'
+            glyph = 'Vitrine.LegacySearchMagnifier'
+            if shown(dock): action('tap', id=close); wait_gone(dock)
+            if not shown(browse): action('tap', id='TabBar.Item.Search')
+            start = wait_id(browse)['frame']
+            def focus_main():
+                action('tap', id=browse)
+                end = wait_id(dock)['frame']
+                wait_id(close); time.sleep(.55)
+                end = wait_id(dock)['frame']
+                if start[1]-end[1] < 40:
+                    raise RuntimeError('No software keyboard lift; enable software keyboard with scripts/sim-keyboard.sh')
+                mark = wait_id(glyph)['frame']
+                text_id = 'SearchBarSearch.TextField'
+                text = wait_id(text_id)
+                inset = rect(text_id, 'textContainerInset')
+                padding = req('get', id=text_id, index=text['index'], path='textContainer.lineFragmentPadding')
+                x = text['frame'][0]+inset[1]+float(padding['value'])
+                save(root/'main-search-geometry.json', {'browse':start,'dock':end,'glyph':mark,'textStartX':x})
+                if x < mark[0]+mark[2]+2: raise RuntimeError('Search text overlaps leading magnifier')
+            transition('main_search_focus', focus_main)
+            def hide_keyboard():
+                action('keyboard.dismiss')
+                wait_gone(dock); wait_gone(close)
+                restored = wait_id(browse)['frame']
+                if any(abs(x-y)>2 for x,y in zip(start,restored)):
+                    raise RuntimeError(f'Browse did not return to its initial frame: {start} -> {restored}')
+            transition('main_search_keyboard_hide', hide_keyboard)
+        if a.section == 'sort-more':
+            if a.playlist_uri:
+                if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
+                sim('openurl', a.udid, a.playlist_uri)
+            wait_id(LIST, 15); rest()
+            group = 'Vitrine.PlaylistTrailingGroup'
+            sort_row = 'Vitrine.PlaylistMenu.Sort'
+            def open_more():
+                # Right-most live slot belongs to More on this playlist.
+                slots = req('find', **{'class':'SGRHeaderHostSlot'}).get('views', [])
+                slots = [v for v in slots if v.get('shown') and v.get('enabled')]
+                if not slots: raise RuntimeError('No visible interactive header slots')
+                more = max(slots, key=lambda v:v['frame'][0])
+                action('tap', **{'class':'SGRHeaderHostSlot','index':more['index']})
+                wait_id(DROPDOWN); time.sleep(.8)
+            def check_top_more():
+                open_more()
+                if shown(sort_row): raise RuntimeError('Duplicated Sort while standalone Sort visible')
+                dismiss_timed_menu()
+            transition('more_top', check_top_more)
+            swipe(-220); wait_gone(SORT)
+            def check_collapsed_more():
+                open_more(); wait_id(sort_row, 8)
+                holder = req('get', id=group, path='layer.hidden')
+                if holder.get('value') not in (True, 1, '1'): raise RuntimeError(f'Collapsed source remained visible: {holder}')
+                action('tap', id=sort_row)
+                wait_id('Vitrine.PlaylistSort.Option', 8)
+                if shown('Vitrine.Dropdown.DeferredStatus'): raise RuntimeError('Sort submenu displayed Loading')
+                dismiss_timed_menu()
+                holder = req('get', id=group, path='layer.hidden')
+                if holder.get('value') not in (False, 0, '0'): raise RuntimeError(f'Collapsed source not restored: {holder}')
+            transition('more_collapsed_to_sort', check_collapsed_more)
         if a.section in ('all','playlist'):
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')

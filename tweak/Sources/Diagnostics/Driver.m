@@ -843,6 +843,14 @@ static NSDictionary<NSString *, SGCommand> *commands(void) {
                     return @{@"into" : describe(responder)};
                 });
             },
+            @"keyboard.dismiss" : ^NSDictionary *(NSDictionary *p) {
+                return onMain(^id {
+                    UIView *responder = firstResponder();
+                    if (![responder conformsToProtocol:@protocol(UIKeyInput)]) fail(@"no active text input");
+                    if (![responder resignFirstResponder]) fail(@"input refused to resign first responder");
+                    return @{@"resigned" : @YES};
+                });
+            },
             @"find" : ^NSDictionary *(NSDictionary *p) {
                 if (!hasSelector(p)) fail(@"find takes id, label, text or class");
                 return onMain(^id {
