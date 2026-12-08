@@ -186,37 +186,62 @@ def main():
         initial = req('state')
         if not initial.get('ok'): raise RuntimeError('SG_DRIVER unavailable')
         save(root/'meta.json', {'udid':a.udid,'port':a.port,'initial':initial, 'playlist_uri':a.playlist_uri, 'mode':'automatic; actions use SG_DRIVER; no manual gestures'})
+        menu_attempts = []
         def open_timed_menu(identifier, name):
             button = wait_id(identifier)
             before = req('log')
             t = time.monotonic()
             action('tap', id=identifier, index=button['index'])
-            wait_id(DROPDOWN, 5)
-            panel_time = time.monotonic()-t
-            deadline = time.monotonic()+7
+            panel_time = None
+            record = {'attempt': len(menu_attempts)+1, 'identifier': identifier,
+                      'observedPanelSeconds': None, 'loadingObserved': False, 'ready': False}
+            menu_attempts.append(record)
+            try:
+                deadline = t+8
+                while time.monotonic() < deadline:
+                    if shown('Vitrine.Dropdown.DeferredStatus'):
+                        record['loadingObserved'] = True
+                        raise RuntimeError('Special dropdown displayed a loading row')
+                    panel = shown(DROPDOWN)
+                    if panel and panel_time is None:
+                        panel_time = time.monotonic()-t
+                        record['observedPanelSeconds'] = panel_time
+                    current = req('log', since=before.get('last', 0))
+                    record['driverLog'] = current
+                    if panel and name in json.dumps(current, ensure_ascii=False):
+                        record['observedReadySeconds'] = time.monotonic()-t
+                        record['ready'] = True
+                        return
+                    time.sleep(.1)
+                raise RuntimeError('Owned dropdown did not load live rows')
+            finally:
+                save(root/'menu-timings.json', {'attempts': menu_attempts})
+        def dismiss_timed_menu():
+            x,y,w,h = wait_id(DROPDOWN)['frame']
+            # The panel is 250pt wide; choose an outside point, without
+            # firing any of the real options or changing the sort order.
+            outside_x = x-8 if x >= 16 else x+w+8
+            action('tap', at=f'{round(outside_x)},{round(y+h*.5)}')
+            deadline = time.monotonic()+5
             while time.monotonic() < deadline:
-                current = req('log', since=before.get('last', 0))
-                lines = json.dumps(current, ensure_ascii=False)
-                if name in lines and not shown('Vitrine.Dropdown.DeferredStatus') and shown(DROPDOWN):
-                    save(root/'menu-timings.json', {'observedPanelSeconds':panel_time,
-                         'observedReadySeconds':time.monotonic()-t, 'driverLog':current})
+                if not shown(DROPDOWN):
+                    time.sleep(.6)
                     return
-                time.sleep(.1)
-            save(root/'menu-timings.json', {'observedPanelSeconds':panel_time,
-                 'ready':False, 'driverLog':req('log', since=before.get('last', 0))})
-            raise RuntimeError('Owned dropdown did not load live rows')
+                time.sleep(.12)
+            raise RuntimeError('Owned dropdown did not dismiss')
+        def exercise_menu(identifier, name):
+            open_timed_menu(identifier, name)
+            dismiss_timed_menu()
+            open_timed_menu(identifier, name)
         if a.section == 'library-create':
-            transition('library_create_owned_dropdown', lambda: open_timed_menu('YourLibraryHeader.plus', 'Library Create read '))
+            transition('library_create_owned_dropdown', lambda: exercise_menu('YourLibraryHeader.plus', 'Library Create read '))
         if a.section == 'sort':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
                 sim('openurl', a.udid, a.playlist_uri)
             wait_id(LIST, 15); rest()
-            def open_sort():
-                open_timed_menu(SORT, 'playlist sort read ')
-            transition('sort_owned_dropdown', open_sort)
-            # Keep the actual menu on screen for the captured evidence. No
-            # sorting choice is made or persisted by this diagnostic.
+            transition('sort_owned_dropdown', lambda: exercise_menu(SORT, 'playlist sort read '))
+            # The last menu remains visible for the capture. No option is picked.
         if a.section in ('all','playlist'):
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
@@ -232,7 +257,7 @@ def main():
             snap(root/'02_top_after_settle')
             # A short pull must neither enter focus nor change the header's rest.
             def short():
-                held_without_focus(swipe(34, .35, .45, probe=True), False)
+                held_without_focus(swipe(46, .35, .45, probe=True), False)
                 verify_short(native_rest)
             transition('03_pull_short', short)
             rest()
