@@ -1801,6 +1801,7 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
 @property (nonatomic, weak) UIView *source;
 - (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed;
 - (void)showPrompt:(BOOL)show;
+- (void)showGlyph:(BOOL)show;
 @end
 @implementation SGRLegacySearchPill {
     UIImageView *_icon;
@@ -1859,6 +1860,7 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
     // hidden stock Browse button just to trigger navigation.
     forwardTap(source);
 }
+- (void)showGlyph:(BOOL)show { _icon.alpha = show ? 1 : 0; }
 - (void)showPrompt:(BOOL)show {
     // The borrowed capsule remains the focused field's glass and magnifier.
     _icon.alpha = 1;
@@ -1918,6 +1920,10 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
 
 void SGRLegacySearchPillShowsPrompt(UIView *pill, BOOL show) {
     if ([pill isKindOfClass:SGRLegacySearchPill.class]) [(SGRLegacySearchPill *)pill showPrompt:show];
+}
+
+void SGRLegacySearchPillShowsGlyph(UIView *pill, BOOL show) {
+    if ([pill isKindOfClass:SGRLegacySearchPill.class]) [(SGRLegacySearchPill *)pill showGlyph:show];
 }
 
 static char kGlassMaskKey, kTintMaskKey;
@@ -2410,7 +2416,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
 
 static void setMinimized(BOOL minimized, BOOL animated) {
     UIView *stockBar = sg_stockBar;
-    if (minimized == sg_minimized || (minimized && SGRLegacySearchInputActive())) return;
+    if (minimized == sg_minimized || (minimized && SGRLegacySearchTransitionBlocksMinimize())) return;
     // Spotify's regular width bar is not this bar's row of tabs; it stays as it is. One tab has nothing to
     // shrink to.
     if (minimized && (!stockBar.window || stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact || tabItems(stockBar).count < 2)) return;

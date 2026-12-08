@@ -24,7 +24,7 @@ static BOOL inContainer(UIView *view) {
 }
 
 static void scrolled(UIScrollView *scrollView, CGFloat before) {
-    if (SGRLegacyTabBarOn() && SGRLegacySearchInputActive()) {
+    if (SGRLegacyTabBarOn() && SGRLegacySearchTransitionBlocksMinimize()) {
         sg_page = nil;
         sg_waitForTouch = YES;
         return;

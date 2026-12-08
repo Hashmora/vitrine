@@ -114,10 +114,14 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, strong) UIButton *closeButton, *clearButton;
 @property(nonatomic, weak) UIControl *nativeClear;
 @property(nonatomic, weak) UITextView *insetText;
-@property(nonatomic) UIEdgeInsets nativeTextInset, appliedTextInset;
+@property(nonatomic) CGRect nativeTextFrame, appliedTextFrame;
+@property(nonatomic) BOOL aligningText;
+@property(nonatomic) CGFloat normalFillLeading, normalFillWidth;
 @property(nonatomic, strong) UIImageView *standaloneMagnifier;
 @property(nonatomic) BOOL softwareKeyboardSeen, closeRequested;
-@property(nonatomic) BOOL keyboardDismissal;
+@property(nonatomic) BOOL keyboardParked;
+@property(nonatomic, weak) UIView *parkedNativeCancel;
+@property(nonatomic) float parkedNativeCancelOpacity;
 @property(nonatomic, weak) UIView *filterRow;
 @property(nonatomic) CGAffineTransform filterTransform;
 @property(nonatomic, weak) UIScrollView *list;
@@ -324,38 +328,44 @@ static void keyboardChanged(NSNotification *note) {
     CGFloat overlap = keyboardOverlap(window);
     if (overlap > 1) dock.softwareKeyboardSeen = YES;
     BOOL hiding = [note.name isEqualToString:UIKeyboardWillHideNotification];
-    if (hiding && dock.softwareKeyboardSeen && !dock.closeRequested &&
-        ![objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue]) {
-        // A hardware keyboard never establishes softwareKeyboardSeen. Do not
-        // manufacture a dismissal on its zero-height keyboard notifications.
-        dock.softwareKeyboardSeen = NO;
-        dock.keyboardDismissal = YES;
-        __weak SGRLegacySearchDock *weakDock = dock;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            SGRLegacySearchDock *live = weakDock;
-            if (live != sg_dock || !live.ready || live.closeRequested || keyboardOverlap(live.window) > 1 ||
-                [objc_getAssociatedObject(live.header, &kHeaderLeaving) boolValue]) return;
-            [live closeTapped];
-        });
-        return;
-    }
+    // Keyboard visibility is not the lifetime of the results controller.
+    // Keep Spotify's query, results and relocated input alive when it hides.
+    BOOL park = overlap <= 1 && (dock.softwareKeyboardSeen || dock.keyboardParked) && !dock.closeRequested &&
+        ![objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue];
+    if (dock.closeRequested || [objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue]) return;
+    if (hiding && !dock.softwareKeyboardSeen && !dock.keyboardParked) return;
     CGFloat constant = -kDockGap - overlap;
-    if (dock.floatingEntry) {
-        if (keyboardOverlap(window) > 0 || dock.entryEpoch) moveFloatingEntry(dock, constant, MAX(0.01, sg_keyboardDuration), sg_keyboardCurve);
-        return;
+    if (park && sg_originPill == dock.fieldBacking && !CGRectIsEmpty(sg_originFrame)) {
+        CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
+        if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+        constant = CGRectGetMaxY(sg_originFrame) - CGRectGetMaxY(safe);
     }
-    if (fabs(dock.bottomConstraint.constant - constant) < 0.1) return;
+    if (dock.floatingEntry) {
+        if (park) finishFloatingEntry(dock);
+        else {
+            if (overlap > 0 || dock.entryEpoch) moveFloatingEntry(dock, constant, MAX(0.01, sg_keyboardDuration), sg_keyboardCurve);
+            return;
+        }
+    }
+    if (fabs(dock.bottomConstraint.constant - constant) < 0.1 && dock.keyboardParked == park) return;
     [window layoutIfNeeded];
-    dock.bottomConstraint.constant = constant;
-    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    UIViewAnimationOptions curve = (UIViewAnimationOptions)([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16);
-    [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-        [window layoutIfNeeded];
+    dock.closeButton.userInteractionEnabled = !park;
+    dock.closeButton.accessibilityElementsHidden = park;
+    [UIView animateWithDuration:SGRReduceMotion() ? 0 : sg_keyboardDuration delay:0
+        options:sg_keyboardCurve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        dock.keyboardParked = park;
+        dock.bottomConstraint.constant = constant;
+        [dock setNeedsLayout]; [window layoutIfNeeded]; [dock layoutIfNeeded];
+        dock.cancelBacking.alpha = dock.closeButton.alpha = park ? 0 : 1;
     } completion:nil];
+    SGLog(@"legacy search: keyboard %@, retaining focused results", park ? @"parked" : @"lifted");
 }
 
 
 BOOL SGRLegacySearchInputActive(void) { return sg_dock.ready && sg_dock.window != nil; }
+BOOL SGRLegacySearchTransitionBlocksMinimize(void) {
+    return SGRLegacySearchInputActive() || sg_originPill != nil;
+}
 
 BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill) {
     return pill && pill == sg_originPill;
@@ -460,31 +470,43 @@ static UIView *namedIn(UIView *root, NSString *identifier) {
     return nil;
 }
 
-// The stock multiline input starts 8pt inside its fill, while the Browse
-// prompt starts at 42pt. Reserve the leading magnifier slot in the native
-// UITextView itself, not by moving its wrapper or scaling its caret.
-static void restoreSearchTextInset(SGRLegacySearchDock *dock) {
+// Keep the native input object and its delegate. Reserve a physical leading
+// slot, not a mutable UITextView textContainerInset (Spotify rewrites that
+// during its own text layout and after focus changes).
+static void restoreSearchTextFrame(SGRLegacySearchDock *dock) {
     UITextView *text = dock.insetText;
-    if (text && UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, dock.appliedTextInset))
-        text.textContainerInset = dock.nativeTextInset;
+    dock.aligningText = YES;
+    if (text && CGRectEqualToRect(text.frame, dock.appliedTextFrame)) text.frame = dock.nativeTextFrame;
     dock.insetText = nil;
+    dock.aligningText = NO;
 }
 static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
+    if (!dock || !fill || dock.aligningText) return;
     UIView *candidate = namedIn(dock.nativeRow, @"SearchBarSearch.TextField");
-    if (![candidate isKindOfClass:UITextView.class]) { restoreSearchTextInset(dock); return; }
+    if (![candidate isKindOfClass:UITextView.class]) { restoreSearchTextFrame(dock); return; }
     UITextView *text = (UITextView *)candidate;
+    UIView *parent = text.superview;
+    if (!parent || ![text isDescendantOfView:fill]) return;
     if (dock.insetText != text) {
-        restoreSearchTextInset(dock);
+        restoreSearchTextFrame(dock);
         dock.insetText = text;
-        dock.nativeTextInset = text.textContainerInset;
-    } else if (!UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, dock.appliedTextInset)) {
-        dock.nativeTextInset = text.textContainerInset;
+        dock.nativeTextFrame = text.frame;
+    } else if (!CGRectEqualToRect(text.frame, dock.appliedTextFrame)) {
+        dock.nativeTextFrame = text.frame;
     }
-    CGRect frame = [text convertRect:text.bounds toView:fill];
-    UIEdgeInsets inset = dock.nativeTextInset;
-    inset.left = MAX(inset.left, 42 - CGRectGetMinX(frame) - text.textContainer.lineFragmentPadding);
-    dock.appliedTextInset = inset;
-    if (!UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, inset)) text.textContainerInset = inset;
+    CGRect base = dock.nativeTextFrame;
+    // The glyph ends at 34pt and the Browse text starts at 42pt. Keep
+    // the native view physically to its right, preserving its trailing edge.
+    CGFloat leading = MAX(36, 42 - text.textContainerInset.left - text.textContainer.lineFragmentPadding);
+    CGFloat targetX = [fill convertPoint:CGPointMake(leading, 0) toView:parent].x;
+    CGFloat shift = MAX(0, targetX - CGRectGetMinX(base));
+    CGRect target = base;
+    target.origin.x += shift;
+    target.size.width = MAX(1, target.size.width - shift);
+    dock.appliedTextFrame = target;
+    dock.aligningText = YES;
+    if (!CGRectEqualToRect(text.frame, target)) text.frame = target;
+    dock.aligningText = NO;
 }
 
 // Restore only the insets we own. If Spotify replaced its inset while the
@@ -577,6 +599,18 @@ static void undockSearch(UIViewController *header, BOOL animate);
     CGFloat rowHeight = CGRectGetHeight(self.originalFrame);
     if (rowHeight < 20 || rowHeight > 48) rowHeight = 32;
     CGRect frame = CGRectMake(0, (self.bounds.size.height-rowHeight)/2, self.bounds.size.width, rowHeight);
+    CGRect parkedFrame = CGRectZero;
+    if (self.keyboardParked) {
+        if (sg_originPill == self.fieldBacking && !CGRectIsEmpty(sg_originFrame))
+            parkedFrame = [self convertRect:sg_originFrame fromView:self.window];
+        else parkedFrame = CGRectMake(60, 0, MAX(80, self.bounds.size.width - 72), kDockHeight);
+        parkedFrame.origin.y = 0;
+        parkedFrame.size.height = kDockHeight;
+        if (self.normalFillWidth > 80) {
+            frame.origin.x = CGRectGetMinX(parkedFrame) - self.normalFillLeading;
+            frame.size.width = MAX(100, CGRectGetWidth(parkedFrame) + self.bounds.size.width - self.normalFillWidth);
+        }
+    }
     if (!CGRectEqualToRect(row.frame, frame)) { row.frame = frame; [row setNeedsLayout]; }
     [row layoutIfNeeded];
     UIView *fill = fieldFill(row);
@@ -598,7 +632,6 @@ static void undockSearch(UIViewController *header, BOOL animate);
     }
     sgr_searchFieldFill = fill;
     fill.backgroundColor = UIColor.clearColor;
-    alignSearchText(self, fill);
     UIView *oldField = objc_getAssociatedObject(fill, &kFieldGlassKey);
     UIView *oldCancel = objc_getAssociatedObject(cancel, &kCancelGlassKey);
     oldField.hidden = YES;
@@ -606,26 +639,48 @@ static void undockSearch(UIViewController *header, BOOL animate);
     CGRect f = [fill convertRect:fill.bounds toView:self];
     CGRect c = [cancel convertRect:cancel.bounds toView:self];
     CGFloat midX = MIN(CGRectGetWidth(self.bounds)-kDockHeight/2, MAX(kDockHeight/2, CGRectGetMidX(c)));
-    self.fieldTarget = CGRectMake(CGRectGetMinX(f), 0, MAX(1, MIN(CGRectGetWidth(f), midX-kDockHeight/2-kDockGap-CGRectGetMinX(f))), kDockHeight);
+    if (!self.keyboardParked) {
+        self.normalFillLeading = CGRectGetMinX(f) - CGRectGetMinX(row.frame);
+        self.normalFillWidth = CGRectGetWidth(f);
+    }
+    self.fieldTarget = self.keyboardParked ? parkedFrame : CGRectMake(CGRectGetMinX(f), 0,
+        MAX(1, MIN(CGRectGetWidth(f), midX-kDockHeight/2-kDockGap-CGRectGetMinX(f))), kDockHeight);
     if (!self.floatingEntry) self.fieldBacking.frame = self.fieldTarget;
-    if (!SGRLegacySearchTransitionOwnsPill(self.fieldBacking)) {
+    // The borrowed capsule owns only the moving glass after entry. Its
+    // old glyph is replaced by a sibling of the native input, not a child
+    // of the field's fill or the text layout canvas.
+    if (!self.floatingEntry) {
         if (!self.standaloneMagnifier) {
             self.standaloneMagnifier = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
             self.standaloneMagnifier.tintColor = UIColor.whiteColor;
             self.standaloneMagnifier.contentMode = UIViewContentModeScaleAspectFit;
             self.standaloneMagnifier.userInteractionEnabled = NO;
             self.standaloneMagnifier.accessibilityIdentifier = @"Vitrine.LegacySearchMagnifier";
-            [self.fieldBacking addSubview:self.standaloneMagnifier];
+            [self addSubview:self.standaloneMagnifier];
         }
-        self.standaloneMagnifier.frame = CGRectMake(14, (kDockHeight-20)/2, 20, 20);
+        SGRLegacySearchPillShowsGlyph(self.fieldBacking, NO);
+        self.standaloneMagnifier.frame = CGRectMake(CGRectGetMinX(self.fieldTarget)+14, (kDockHeight-20)/2, 20, 20);
+        [self bringSubviewToFront:self.standaloneMagnifier];
     }
-    self.cancelTarget = CGRectMake(midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
+    alignSearchText(self, fill);
+    self.cancelTarget = CGRectMake(self.keyboardParked ? CGRectGetMidX(self.bounds)-kDockHeight/2 : midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
     if (!self.floatingEntry || self.cancelBacking.superview == self) self.cancelBacking.frame = self.cancelTarget;
     if (!SGRLegacySearchTransitionOwnsPill(self.fieldBacking))
         dockMaterial(self.fieldBacking, &kDockFieldKey, &kDockFieldDim, &kDockFieldFilm);
     dockMaterial(self.cancelBacking, &kDockCancelKey, &kDockCancelDim, &kDockCancelFilm);
-    if (self.standaloneMagnifier.superview == self.fieldBacking)
-        [self.fieldBacking bringSubviewToFront:self.standaloneMagnifier];
+    if (self.parkedNativeCancel != cancel && self.parkedNativeCancel) {
+        self.parkedNativeCancel.layer.opacity = self.parkedNativeCancelOpacity;
+        self.parkedNativeCancel = nil;
+    }
+    if (self.keyboardParked && !self.parkedNativeCancel) {
+        self.parkedNativeCancel = cancel;
+        self.parkedNativeCancelOpacity = cancel.layer.opacity;
+    }
+    if (self.keyboardParked) cancel.layer.opacity = 0;
+    else if (self.parkedNativeCancel) {
+        cancel.layer.opacity = self.parkedNativeCancelOpacity;
+        self.parkedNativeCancel = nil;
+    }
     // Leave the actual Cancel control and its target/action alive. Only its
     // label is replaced visually with the X.
     SGForEachView(cancel, ^(UIView *v) { if ([v isKindOfClass:UILabel.class]) v.alpha = 0; });
@@ -681,11 +736,12 @@ static void undockSearch(UIViewController *header, BOOL animate);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
+    if (self.keyboardParked && !CGRectContainsPoint(self.fieldTarget, point)) return nil;
     if (hit != self) return hit;
     UIView *row = self.nativeRow;
     CGPoint p = [self convertPoint:point toView:row];
     p.y = MAX(1, MIN(row.bounds.size.height-1, p.y));
-    if (CGRectContainsPoint(self.cancelBacking.frame, point)) {
+    if (!self.keyboardParked && CGRectContainsPoint(self.cancelBacking.frame, point)) {
         return self.closeButton;
     }
     if (CGRectContainsPoint(self.fieldBacking.frame, point)) return [row hitTest:p withEvent:event] ?: namedIn(row, @"SearchBarSearch.TextField");
@@ -703,7 +759,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     // glyph with its glass while the native row is restored to Spotify.
     UIView *close = dock.cancelBacking;
     UIWindow *window = dock.window;
-    BOOL reverse = (animate || dock.keyboardDismissal) && window && sg_originPill && !SGRReduceMotion();
+    BOOL reverse = animate && window && sg_originPill && !SGRReduceMotion();
     if (reverse) {
         CGRect from = presentationFrameInWindow(close);
         [UIView performWithoutAnimation:^{
@@ -720,10 +776,11 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     } else if (close.superview != dock) {
         [close.layer removeAllAnimations]; [close removeFromSuperview];
     }
-    restoreSearchTextInset(dock);
+    restoreSearchTextFrame(dock);
+    if (dock.parkedNativeCancel) dock.parkedNativeCancel.layer.opacity = dock.parkedNativeCancelOpacity;
     UIView *row = dock.nativeRow;
     row.alpha = dock.originalAlpha;
-    if (SGRLegacySearchTransitionOwnsPill(dock.fieldBacking)) restoreBrowsePill(animate || dock.keyboardDismissal);
+    if (SGRLegacySearchTransitionOwnsPill(dock.fieldBacking)) restoreBrowsePill(animate);
     restoreDockList(dock);
     dock.filterRow.transform = dock.filterTransform;
     [NSLayoutConstraint deactivateConstraints:dock.dockConstraints];
@@ -883,7 +940,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
                         moveFloatingEntry(live, -kDockGap-keyboardOverlap(live.window), 0.25, UIViewAnimationOptionCurveEaseInOut);
                 });
             }
-        } else if (pill) SGRLegacySearchPillShowsPrompt(pill, NO);
+        } else if (pill) { SGRLegacySearchPillShowsPrompt(pill, NO); SGRLegacySearchPillShowsGlyph(pill, NO); }
         SGRLegacyRefreshSearchPresentation();
         SGLog(@"legacy search: native input docked, reserved header %.1f", dock.topRoom);
     }
@@ -1008,6 +1065,25 @@ static BOOL inSearchPage(UIView *container) {
 %end
 %end
 
+// The concrete text view can lay itself out without its owning controller.
+// Reconcile after its own setters and layout, scoped to the current dock.
+%group SGRLegacySearchTextSlot
+%hook _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView
+- (void)setFrame:(CGRect)frame {
+    %orig;
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock.ready && !dock.aligningText && !dock.layingOut && (UIView *)self == dock.insetText)
+        alignSearchText(dock, fieldFill(dock.nativeRow));
+}
+- (void)layoutSubviews {
+    %orig;
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock.ready && !dock.aligningText && !dock.layingOut && [(UIView *)self isDescendantOfView:dock.nativeRow])
+        alignSearchText(dock, fieldFill(dock.nativeRow));
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI() || !SGBelowiOS26()) return;
     for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
@@ -1017,6 +1093,8 @@ static BOOL inSearchPage(UIView *container) {
             else dispatch_async(dispatch_get_main_queue(), ^{ keyboardChanged(note); });
         }];
     }
+    Class textView = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView");
+    if (textView) { %init(SGRLegacySearchTextSlot, _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView = textView); }
     // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
     Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     if (header) {
