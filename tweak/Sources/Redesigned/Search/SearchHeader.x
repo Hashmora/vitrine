@@ -615,8 +615,8 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         [dock addSubview:dock.closeButton];
         dock.clearButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [dock.clearButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:
-            [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
-        dock.clearButton.tintColor = [UIColor colorWithWhite:1 alpha:0.65];
+            [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+        dock.clearButton.tintColor = [UIColor colorWithWhite:1 alpha:0.9];
         dock.clearButton.accessibilityIdentifier = @"Vitrine.LegacySearchClear";
         [dock.clearButton addTarget:dock action:@selector(clearTapped) forControlEvents:UIControlEventTouchUpInside];
         [dock addSubview:dock.clearButton];

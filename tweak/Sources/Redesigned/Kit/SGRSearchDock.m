@@ -17,6 +17,9 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 @interface SGRSearchDock ()
 @property (nonatomic, strong) NSLayoutConstraint *bottom;
 - (void)restoreFieldWithVerticalDismissal:(BOOL)vertical;
+- (void)refreshNativeClear;
+- (void)restoreNativeClear;
+- (void)searchTextChanged:(UITextField *)field;
 @end
 
 BOOL SGRSendSearchAction(UIControl *control) {
@@ -42,6 +45,11 @@ BOOL SGRSendSearchAction(UIControl *control) {
     BOOL _originTranslates;
     BOOL _addedMagnifier;
     BOOL _closeSeparated;
+    __weak UIButton *_styledClear;
+    UIImage *_nativeClearImage, *_clearGlyph;
+    UIColor *_nativeClearTint;
+    CGAffineTransform _nativeClearTransform;
+    NSString *_nativeClearIdentifier;
     UITextFieldViewMode _originLeftMode, _originClearMode;
 }
 
@@ -127,6 +135,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     field.translatesAutoresizingMaskIntoConstraints = YES;
     field.autoresizingMask = UIViewAutoresizingNone;
     sg_visibleDock = dock;
+    [field addTarget:dock action:@selector(searchTextChanged:) forControlEvents:UIControlEventEditingChanged];
     [dock setNeedsLayout];
     [dock layoutIfNeeded];
     if ((focused || fromPull) && !field.isFirstResponder) [field becomeFirstResponder];
@@ -188,6 +197,63 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     _field.frame = CGRectInset(_capsule.bounds, 12, 0);
     stylePane(_capsule, &kFieldPane, &kFieldDim);
     stylePane(_close, &kClosePane, &kCloseDim);
+    [self refreshNativeClear];
+}
+
+- (void)searchTextChanged:(UITextField *)field {
+    if (field == _field) [self setNeedsLayout];
+}
+
+// Keep UIKit's own clear control, hit target and delegate callbacks. The
+// native _UITextFieldClearButton was observed in the focused playlist dump.
+- (void)refreshNativeClear {
+    if (!_field) return;
+    UIButton *clear = nil;
+    for (UIView *child in _field.subviews) {
+        if ([child isKindOfClass:UIButton.class] &&
+            [NSStringFromClass(child.class) isEqualToString:@"_UITextFieldClearButton"]) {
+            clear = (UIButton *)child;
+            break;
+        }
+    }
+    if (_styledClear != clear) {
+        [self restoreNativeClear];
+        if (!clear) return;
+        _styledClear = clear;
+        _nativeClearImage = [clear imageForState:UIControlStateNormal];
+        _nativeClearTint = clear.tintColor;
+        _nativeClearTransform = clear.imageView.transform;
+        _nativeClearIdentifier = clear.accessibilityIdentifier;
+    }
+    if (!clear) return;
+    if (!_clearGlyph) {
+        _clearGlyph = [[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:
+            [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]]
+            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
+    if (![clear imageForState:UIControlStateNormal] || [clear imageForState:UIControlStateNormal] != _clearGlyph)
+        [clear setImage:_clearGlyph forState:UIControlStateNormal];
+    UIColor *tint = [UIColor colorWithWhite:1 alpha:0.9];
+    if (![clear.tintColor isEqual:tint]) clear.tintColor = tint;
+    CGAffineTransform transform = CGAffineTransformScale(_nativeClearTransform, 1.12, 1.12);
+    if (!CGAffineTransformEqualToTransform(clear.imageView.transform, transform)) clear.imageView.transform = transform;
+    if (![clear.accessibilityIdentifier isEqualToString:@"Vitrine.LocalSearchClear"])
+        clear.accessibilityIdentifier = @"Vitrine.LocalSearchClear";
+}
+
+- (void)restoreNativeClear {
+    UIButton *clear = _styledClear;
+    if (clear) {
+        if ([clear imageForState:UIControlStateNormal] == _clearGlyph)
+            [clear setImage:_nativeClearImage forState:UIControlStateNormal];
+        clear.tintColor = _nativeClearTint;
+        clear.imageView.transform = _nativeClearTransform;
+        clear.accessibilityIdentifier = _nativeClearIdentifier;
+    }
+    _styledClear = nil;
+    _nativeClearImage = nil;
+    _nativeClearTint = nil;
+    _nativeClearIdentifier = nil;
 }
 
 - (CGFloat)bottomClearanceForView:(UIView *)view {
@@ -216,6 +282,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
         fieldSnapshot.userInteractionEnabled = NO;
         [_capsule addSubview:fieldSnapshot];
     }
+    [self restoreNativeClear];
+    [field removeTarget:self action:@selector(searchTextChanged:) forControlEvents:UIControlEventEditingChanged];
     _field = nil;
     if (sg_visibleDock == self) sg_visibleDock = nil;
     field.clearButtonMode = _originClearMode;
