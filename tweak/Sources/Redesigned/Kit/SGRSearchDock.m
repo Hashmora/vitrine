@@ -3,7 +3,7 @@
 #import "Core/SGCore.h"
 
 static const CGFloat kHeight = 48, kGap = 8, kMargin = 8;
-static char kFieldPane, kClosePane, kFieldDim, kCloseDim;
+static char kFieldPane, kClosePane, kFieldDim, kCloseDim, kBackPane, kBackDim;
 static CGRect sg_keyboardFrame;
 static __weak SGRSearchDock *sg_visibleDock;
 
@@ -18,6 +18,9 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 @property (nonatomic, strong) NSLayoutConstraint *bottom;
 @property (nonatomic) BOOL pullEntering;
 @property (nonatomic) CGFloat pullStartWidth;
+@property (nonatomic) BOOL playlistKeyboardParking, softwareKeyboardSeen;
+@property (nonatomic, readwrite, getter=isKeyboardParked) BOOL keyboardParked;
+- (void)moveKeyboardTo:(CGFloat)constant overlap:(CGFloat)overlap duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve;
 @property (nonatomic, weak) UIView *pullPreview;
 @property (nonatomic, copy) void (^pullHandoff)(void);
 - (void)liftPullTo:(CGFloat)constant duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve;
@@ -41,7 +44,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     __weak UIView *_parent;
     UITextField *_field;
     UIView *_capsule;
-    UIButton *_close;
+    UIButton *_close, *_back;
     void (^_closeAction)(void);
     NSArray<NSLayoutConstraint *> *_originConstraints;
     CGRect _originFrame;
@@ -111,6 +114,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
     CGRect origin = [field convertRect:field.bounds toView:window];
     CGFloat overlap = keyboardOverlap(window);
+    dock.softwareKeyboardSeen = overlap > 1;
     dock.frame = CGRectMake(CGRectGetMinX(safe) + kMargin, CGRectGetMaxY(safe) - kHeight - kGap - (preview && preview.window == window && !SGRReduceMotion() ? 0 : overlap),
                             CGRectGetWidth(safe) - 2 * kMargin, kHeight);
     dock->_capsule = [UIView new];
@@ -217,6 +221,11 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     _field.frame = CGRectInset(_capsule.bounds, 12, 0);
     stylePane(_capsule, &kFieldPane, &kFieldDim);
     stylePane(_close, &kClosePane, &kCloseDim);
+    if (_back && self.window) {
+        CGRect safe = UIEdgeInsetsInsetRect(self.window.bounds, self.window.safeAreaInsets);
+        _back.frame = CGRectMake(CGRectGetMinX(safe)+12, CGRectGetMinY(safe)+4, 44, 44);
+        stylePane(_back, &kBackPane, &kBackDim);
+    }
     [self refreshNativeClear];
 }
 
@@ -257,6 +266,55 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
             if (!handoff) [preview removeFromSuperview];
         }];
     if (handoff) dispatch_async(dispatch_get_main_queue(), handoff);
+}
+
+- (void)enablePlaylistKeyboardParking {
+    if (self.playlistKeyboardParking || !self.window) return;
+    self.playlistKeyboardParking = YES;
+    _back = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_back setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:
+        [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+    _back.tintColor = UIColor.whiteColor;
+    _back.accessibilityLabel = NSLocalizedString(@"Back", nil);
+    _back.accessibilityIdentifier = @"Vitrine.LocalSearchBack";
+    [_back addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    _back.alpha = 0;
+    _back.userInteractionEnabled = NO;
+    _back.accessibilityElementsHidden = YES;
+    [self.window addSubview:_back];
+    [self setNeedsLayout];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) { [_back removeFromSuperview]; _back = nil; }
+}
+
+- (void)moveKeyboardTo:(CGFloat)constant overlap:(CGFloat)overlap duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve {
+    UIWindow *window = self.window;
+    if (!window || !_field) return;
+    if (overlap > 1) self.softwareKeyboardSeen = YES;
+    if (self.pullEntering) {
+        if (overlap > 0) [self liftPullTo:constant duration:duration curve:curve];
+        return;
+    }
+    BOOL park = self.playlistKeyboardParking && self.softwareKeyboardSeen && overlap <= 1;
+    if (self.bottom.constant == constant && self.keyboardParked == park) return;
+    [window layoutIfNeeded];
+    _back.userInteractionEnabled = park;
+    _back.accessibilityElementsHidden = !park;
+    _close.userInteractionEnabled = !park;
+    _close.accessibilityElementsHidden = park;
+    if (park && _back) [window bringSubviewToFront:_back];
+    [UIView animateWithDuration:SGRReduceMotion() ? 0 : duration delay:0
+        options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.keyboardParked = park;
+        self.bottom.constant = constant;
+        self->_closeSeparated = !park;
+        self->_close.alpha = park ? 0 : 1;
+        self->_back.alpha = park ? 1 : 0;
+        [self setNeedsLayout]; [window layoutIfNeeded]; [self layoutIfNeeded];
+    } completion:nil];
 }
 
 - (void)searchTextChanged:(UITextField *)field {
@@ -333,6 +391,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     if (!field) return;
     self.pullEntering = NO;
     self.pullHandoff = nil;
+    [_back removeFromSuperview]; _back = nil;
     field.alpha = _originAlpha;
     UIWindow *window = self.window;
     BOOL animate = vertical && window && !SGRReduceMotion();
@@ -388,18 +447,11 @@ static void updateKeyboard(NSNotification *note) {
     SGRSearchDock *dock = sg_visibleDock;
     UIWindow *window = dock.window;
     if (!window) return;
-    CGFloat constant = -kGap - keyboardOverlap(window);
-    if (dock.pullEntering) {
-        if (keyboardOverlap(window) > 0) [dock liftPullTo:constant duration:[note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]
-            curve:([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16)];
-        return;
-    }
-    if (dock.bottom.constant == constant) return;
-    dock.bottom.constant = constant;
+    CGFloat overlap = keyboardOverlap(window);
+    CGFloat constant = -kGap - overlap;
     NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
     UIViewAnimationOptions curve = [note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
-    [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState |
-        UIViewAnimationOptionAllowUserInteraction animations:^{ [window layoutIfNeeded]; } completion:nil];
+    [dock moveKeyboardTo:constant overlap:overlap duration:duration curve:curve];
 }
 
 __attribute__((constructor))
