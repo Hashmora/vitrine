@@ -120,6 +120,8 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, strong) UIImageView *standaloneMagnifier;
 @property(nonatomic) BOOL softwareKeyboardSeen, closeRequested;
 @property(nonatomic) BOOL keyboardParked;
+@property(nonatomic) CGRect parkedSlot;
+@property(nonatomic) BOOL tabSuspended;
 @property(nonatomic, weak) UIView *parkedNativeCancel;
 @property(nonatomic) float parkedNativeCancelOpacity;
 @property(nonatomic, weak) UIView *filterRow;
@@ -136,11 +138,12 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @end
 
 static SGRLegacySearchDock *sg_dock;
-static char kDockFailedKey, kHeaderLeaving;
+static char kDockFailedKey, kHeaderLeaving, kHeaderParkedKey;
 static __weak UIWindow *sg_originWindow;
 static __weak UIView *sg_originPill, *sg_originHost;
 static NSUInteger sg_originIndex;
 static BOOL sg_originPending;
+static NSUInteger sg_originEpoch;
 static CGRect sg_originFrame;
 static NSTimeInterval sg_originTime;
 static CGRect sg_keyboardScreenFrame;
@@ -310,6 +313,66 @@ static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
     }];
 }
 
+// Prefer the actual tab-bar slot, including changes in safe area / bar
+// layout while away from Search. Never reuse an unrelated tab's keyboard frame.
+static CGRect parkedSlotForDock(SGRLegacySearchDock *dock) {
+    UIWindow *window = dock.window;
+    if (!window) return CGRectNull;
+    CGRect slot = SGRLegacySearchTabBarSlot(window);
+    if (!CGRectIsNull(slot)) return slot;
+    if (!CGRectIsEmpty(dock.parkedSlot) && CGRectIntersectsRect(dock.parkedSlot, window.bounds)) return dock.parkedSlot;
+    CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+    CGFloat left = CGRectGetMinX(safe) + 20 + kDockHeight + kDockGap;
+    return CGRectMake(left, CGRectGetMaxY(safe)-kDockGap-kDockHeight,
+                      MAX(80, CGRectGetMaxX(safe)-20-left), kDockHeight);
+}
+
+static CGFloat parkedBottom(SGRLegacySearchDock *dock) {
+    CGRect slot = parkedSlotForDock(dock);
+    CGRect safe = dock.window.safeAreaLayoutGuide.layoutFrame;
+    if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(dock.window.bounds, dock.window.safeAreaInsets);
+    return CGRectGetMaxY(slot)-CGRectGetMaxY(safe);
+}
+
+void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
+    SGRLegacySearchDock *dock = sg_dock;
+    if (!dock.ready || !dock.window || dock.closeRequested ||
+        [objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue]) return;
+    // Some tab switches keep the header controller attached. Its window
+    // overlay must follow the actual selected tab even without disappearance.
+    if (!selected) {
+        if (dock.tabSuspended) return;
+        dock.tabSuspended = YES;
+        [UIView performWithoutAnimation:^{
+            if (dock.floatingEntry) finishFloatingEntry(dock);
+            dock.hidden = YES;
+            dock.keyboardParked = YES;
+            dock.softwareKeyboardSeen = YES;
+            dock.closeButton.userInteractionEnabled = NO;
+            dock.closeButton.accessibilityElementsHidden = YES;
+            dock.cancelBacking.alpha = dock.closeButton.alpha = 0;
+            [dock.insetText resignFirstResponder];
+        }];
+        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    BOOL returning = dock.tabSuspended;
+    if (returning) {
+        dock.tabSuspended = NO;
+        dock.keyboardParked = YES;
+    }
+    if (!dock.keyboardParked) return;
+    CGRect slot = SGRLegacySearchTabBarSlot(dock.window);
+    if (!CGRectIsNull(slot)) dock.parkedSlot = slot;
+    CGFloat bottom = parkedBottom(dock);
+    if (returning || fabs(dock.bottomConstraint.constant-bottom) > 0.1) {
+        dock.bottomConstraint.constant = bottom;
+    }
+    // A changed horizontal slot needs a layout pass even when Y is unchanged.
+    [dock setNeedsLayout];
+    if (returning) dock.hidden = NO;
+}
+
 static void keyboardChanged(NSNotification *note) {
     NSValue *endFrame = note.userInfo[UIKeyboardFrameEndUserInfoKey];
     if ([note.name isEqualToString:UIKeyboardWillHideNotification]) {
@@ -324,7 +387,7 @@ static void keyboardChanged(NSNotification *note) {
     sg_keyboardCurve = (UIViewAnimationOptions)([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16);
     SGRLegacySearchDock *dock = sg_dock;
     UIWindow *window = dock.window;
-    if (!window || !dock.bottomConstraint || !dock.ready) return;
+    if (!window || !dock.bottomConstraint || !dock.ready || dock.tabSuspended) return;
     CGFloat overlap = keyboardOverlap(window);
     if (overlap > 1) dock.softwareKeyboardSeen = YES;
     BOOL hiding = [note.name isEqualToString:UIKeyboardWillHideNotification];
@@ -335,10 +398,11 @@ static void keyboardChanged(NSNotification *note) {
     if (dock.closeRequested || [objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue]) return;
     if (hiding && !dock.softwareKeyboardSeen && !dock.keyboardParked) return;
     CGFloat constant = -kDockGap - overlap;
-    if (park && sg_originPill == dock.fieldBacking && !CGRectIsEmpty(sg_originFrame)) {
-        CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
-        if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
-        constant = CGRectGetMaxY(sg_originFrame) - CGRectGetMaxY(safe);
+    if (park) {
+        constant = parkedBottom(dock);
+        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (overlap > 1) {
+        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (dock.floatingEntry) {
         if (park) finishFloatingEntry(dock);
@@ -362,9 +426,12 @@ static void keyboardChanged(NSNotification *note) {
 }
 
 
-BOOL SGRLegacySearchInputActive(void) { return sg_dock.ready && sg_dock.window != nil; }
+BOOL SGRLegacySearchInputActive(void) {
+    return sg_dock.ready && sg_dock.window != nil &&
+        ![objc_getAssociatedObject(sg_dock.header, &kHeaderLeaving) boolValue];
+}
 BOOL SGRLegacySearchTransitionBlocksMinimize(void) {
-    return SGRLegacySearchInputActive() || sg_originPill != nil;
+    return !sg_dock.tabSuspended && (SGRLegacySearchInputActive() || sg_originPill != nil);
 }
 
 BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill) {
@@ -388,6 +455,7 @@ static void restoreBrowsePill(BOOL animated) {
     CGRect from = presentationFrameInWindow(pill);
     CGRect to = sg_originFrame;
     NSUInteger index = sg_originIndex;
+    NSUInteger epoch = ++sg_originEpoch;
     [UIView performWithoutAnimation:^{
         [pill.layer removeAllAnimations];
         if (window && pill.superview != window) [window addSubview:pill];
@@ -395,7 +463,7 @@ static void restoreBrowsePill(BOOL animated) {
         [pill layoutIfNeeded];
     }];
     void (^restore)(void) = ^{
-        if (sg_originPill != pill) return;
+        if (sg_originPill != pill || sg_originEpoch != epoch) return;
         sg_originPill = nil;
         if (host) {
             [host insertSubview:pill atIndex:MIN(index, host.subviews.count)];
@@ -403,6 +471,7 @@ static void restoreBrowsePill(BOOL animated) {
             pill.isAccessibilityElement = YES;
             pill.userInteractionEnabled = YES;
             SGRLegacySearchPillShowsPrompt(pill, YES);
+            SGRLegacySearchPillShowsGlyph(pill, YES);
         } else {
             [pill removeFromSuperview];
         }
@@ -426,6 +495,7 @@ void SGRLegacyBeginSearchInputTransition(UIView *source) {
     UIWindow *window = source.window;
     UIView *host = source.superview;
     if (!window || !host || sg_originPill) return;
+    ++sg_originEpoch;
     sg_originWindow = window;
     sg_originPill = source;
     sg_originPending = YES;
@@ -601,9 +671,7 @@ static void undockSearch(UIViewController *header, BOOL animate);
     CGRect frame = CGRectMake(0, (self.bounds.size.height-rowHeight)/2, self.bounds.size.width, rowHeight);
     CGRect parkedFrame = CGRectZero;
     if (self.keyboardParked) {
-        if (sg_originPill == self.fieldBacking && !CGRectIsEmpty(sg_originFrame))
-            parkedFrame = [self convertRect:sg_originFrame fromView:self.window];
-        else parkedFrame = CGRectMake(60, 0, MAX(80, self.bounds.size.width - 72), kDockHeight);
+        parkedFrame = [self convertRect:parkedSlotForDock(self) fromView:self.window];
         parkedFrame.origin.y = 0;
         parkedFrame.size.height = kDockHeight;
         if (self.normalFillWidth > 80) {
@@ -717,6 +785,7 @@ static void undockSearch(UIViewController *header, BOOL animate);
 - (void)closeTapped {
     if (self.closeRequested) return;
     self.closeRequested = YES;
+    objc_setAssociatedObject(self.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *native = namedIn(self.nativeRow, @"SearchBarSearch.CancelButton");
     if ([native isKindOfClass:UIControl.class]) SGRSendSearchAction((UIControl *)native);
     // If the original action did not dismiss, make the native Cancel
@@ -752,6 +821,12 @@ static void undockSearch(UIViewController *header, BOOL animate);
 static void undockSearch(UIViewController *header, BOOL animate) {
     SGRLegacySearchDock *dock = sg_dock;
     if (!dock || (header && dock.header != header)) return;
+    BOOL leaving = [objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue];
+    if (leaving && !dock.closeRequested && (dock.keyboardParked || dock.softwareKeyboardSeen))
+        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // Switching tabs is not Cancel. Do not leave a window-level pill or a
+    // pending reverse animation over the destination tab.
+    if (leaving && !dock.closeRequested) animate = NO;
     sg_dock = nil;
     ++dock.entryEpoch;
     dock.floatingEntry = NO;
@@ -788,7 +863,6 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     if (row.superview == dock && parent) {
         for (UIView *part in dock.nativeClear.subviews) part.layer.opacity = 1;
         dock.nativeClear.accessibilityElementsHidden = NO;
-        BOOL leaving = [objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue];
         if (leaving) {
             sg_stagedRow = row;
             sg_stagedHeader = dock.header;
@@ -828,6 +902,8 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         dock = [SGRLegacySearchDock new];
         dock.header = header;
         dock.page = page;
+        BOOL resumeParked = [objc_getAssociatedObject(header, &kHeaderParkedKey) boolValue] && !sg_originPending;
+        if (resumeParked) dock.softwareKeyboardSeen = YES;
         dock.nativeRow = row;
         dock.originalAlpha = row.alpha;
         dock.originalParent = row.superview;
@@ -848,6 +924,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         dock.translatesAutoresizingMaskIntoConstraints = NO;
         UIView *pill = sg_originPending && sg_originPill.superview == window ? sg_originPill : nil;
         if (pill) sg_originPending = NO;
+        if (pill) dock.parkedSlot = sg_originFrame;
         dock.floatingEntry = pill != nil && !SGRReduceMotion();
         dock.fieldBacking = pill ?: [UIView new];
         dock.fieldBacking.userInteractionEnabled = NO;
@@ -873,8 +950,8 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         // pass, so a deferred Auto Layout pass cannot leave a zero-size dock.
         CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
         if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
-        CGFloat overlap = keyboardOverlap(window);
-        dock.softwareKeyboardSeen = overlap > 1;
+        CGFloat overlap = resumeParked ? 0 : keyboardOverlap(window);
+        dock.softwareKeyboardSeen = resumeParked || overlap > 1;
         CGFloat bottomY = CGRectGetMaxY(safe) - overlap;
         dock.frame = CGRectMake(CGRectGetMinX(safe)+kDockMargin, bottomY-kDockGap-kDockHeight, MAX(0, CGRectGetWidth(safe)-2*kDockMargin), kDockHeight);
         [window addSubview:dock];
@@ -909,8 +986,21 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
             SGLog(@"legacy search: unusable dock %@; restoring native header", NSStringFromCGRect(actual));
             return NO;
         }
+        // Measure the native row once in the normal configuration, then
+        // seed Parked before the first rendered frame on a returning tab.
+        if (resumeParked) {
+            [UIView performWithoutAnimation:^{
+                dock.keyboardParked = YES;
+                dock.bottomConstraint.constant = parkedBottom(dock);
+                dock.closeButton.userInteractionEnabled = NO;
+                dock.closeButton.accessibilityElementsHidden = YES;
+                dock.cancelBacking.alpha = dock.closeButton.alpha = 0;
+                if (text.isFirstResponder) [text resignFirstResponder];
+                [dock setNeedsLayout]; [window layoutIfNeeded]; [dock layoutIfNeeded];
+            }];
+        }
         dock.ready = YES;
-        if (hadFocus && !text.isFirstResponder) {
+        if (!resumeParked && hadFocus && !text.isFirstResponder) {
             __weak UIView *weakText = text;
             dispatch_async(dispatch_get_main_queue(), ^{ if (sg_dock == dock && weakText.window == dock.window) [weakText becomeFirstResponder]; });
         }
@@ -957,6 +1047,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         CGAffineTransform moved = CGAffineTransformTranslate(dock.filterTransform, 0, -MAX(0, dock.topRoom-8));
         if (!CGAffineTransformEqualToTransform(wrapper.transform, moved)) wrapper.transform = moved;
     }
+    if (dock.tabSuspended) return YES;
     if (dock.floatingEntry && dock.fieldBacking.superview == window) {
         if (dock.cancelBacking.superview == window) {
             if (window.subviews.lastObject != dock.cancelBacking) {

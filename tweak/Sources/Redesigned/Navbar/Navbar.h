@@ -84,6 +84,9 @@ BOOL SGRLegacyBrowseSearchIsHosted(UIView *field);
 // Browse visibility can change without changing its UIView or the selected tab.
 void SGRLegacyRefreshSearchPresentation(void);
 BOOL SGRLegacySearchInputActive(void);
+// The real trailing search slot, in the requested view coordinate space.
+CGRect SGRLegacySearchTabBarSlot(UIView *view);
+void SGRLegacyMainSearchTabBarDidLayout(BOOL selected);
 BOOL SGRLegacySearchTransitionBlocksMinimize(void);
 void SGRLegacyBeginSearchInputTransition(UIView *source);
 BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill);

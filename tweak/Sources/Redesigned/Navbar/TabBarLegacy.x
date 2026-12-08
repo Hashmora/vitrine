@@ -772,6 +772,12 @@ static UIView *activeStockSource(UIView *stockBar) {
     return nil;
 }
 
+// A window-hosted Search dock can outlive a tab selection/layout pass.
+static BOOL searchInputOwnsBar(UIView *stockBar) {
+    UIView *active = activeStockSource(stockBar);
+    return SGRLegacySearchInputActive() && (!active || isSearchSource(active));
+}
+
 // The outline and filled pictures of a tab, from Spotify's icon view, which draws only one. isActive is flipped,
 // the other state drawn and isActive put back inside one runloop turn, so nothing reaches the screen.
 // Prefer the existing offscreen Encore renderer to flipping the live icon.
@@ -2122,7 +2128,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     // One tab has nothing to shrink to: the capsule's tabs and the apart one make two at least (a folded one is
     // among the capsule's).
     UIView *browseField = sg_searchMode ? SGRLegacyBrowseSearchField() : nil;
-    BOOL inputActive = SGRLegacySearchInputActive();
+    BOOL inputActive = searchInputOwnsBar(stockBar);
     BOOL searchMode = sg_searchMode && (inputActive || (browseField && browseField.window == stockBar.window));
     BOOL enteringSearch = searchMode && !bar.searchApplied;
     BOOL leavingSearch = !searchMode && bar.searchApplied;
@@ -2445,6 +2451,19 @@ static void setMinimized(BOOL minimized, BOOL animated) {
 
 BOOL SGRLegacyTabBarSearchMode(void) { return sg_searchMode && !sg_minimized; }
 
+CGRect SGRLegacySearchTabBarSlot(UIView *view) {
+    UIView *stock = sg_stockBar;
+    UIView *host = stock ? objc_getAssociatedObject(stock, &kHostKey) : nil;
+    if (!SGRLegacyTabBarSearchMode() || !view.window || host.window != view.window ||
+        stock.hidden || stock.alpha < 0.01 || CGRectGetWidth(sg_trailFrame) < 80) return CGRectNull;
+    CGRect slot = [host convertRect:sg_trailFrame toView:view];
+    CGRect windowSlot = [view convertRect:slot toView:view.window];
+    if (CGRectGetMinY(windowSlot) < CGRectGetMidY(view.window.bounds) ||
+        CGRectGetMaxY(windowSlot) > CGRectGetMaxY(view.window.bounds) + 1) return CGRectNull;
+    return slot;
+}
+
+
 BOOL SGRLegacyTabBarMinimized(void) {
     return sg_minimized;
 }
@@ -2535,14 +2554,14 @@ static void syncBar(UIView *stockBar) {
         return;
     }
     void (^changes)(void) = ^{ syncBarCore(stockBar, NO); [host layoutIfNeeded]; };
-    BOOL wantsSearch = SGRLegacySearchInputActive() || (isSearchSource(activeStockSource(stockBar)) && SGRLegacyBrowseSearchField() != nil);
+    BOOL wantsSearch = searchInputOwnsBar(stockBar) || (isSearchSource(activeStockSource(stockBar)) && SGRLegacyBrowseSearchField() != nil);
     if (wantsSearch != sg_searchMode) animateSearchPresentation(changes);
     else SGRAnimate(SGRMotionBar, changes, nil);
 }
 
 static void syncBarExternalChange(UIView *stockBar) {
     UIView *search = searchSourceIn(tabItems(stockBar));
-    BOOL wantsSearch = SGRLegacySearchInputActive() || (search && isActive(search) && SGRLegacyBrowseSearchField() != nil);
+    BOOL wantsSearch = searchInputOwnsBar(stockBar) || (search && isActive(search) && SGRLegacyBrowseSearchField() != nil);
     if (wantsSearch != sg_searchMode && stockBar.window && UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration <= 0 && !SGRReduceMotion()) {
         animateSearchPresentation(^{ syncBarCore(stockBar, YES); });
     } else syncBarCore(stockBar, YES);
@@ -2724,7 +2743,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     // previous presentation. The live selected stock tab is authoritative.
     UIView *active = rescanSelection ? (activeStockSource(stockBar) ?: open) : open;
     UIView *browse = allSources.count >= 2 && active && active == bar.searchSource && !bar.awaitingCreateClose ? SGRLegacyBrowseSearchField() : nil;
-    BOOL inputActive = SGRLegacySearchInputActive();
+    BOOL inputActive = searchInputOwnsBar(stockBar);
     sg_searchMode = inputActive || (browse && stockBar.window && browse.window == stockBar.window && !stockBar.hidden && stockBar.alpha > 0.01);
     if (inputActive) sg_minimized = NO;
     // Glyphs of the selected and the other items are painted by paintGlyphs, from the bar's own layout.
@@ -2850,6 +2869,8 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     else if (stockBar.subviews.lastObject != host) [stockBar bringSubviewToFront:host];
     updateBottomFade(stockBar);
     makeRoom(containerOf(stockBar));
+    UIView *liveSelection = activeStockSource(stockBar);
+    SGRLegacyMainSearchTabBarDidLayout(!liveSelection || isSearchSource(liveSelection));
 }
 
 
