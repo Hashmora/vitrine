@@ -145,16 +145,22 @@ static UIScrollView *sortList(UIView *page) {
     return [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
 }
 
-// Spotify can install the list at a nonzero offset while its header settles.
-// That is its initial resting position, not a user scroll.
+// The actual fully expanded header is not always at -adjustedContentInset.top.
+// A native downward pull may move past that header position. Never learn that
+// overscroll as a new resting offset: on return it would incorrectly hide Sort.
 static char kSortRestOffsetKey, kSortHasScrolledKey;
 static CGFloat sortScroll(UIScrollView *list) {
     if (!list) return 0;
+    CGFloat nativeRest = SGRPlaylistRestingOffset(list);
+    if (isfinite(nativeRest)) return MAX(0, list.contentOffset.y - nativeRest);
+
+    // Unknown/coverless header variant: keep the original settled reference,
+    // without ratcheting it downward on every rubber-band excursion.
     CGFloat offset = MAX(0, list.contentOffset.y + list.adjustedContentInset.top);
     NSNumber *rest = objc_getAssociatedObject(list, &kSortRestOffsetKey);
     BOOL moving = list.tracking || list.dragging || list.decelerating;
     BOOL hasScrolled = [objc_getAssociatedObject(list, &kSortHasScrolledKey) boolValue];
-    if (!rest || (!hasScrolled && !moving) || offset < rest.doubleValue) {
+    if (!rest || (!hasScrolled && !moving)) {
         rest = @(offset);
         objc_setAssociatedObject(list, &kSortRestOffsetKey, rest, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }

@@ -33,6 +33,8 @@ void SGRPlaylistTakeCuration(UIView *cell);
 // and, unlike the pill, is in the header rather than in a cell the list reuses.
 void SGRPlaylistTakeSort(UIView *page, UIView *button);
 void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton);
+// Fully expanded header offset, or NAN if the native geometry is not known.
+CGFloat SGRPlaylistRestingOffset(UIScrollView *list);
 // An in-flight pull preview consumed only by the playlist's native find page.
 UIView *SGRPlaylistPendingPullPreview(UIWindow *window);
 void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview);
