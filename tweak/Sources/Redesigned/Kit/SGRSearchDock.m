@@ -233,7 +233,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     }
     if (![clear imageForState:UIControlStateNormal] || [clear imageForState:UIControlStateNormal] != _clearGlyph)
         [clear setImage:_clearGlyph forState:UIControlStateNormal];
-    UIColor *tint = [UIColor colorWithWhite:1 alpha:0.9];
+    UIColor *tint = [UIColor colorWithWhite:1 alpha:0.60];
     if (![clear.tintColor isEqual:tint]) clear.tintColor = tint;
     CGAffineTransform transform = CGAffineTransformScale(_nativeClearTransform, 1.12, 1.12);
     if (!CGAffineTransformEqualToTransform(clear.imageView.transform, transform)) clear.imageView.transform = transform;
