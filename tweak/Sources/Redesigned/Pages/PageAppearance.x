@@ -7,12 +7,137 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Pages.h"
 
+// Opt-in visual prototype: one reusable trailing pane per navigation stack. During a supported
+// transition the native page controls remain their owners; only their rendering is substituted.
+// Unsupported, not-yet-laid-out or separately spaced buttons use the existing page transition.
+static char kHeaderMorphKey, kHeaderMorphGlassKey, kHeaderMorphDimKey;
+static NSString *const kHeaderMorphOpacity = @"sgr.header.morph.opacity";
+@interface SGRHeaderMorphState : NSObject
+@property (nonatomic) CGRect frame;
+@property (nonatomic, strong) NSArray<UIView *> *originals;
+@property (nonatomic, strong) UIView *glyphs;
+@end
+@implementation SGRHeaderMorphState
+@end
+
+static SGRHeaderMorphState *headerMorphState(UIView *page, UIView *host) {
+    if (!page.window || page.window != host.window || fabs(page.bounds.size.width - host.bounds.size.width) > 2) return nil;
+    NSMutableArray<SGRMirrorButton *> *buttons = [NSMutableArray array];
+    UIView *holder = nil;
+    for (UIView *view in page.subviews) {
+        if (view.hidden || view.alpha < 0.99) continue;
+        if (SGRPinnedHeaderTrailing(view)) [buttons addObject:(SGRMirrorButton *)view];
+        if ([view.accessibilityIdentifier isEqualToString:@"Vitrine.PlaylistTrailingGroup"]) holder = view;
+    }
+    if (buttons.count < 1 || buttons.count > 2) return nil;
+    CGRect box = CGRectNull;
+    for (SGRMirrorButton *button in buttons) {
+        if (button.sharedGlass && !holder) return nil;
+        if (buttons.count > 1 && !button.sharedGlass) return nil;
+        box = CGRectUnion(box, button.frame);
+    }
+    if (fabs(box.size.height - SGRGlassCircleSize) > 1 || fabs(box.size.width - buttons.count * SGRGlassCircleSize) > 2) return nil;
+    if (buttons.firstObject.sharedGlass && (!holder || !CGRectEqualToRect(holder.frame, box))) return nil;
+    UIView *glyphs = [[UIView alloc] initWithFrame:(CGRect){CGPointZero, box.size}];
+    glyphs.userInteractionEnabled = NO;
+    for (SGRMirrorButton *button in buttons) {
+        UIImageView *glyph = SGRPinnedHeaderGlyph(button);
+        if (!glyph) return nil;
+        glyph.frame = CGRectOffset(glyph.frame, button.frame.origin.x - box.origin.x, button.frame.origin.y - box.origin.y);
+        [glyphs addSubview:glyph];
+    }
+    CGFloat inset = CGRectGetMaxX(page.bounds) - CGRectGetMaxX(box);
+    CGFloat y = [host convertPoint:CGPointMake(0, host.window.safeAreaInsets.top) fromView:host.window].y;
+    SGRHeaderMorphState *state = [SGRHeaderMorphState new];
+    state.frame = CGRectMake(CGRectGetMaxX(host.bounds) - inset - box.size.width, y, box.size.width, box.size.height);
+    state.glyphs = glyphs;
+    NSMutableArray *originals = [buttons mutableCopy];
+    if (buttons.firstObject.sharedGlass) [originals addObject:holder];
+    state.originals = originals;
+    return state;
+}
+
+@interface SGRHeaderMorphCoordinator : NSObject
+@property (nonatomic, strong) UIView *pane;
+@property (nonatomic, weak) id<UIViewControllerTransitionCoordinator> handled;
+@property (nonatomic) BOOL running;
+- (void)tryTransition:(UINavigationController *)navigation;
+@end
+@implementation SGRHeaderMorphCoordinator
+- (void)tryTransition:(UINavigationController *)navigation {
+    id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
+    if (!transition || self.running || self.handled == transition || !transition.isAnimated) return;
+    UIViewController *from = [transition viewControllerForKey:UITransitionContextFromViewControllerKey];
+    UIViewController *to = [transition viewControllerForKey:UITransitionContextToViewControllerKey];
+    if (!from || !to || from == to || to.navigationController != navigation) return;
+    UIView *host = navigation.viewIfLoaded;
+    SGRHeaderMorphState *a = headerMorphState(from.viewIfLoaded, host);
+    SGRHeaderMorphState *b = headerMorphState(to.viewIfLoaded, host);
+    if (!a || !b) return;
+    self.handled = transition;
+    self.running = YES;
+    if (!self.pane) {
+        self.pane = [UIView new];
+        self.pane.userInteractionEnabled = NO;
+        self.pane.accessibilityElementsHidden = YES;
+        self.pane.accessibilityIdentifier = @"Vitrine.ExperimentalHeaderMorph";
+    }
+    UIView *pane = self.pane;
+    pane.frame = a.frame;
+    [host addSubview:pane];
+    UIView *glass = SGRGlassFillBox(pane, &kHeaderMorphGlassKey, NO);
+    SGRDarkenGlass(glass, &kHeaderMorphDimKey, SGRGlassCircleSize / 2, SGRBarDim);
+    [pane addSubview:a.glyphs];
+    b.glyphs.frame = CGRectOffset(b.glyphs.frame, a.frame.size.width - b.frame.size.width, 0);
+    b.glyphs.alpha = 0;
+    [pane addSubview:b.glyphs];
+    NSArray<UIView *> *originals = [a.originals arrayByAddingObjectsFromArray:b.originals];
+    // Presentation-only hiding: page layout may keep writing alpha and the model must stay intact.
+    for (UIView *view in originals) {
+        CABasicAnimation *hide = [CABasicAnimation animationWithKeyPath:@"opacity"];
+        hide.fromValue = @0;
+        hide.toValue = @0;
+        hide.duration = MAX(0.01, transition.transitionDuration);
+        hide.fillMode = kCAFillModeBoth;
+        hide.removedOnCompletion = NO;
+        [view.layer addAnimation:hide forKey:kHeaderMorphOpacity];
+    }
+    void (^cleanup)(void) = ^{
+        [a.glyphs removeFromSuperview];
+        [b.glyphs removeFromSuperview];
+        [pane removeFromSuperview];
+        for (UIView *view in originals) [view.layer removeAnimationForKey:kHeaderMorphOpacity];
+        self.running = NO;
+    };
+    BOOL registered = [transition animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        pane.frame = b.frame;
+        a.glyphs.frame = CGRectOffset(a.glyphs.frame, b.frame.size.width - a.frame.size.width, 0);
+        a.glyphs.alpha = 0;
+        b.glyphs.frame = (CGRect){CGPointZero, b.frame.size};
+        b.glyphs.alpha = 1;
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) { cleanup(); }];
+    if (!registered) cleanup();
+}
+@end
+
+static void tryHeaderMorph(UINavigationController *navigation) {
+    if (!SGBelowiOS26() || !SGUseLegacyGlass() || SGRReduceMotion() ||
+        ![NSUserDefaults.standardUserDefaults boolForKey:@"VitrineExperimentalHeaderMorph"] || !navigation.transitionCoordinator) return;
+    SGRHeaderMorphCoordinator *coordinator = objc_getAssociatedObject(navigation, &kHeaderMorphKey);
+    if (!coordinator) {
+        coordinator = [SGRHeaderMorphCoordinator new];
+        objc_setAssociatedObject(navigation, &kHeaderMorphKey, coordinator, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [coordinator tryTransition:navigation];
+}
+
 static NSHashTable<UINavigationController *> *sg_stacks;
 
 static void keepStack(UINavigationController *navigation) {
     if (!sg_stacks) sg_stacks = [NSHashTable weakObjectsHashTable];
     [sg_stacks addObject:navigation];
     SGRSyncBarBlur(navigation);
+    tryHeaderMorph(navigation);
 }
 
 static void syncAllStacks(void) {
@@ -66,7 +191,7 @@ void SGRObserveBarPasses(void (^pass)(UIView *bar)) {
 
 static void barLaidOut(UIView *bar) {
     UINavigationController *navigation = SGRNavigationOf(bar);
-    if (navigation) SGRSyncBarBlur(navigation);
+    if (navigation) { SGRSyncBarBlur(navigation); tryHeaderMorph(navigation); }
     if (!SGBelowiOS26()) return;
     for (void (^pass)(UIView *) in sg_barPasses) pass(bar);
 }

@@ -70,6 +70,10 @@
 - (void)feedFrom:(UIView *)source;
 @end
 
+// Experimental navigation transition rendering; original controls retain their actions.
+BOOL SGRPinnedHeaderTrailing(UIView *view);
+UIImageView *SGRPinnedHeaderGlyph(SGRMirrorButton *button);
+
 // The ⋯ every redesigned entity page pins to its top trailing corner, level with the back button: one
 // button, one size, one place on the playlist, the album and the artist. It is added to `page` -- the
 // page's own root view, outside anything that scrolls -- so it stays where it is however far the page is

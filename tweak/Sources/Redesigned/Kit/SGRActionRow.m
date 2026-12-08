@@ -20,7 +20,7 @@ static const CGFloat kGlyphSide = 44, kCapsuleLead = 4, kCapsuleTrail = 20;
 // The mirrored glyph, the size Spotify draws one inside a 48pt round button.
 static const CGFloat kMirrorGlyph = 24;
 
-static char kCapsuleGlassKey, kMirrorGlassKey, kMirrorDimKey;
+static char kCapsuleGlassKey, kMirrorGlassKey, kMirrorDimKey, kPinnedTrailingKey;
 
 // The glyph Spotify's button draws: an image view of the button's own size that nothing hidden is in the
 // way of. `side` is the size to match, 0 for any image view that is showing.
@@ -261,6 +261,16 @@ static BOOL indicatorOn(UIView *button, BOOL *found) {
     _glyph.frame = CGRectMake(round((bounds.size.width - kMirrorGlyph) / 2), round((bounds.size.height - kMirrorGlyph) / 2),
                               kMirrorGlyph, kMirrorGlyph);
     _download.frame = _glyph.frame;
+}
+
+- (UIImageView *)sgr_transitionGlyph {
+    if (_glyph.hidden || !_glyph.image) return nil;
+    UIImageView *copy = [[UIImageView alloc] initWithImage:_glyph.image];
+    copy.tintColor = _glyph.tintColor;
+    copy.contentMode = _glyph.contentMode;
+    copy.frame = _glyph.frame;
+    copy.userInteractionEnabled = NO;
+    return copy;
 }
 
 - (void)setSharedGlass:(BOOL)sharedGlass {
@@ -565,7 +575,20 @@ static BOOL inSheet(UIView *page) {
 // it, over the screen below, until the page was gone and took it along.
 static const CGFloat kCornerGap = 8;
 
+@interface SGRMirrorButton (SGRTransitionGlyph)
+- (UIImageView *)sgr_transitionGlyph;
+@end
+
+BOOL SGRPinnedHeaderTrailing(UIView *view) {
+    return [view isKindOfClass:SGRMirrorButton.class] && [objc_getAssociatedObject(view, &kPinnedTrailingKey) boolValue];
+}
+
+UIImageView *SGRPinnedHeaderGlyph(SGRMirrorButton *button) {
+    return [button sgr_transitionGlyph];
+}
+
 static void placeInCorner(UIView *page, UIView *button, BOOL leading, NSUInteger slot) {
+    objc_setAssociatedObject(button, &kPinnedTrailingKey, @(!leading), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIWindow *window = page.window;
     UIView *space = window ?: page;
     CGFloat side = SGRGlassCircleSize;
