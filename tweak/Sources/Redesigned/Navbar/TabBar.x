@@ -853,7 +853,6 @@ static void syncBar(UIView *stockBar) {
     for (UIView *sub in stockBar.subviews) {
         if (sub == host || [sub isKindOfClass:SGRBarFade.class]) continue;
         sub.alpha = 0;
-        sub.hidden = YES;
         sub.userInteractionEnabled = NO;
     }
     stockBar.superview.layer.backgroundColor = NULL;
