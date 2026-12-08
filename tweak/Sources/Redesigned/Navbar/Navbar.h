@@ -109,9 +109,6 @@ BOOL SGRTabBarIsTransitioning(void);
 // animation, on the main queue's next turn (SGRTabBarMinimized changes then too). `animated` NO is a cut, made
 // at once.
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated);
-// Interactive pre-minimize scroll progress (0 at rest, 1 at the minimize threshold): scales the expanded
-// sandwich slightly down as the user gently scrolls down before crossing the split threshold.
-void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated);
 // The room between the minimized bar's two tabs, `height` high and centered on them, in `host`'s
 // coordinates: where the now playing card goes. CGRectNull while the bar is not minimized or not on screen.
 CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height);
