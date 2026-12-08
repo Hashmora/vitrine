@@ -118,6 +118,8 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, weak) UIScrollView *list;
 @property(nonatomic) UIEdgeInsets baseInset, appliedInset;
 @property(nonatomic) BOOL hasInset, layingOut;
+@property(nonatomic) BOOL entryPending;
+@property(nonatomic) CGRect entryOrigin;
 @property(nonatomic) CGFloat topRoom;
 @end
 
@@ -217,6 +219,32 @@ static CGFloat keyboardOverlap(UIWindow *window) {
     return MAX(0, CGRectGetMaxY(safe) - CGRectGetMinY(keyboard));
 }
 
+// Stage the Browse pill at its actual window frame until the keyboard has
+// supplied the destination. Both the vertical constraint and the field's
+// horizontal geometry then run on the SAME animation clock. Independent
+// springs make the pill reach full width while it is still at the bottom.
+static void animateDockEntry(SGRLegacySearchDock *dock, CGFloat constant,
+                             NSTimeInterval duration, UIViewAnimationOptions curve) {
+    UIWindow *window = dock.window;
+    if (!window || sg_dock != dock || !dock.entryPending) return;
+    [window layoutIfNeeded];
+    dock.entryPending = NO;
+    dock.bottomConstraint.constant = constant;
+    void (^changes)(void) = ^{
+        [window layoutIfNeeded];
+        [dock setNeedsLayout];
+        [dock layoutIfNeeded];
+        SGRLegacySearchPillShowsPrompt(dock.fieldBacking, NO);
+        dock.nativeRow.alpha = dock.cancelBacking.alpha = dock.closeButton.alpha = dock.clearButton.alpha = 1;
+    };
+    if (SGRReduceMotion() || duration <= 0) {
+        [UIView performWithoutAnimation:changes];
+        return;
+    }
+    [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState |
+        UIViewAnimationOptionAllowUserInteraction animations:changes completion:nil];
+}
+
 static void keyboardChanged(NSNotification *note) {
     NSValue *endFrame = note.userInfo[UIKeyboardFrameEndUserInfoKey];
     if ([note.name isEqualToString:UIKeyboardWillHideNotification]) {
@@ -229,12 +257,19 @@ static void keyboardChanged(NSNotification *note) {
     SGRLegacySearchDock *dock = sg_dock;
     UIWindow *window = dock.window;
     if (!window || !dock.bottomConstraint) return;
-    CGFloat constant = -kDockGap - keyboardOverlap(window);
+    CGFloat overlap = keyboardOverlap(window);
+    CGFloat constant = -kDockGap - overlap;
+    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
+    UIViewAnimationOptions curve = (UIViewAnimationOptions)([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16);
+    if (dock.entryPending) {
+        // A hardware keyboard can report zero overlap; let the bounded
+        // fallback below handle that instead of expanding on a hide event.
+        if (overlap > 0) animateDockEntry(dock, constant, duration > 0 ? duration : 0.30, curve);
+        return;
+    }
     if (fabs(dock.bottomConstraint.constant - constant) < 0.1) return;
     [window layoutIfNeeded];
     dock.bottomConstraint.constant = constant;
-    NSTimeInterval duration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
-    UIViewAnimationOptions curve = (UIViewAnimationOptions)([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16);
     [UIView animateWithDuration:duration delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         [window layoutIfNeeded];
     } completion:nil];
@@ -460,7 +495,11 @@ static void undockSearch(UIViewController *header, BOOL animate);
     CGRect f = [fill convertRect:fill.bounds toView:self];
     CGRect c = [cancel convertRect:cancel.bounds toView:self];
     CGFloat midX = MIN(CGRectGetWidth(self.bounds)-kDockHeight/2, MAX(kDockHeight/2, CGRectGetMidX(c)));
-    self.fieldBacking.frame = CGRectMake(CGRectGetMinX(f), 0, MAX(1, MIN(CGRectGetWidth(f), midX-kDockHeight/2-kDockGap-CGRectGetMinX(f))), kDockHeight);
+    CGRect targetField = CGRectMake(CGRectGetMinX(f), 0, MAX(1, MIN(CGRectGetWidth(f), midX-kDockHeight/2-kDockGap-CGRectGetMinX(f))), kDockHeight);
+    // Layout passes before the keyboard notification must not expand the
+    // borrowed Browse pill prematurely.
+    self.fieldBacking.frame = self.entryPending ? [self convertRect:self.entryOrigin fromView:self.window] : targetField;
+    if (SGRLegacySearchTransitionOwnsPill(self.fieldBacking)) [self.fieldBacking layoutIfNeeded];
     self.cancelBacking.frame = CGRectMake(midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
     if (!SGRLegacySearchTransitionOwnsPill(self.fieldBacking))
         dockMaterial(self.fieldBacking, &kDockFieldKey, &kDockFieldDim, &kDockFieldFilm);
@@ -534,6 +573,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     SGRLegacySearchDock *dock = sg_dock;
     if (!dock || (header && dock.header != header)) return;
     sg_dock = nil;
+    dock.entryPending = NO;
     UIView *row = dock.nativeRow;
     if (SGRLegacySearchTransitionOwnsPill(dock.fieldBacking)) restoreBrowsePill(animate);
     restoreDockList(dock);
@@ -664,19 +704,30 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
             dispatch_async(dispatch_get_main_queue(), ^{ if (sg_dock == dock && weakText.window == dock.window) [weakText becomeFirstResponder]; });
         }
         if (pill && !SGRReduceMotion()) {
-            CGRect target = pill.frame;
+            // Align the dock itself to the origin before starting the shared
+            // animation, so the pill has no extra independent Y transform.
+            dock.entryOrigin = origin;
+            dock.entryPending = YES;
             [UIView performWithoutAnimation:^{
-                pill.frame = [dock convertRect:origin fromView:window];
-                [pill layoutIfNeeded];
-                row.alpha = dock.cancelBacking.alpha = dock.closeButton.alpha = 0;
+                dock.bottomConstraint.constant = CGRectGetMidY(origin) + kDockHeight/2 - CGRectGetMaxY(safe);
+                [window layoutIfNeeded];
+                [dock setNeedsLayout];
+                [dock layoutIfNeeded];
+                row.alpha = dock.cancelBacking.alpha = dock.closeButton.alpha = dock.clearButton.alpha = 0;
             }];
-            [UIView animateWithDuration:0.30 delay:0 usingSpringWithDamping:0.95 initialSpringVelocity:0
-                options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-                    pill.frame = target;
-                    [pill layoutIfNeeded];
-                    SGRLegacySearchPillShowsPrompt(pill, NO);
-                    row.alpha = dock.cancelBacking.alpha = dock.closeButton.alpha = 1;
-                } completion:nil];
+            // The keyboard may already have announced its frame before the
+            // Spotify header entered the window. Otherwise wait for its
+            // notification, with a bounded fallback for hardware keyboards.
+            if (keyboardOverlap(window) > 0) {
+                animateDockEntry(dock, -kDockGap-keyboardOverlap(window), 0.30, UIViewAnimationOptionCurveEaseInOut);
+            } else {
+                __weak SGRLegacySearchDock *weakDock = dock;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    SGRLegacySearchDock *current = weakDock;
+                    if (current && sg_dock == current && current.entryPending)
+                        animateDockEntry(current, -kDockGap-keyboardOverlap(current.window), 0.30, UIViewAnimationOptionCurveEaseInOut);
+                });
+            }
         } else if (pill) SGRLegacySearchPillShowsPrompt(pill, NO);
         SGRLegacyRefreshSearchPresentation();
         SGLog(@"legacy search: native input docked, reserved header %.1f", dock.topRoom);
