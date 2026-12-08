@@ -33,7 +33,7 @@ static inline BOOL SGRIsBarAutoSplit(void) {
     return SGHidden(SGRKeyNavbarAutoSplit);
 }
 
-static char kBarKey, kApartBarKey, kHostKey, kFadeKey, kTabNameKey, kPlatterSubKey;
+static char kBarKey, kApartBarKey, kHostKey, kFadeKey, kTabNameKey, kPlatterSubKey, kPlatterTouchedKey;
 // On a UITabBarItem: the names of the Encore icons its image and selectedImage were drawn from (see fillBar).
 static char kGlyphNamesKey, kAppleIconsKey, kOwnIconKey, kModeTagKey, kActiveTintKey;
 static __weak UIView *sg_stockBar;
@@ -225,8 +225,9 @@ static UIImage *drawGlyph(UIView *live, id icon, BOOL active, BOOL minimized) {
     }
     CGSize size = live.bounds.size;
     if (size.width < 2 || size.height < 2) size = CGSizeMake(kGlyphCanvas, kGlyphCanvas);
+    BOOL compactGlyph = minimized ? SGRIsSandwichCompact() : SGRIsNavbarCompact();
     CGFloat scale = 1;
-    if ((minimized ? SGRIsSandwichCompact() : SGRIsNavbarCompact()) && size.width >= 20 && size.width <= 26) {
+    if (compactGlyph && size.width >= 20 && size.width <= 26) {
         size = CGSizeMake(kGlyphCanvas, kGlyphCanvas);
         scale = minimized ? kMinimizedGlyphScale : kGlyphScale;
     }
@@ -250,15 +251,17 @@ static UIImage *drawGlyph(UIView *live, id icon, BOOL active, BOOL minimized) {
         UIImage *image = renderScaledEncoreView(view, size, scale);
         if (image && hasInk(image)) {
             [cache setObject:image forKey:key];
-            // Pre-warm the companion compact scale at the same time so the first scroll minimize never misses cache.
-            const CGFloat scales[] = {1.0, kGlyphScale, kMinimizedGlyphScale};
-            for (size_t i = 0; i < 3; ++i) {
-                CGFloat s = scales[i];
-                if (fabs(s - scale) < 0.005) continue;
-                NSString *otherKey = [NSString stringWithFormat:@"%@ %d %@ %.2f", iconIdent, active, sizeStr, s];
-                if (![cache objectForKey:otherKey]) {
-                    UIImage *otherImg = renderScaledEncoreView(view, size, s);
-                    if (otherImg) [cache setObject:otherImg forKey:otherKey];
+            // Pre-warm companion scales only when compact glyph scaling is active.
+            if (compactGlyph || SGRIsSandwichCompact() || SGRIsNavbarCompact()) {
+                const CGFloat scales[] = {1.0, kGlyphScale, kMinimizedGlyphScale};
+                for (size_t i = 0; i < 3; ++i) {
+                    CGFloat s = scales[i];
+                    if (fabs(s - scale) < 0.005) continue;
+                    NSString *otherKey = [NSString stringWithFormat:@"%@ %d %@ %.2f", iconIdent, active, sizeStr, s];
+                    if (![cache objectForKey:otherKey]) {
+                        UIImage *otherImg = renderScaledEncoreView(view, size, s);
+                        if (otherImg) [cache setObject:otherImg forKey:otherKey];
+                    }
                 }
             }
             return image;
@@ -403,23 +406,20 @@ static UIView *platterIn(UIView *bar) {
     }
     UIView *platter = platterIn(self);
     if (platter) {
-        if (sg_minimized) {
+        BOOL compact = SGRIsSandwichCompact();
+        if (compact && sg_minimized) {
             // Both the leading and trailing minimized bars are `kApartItemWidth + 2 * kPlatterInset` (104 pt) wide,
             // and UIKit places the 62 pt platter in the top 62 pt above the bottom safe area (at x = 21, y = 0 in self).
-            // In compact mode, centering the 48 pt circle inside that 62 x 62 platter slot places it at (28, 7, 48, 48)
-            // in self; in non-compact mode, pinning the 62 pt circle at (21, 0, 62, 62) prevents UITabBarItemPositioningFill
-            // from stretching a single-item platter wider than 62 pt into the mini player slot.
-            BOOL compact = SGRIsSandwichCompact();
-            CGFloat circleSize = compact ? kCompactCircleSize : kApartItemWidth;
+            // Centering the 48 pt circle inside that 62 x 62 platter slot places it at (28, 7, 48, 48) in self.
+            CGFloat circleSize = kCompactCircleSize;
             CGFloat top = round((kApartItemWidth - circleSize) / 2.0);
             CGFloat xInSelf = kPlatterInset + top;
             CGRect circleInSelf = CGRectMake(xInSelf, top, circleSize, circleSize);
             CGRect circleFrame = platter.superview ? [self convertRect:circleInSelf toView:platter.superview] : circleInSelf;
             BOOL platterMoved = !CGRectEqualToRect(platter.frame, circleFrame);
-            if (platterMoved) {
-                platter.frame = circleFrame;
-            }
+            if (platterMoved) platter.frame = circleFrame;
             SGShapeGlass(platter, circleSize / 2.0, YES);
+            objc_setAssociatedObject(platter, &kPlatterTouchedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if (platterMoved) {
                 [platter setNeedsLayout];
                 [platter layoutIfNeeded];
@@ -441,7 +441,7 @@ static UIView *platterIn(UIView *bar) {
                     if (!CGPointEqualToPoint(v.center, c)) v.center = c;
                 }
             });
-        } else {
+        } else if (compact || objc_getAssociatedObject(platter, &kPlatterTouchedKey)) {
             CGFloat r = platter.bounds.size.height / 2.0;
             SGShapeGlass(platter, r, YES);
             for (UIView *sub in platter.subviews) {
@@ -450,6 +450,7 @@ static UIView *platterIn(UIView *bar) {
                     SGShapeGlass(sub, r, YES);
                 }
             }
+            if (!compact) objc_setAssociatedObject(platter, &kPlatterTouchedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
     self.layingOut = NO;
@@ -619,7 +620,7 @@ static SGRSystemTabBar *makeBar(UIView *stockBar) {
     if (@available(iOS 17.0, *)) bar.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassCompact;
     bar.delegate = bar;
     bar.stockBar = stockBar;
-    bar.itemPositioning = UITabBarItemPositioningFill;
+    bar.itemPositioning = SGRIsSandwichCompact() ? UITabBarItemPositioningFill : UITabBarItemPositioningAutomatic;
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:bar action:@selector(held:)];
     hold.delegate = bar;
     [bar addGestureRecognizer:hold];
@@ -693,7 +694,8 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
 
     BOOL missing = NO, apple = appleIconsOn();
     BOOL compactMode = minimized ? SGRIsSandwichCompact() : SGRIsNavbarCompact();
-    UIColor *accent = minimized ? SGRAccent() : nil;
+    BOOL compactMin = minimized && compactMode;
+    UIColor *accent = compactMin ? SGRAccent() : nil;
     for (NSUInteger i = 0; i < sources.count; i++) {
         UITabBarItem *item = bar.items[i];
         // A tab's filled glyph is not an isActive state of its icon view: Spotify gives the selected tab's view the
@@ -711,9 +713,9 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
         // it changes: Spotify's view keeps its own icon underneath.
         NSDictionary *own = !owns || owns[i] == NSNull.null ? nil : owns[i];
         NSString *ownIcon = own[SGRNavbarIcon] ? [NSString stringWithFormat:@"%@ %@", own[SGRNavbarIconSet] ?: @"", own[SGRNavbarIcon]] : @"";
-        BOOL activeMinimized = minimized && sources[i] == active;
+        BOOL activeMinimized = compactMin && sources[i] == active;
         NSString *modeTag = activeMinimized
-            ? (compactMode ? @"1-1-a" : @"0-1-a")
+            ? @"1-1-a"
             : (compactMode ? (minimized ? @"1-1" : @"1-0") : (minimized ? @"0-1" : @"0-0"));
         BOOL modeChanged = ![objc_getAssociatedObject(item, &kModeTagKey) isEqualToString:modeTag]
                         || (activeMinimized && ![objc_getAssociatedObject(item, &kActiveTintKey) isEqual:accent]);
@@ -785,12 +787,12 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
 }
 
 // The bar holding the tab Spotify paints as selected selects it, and the other one lets go. With no tab
-// painted (a tab of the mod's own, a repaint still to come) both keep what they have. When minimized,
-// selectedItem is nil so UIKit omits the dark inner selection bubble while shown remembers the active tab.
-static void selectActive(SGRSystemTabBar *bar, UIView *active, BOOL minimized) {
+// painted (a tab of the mod's own, a repaint still to come) both keep what they have. When compact and
+// minimized, selectedItem is nil so UIKit omits the dark inner selection bubble while shown remembers the active tab.
+static void selectActive(SGRSystemTabBar *bar, UIView *active, BOOL compactMin) {
     NSUInteger index = active ? [bar.sources indexOfObject:active] : NSNotFound;
     UITabBarItem *item = index == NSNotFound ? nil : bar.items[index];
-    UITabBarItem *selected = minimized ? nil : item;
+    UITabBarItem *selected = compactMin ? nil : item;
     if (active && bar.selectedItem != selected) bar.selectedItem = selected;
     if (active) bar.shown = item;
 }
@@ -922,10 +924,14 @@ static void syncBar(UIView *stockBar) {
     BOOL wasTransitioning = sg_transitioning;
     sg_transitioning = YES;
     [host layoutIfNeeded];
+    UITabBarItemPositioning wantPos = SGRIsSandwichCompact() ? UITabBarItemPositioningFill : UITabBarItemPositioningAutomatic;
+    if (bar.itemPositioning != wantPos) bar.itemPositioning = wantPos;
+    if (apartBar && apartBar.itemPositioning != wantPos) apartBar.itemPositioning = wantPos;
     BOOL missing = fillBar(bar, main, hideLabels, active, minimized);
     if (apart.count) missing |= fillBar(apartBar, apart, hideLabels, active, minimized);
-    selectActive(bar, active, minimized);
-    if (apart.count) selectActive(apartBar, active, minimized);
+    BOOL compactMin = minimized && SGRIsSandwichCompact();
+    selectActive(bar, active, compactMin);
+    if (apart.count) selectActive(apartBar, active, compactMin);
     [bar setNeedsLayout];
     [bar layoutIfNeeded];
     if (apartBar && !apartBar.hidden) {

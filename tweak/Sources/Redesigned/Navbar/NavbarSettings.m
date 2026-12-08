@@ -379,7 +379,7 @@ static UITabBar *previewBar(void) {
     bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     bar.userInteractionEnabled = NO;
     bar.tintColor = SGRAccent();
-    bar.itemPositioning = UITabBarItemPositioningFill;
+    if (SGHidden(SGRKeyNavbarCompact)) bar.itemPositioning = UITabBarItemPositioningFill;
     if (SGRLegacyTabBarOn()) {
         UITabBarAppearance *clear = [UITabBarAppearance new];
         [clear configureWithTransparentBackground];
