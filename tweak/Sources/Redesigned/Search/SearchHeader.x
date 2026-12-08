@@ -258,8 +258,10 @@ static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
     // Sample the presentation frame before changing any model geometry.
     CGRect from = presentationFrameInWindow(pill);
     UIView *close = dock.cancelBacking;
-    CGRect closeFrom = presentationFrameInWindow(close);
-    CGFloat closeAlpha = close.layer.presentationLayer ? ((CALayer *)close.layer.presentationLayer).opacity : close.alpha;
+    // On the first tick the presentation layer may still describe its
+    // former dock parent. Use the explicitly seeded window frame instead.
+    CGRect closeFrom = dock.entryEpoch ? presentationFrameInWindow(close) : close.frame;
+    CGFloat closeAlpha = dock.entryEpoch && close.layer.presentationLayer ? ((CALayer *)close.layer.presentationLayer).opacity : close.alpha;
     NSUInteger epoch = ++dock.entryEpoch;
     [UIView performWithoutAnimation:^{
         [pill.layer removeAllAnimations];

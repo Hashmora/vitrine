@@ -1816,6 +1816,8 @@ static char kSearchPillKey, kSearchPillGlassKey, kSearchPillDimKey, kSearchPillF
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitButton;
     _icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
+    _icon.accessibilityIdentifier = @"Vitrine.LegacySearchMagnifier";
+    _icon.isAccessibilityElement = NO;
     _icon.tintColor = UIColor.whiteColor;
     _icon.contentMode = UIViewContentModeScaleAspectFit;
     _icon.userInteractionEnabled = NO;

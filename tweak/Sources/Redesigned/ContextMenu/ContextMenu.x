@@ -66,7 +66,7 @@ static NSString *const kPlainRowsKey = @"spotifyglass.redesign.player.menuPlainR
 // Sleep timer's item number (9.1.78), a submenu from the start.
 static NSString *const kSleepTimerItem = @"51";
 
-static char kAnchorKey, kFrontKey, kPlacedKey, kSessionKey;
+static char kAnchorKey, kFrontKey, kPlacedKey, kSessionKey, kSpecialRowsKey;
 
 @class SGRMenuSession;
 static void pageKinds(UIView *button, SGRMenuSession *session);
@@ -295,7 +295,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 @property (nonatomic) BOOL playlistSort, libraryCreate;
 @property (nonatomic, weak) UIView *specialNativeSource;
 @property (nonatomic) BOOL moreSortResolved, moreSortVisible;
-@property (nonatomic, weak) UIView *moreSortSource;
+@property (nonatomic, strong) UIView *moreSortSource;
 @property (nonatomic, copy) NSString *moreSortTitle;
 // The mod's button over the player's ⋯ this menu was opened from, to open a fresh menu from when Spotify's sheet has gone.
 @property (nonatomic, weak) UIView *front;
@@ -784,8 +784,9 @@ static void raiseHost(UIWindow *window) {
     return YES;
 }
 - (void)completeSpecialRows {
-    if (self.kind.length) [self storeRows];
+    [self storeRows];
     if (self.direct && !self.displayed && !self.ended && !self.revealed) {
+        if (!self.anchor.window) { self.ended = YES; [self dismissAll]; return; }
         if (![self showOwnedMenu:[self ownedMenu]]) { [self reveal]; return; }
     } else [self refreshMore];
     NSArray<dispatch_block_t> *waiting = _whenRead;
@@ -1320,9 +1321,13 @@ static void rememberPage(NSString *kind) {
 // Picking one waits for the live rows and fires the row of that title (fireTitle).
 - (NSArray<UIMenuElement *> *)storedElements {
     if (!self.direct && !self.kind.length) return nil;
-    if ((self.playlistSort || self.libraryCreate) && !self.kind.length) return nil;
+    BOOL special = self.playlistSort || self.libraryCreate;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSArray<NSArray<NSDictionary *> *> *groups = [defaults arrayForKey:storedKey(self.kind)];
+    // Where a playlist URI is unavailable, still remember the actual rows
+    // on this source view for repeat openings, without borrowing another page's rows.
+    UIView *cacheOwner = self.specialNativeSource ?: self.anchor.superview;
+    NSArray<NSArray<NSDictionary *> *> *groups = special && !self.kind.length
+        ? objc_getAssociatedObject(cacheOwner, &kSpecialRowsKey) : [defaults arrayForKey:storedKey(self.kind)];
     NSString *from = self.kind;
     if (![groups isKindOfClass:NSArray.class] && self.fallbackKind.length) {
         groups = [defaults arrayForKey:storedKey(self.fallbackKind)];
@@ -1330,7 +1335,7 @@ static void rememberPage(NSString *kind) {
     }
     if (![groups isKindOfClass:NSArray.class]) return nil;
     // The quick items the stored rows' sheet had, for this menu's quick row (pageElements:).
-    if (!self.items && !sg_quickSeen[self.kind ?: @""]) {
+    if (!special && !self.items && !sg_quickSeen[self.kind ?: @""]) {
         NSArray *quick = [defaults arrayForKey:[storedKey(from) stringByAppendingString:@".quick"]];
         if ([quick isKindOfClass:NSArray.class]) {
             if (!sg_quickSeen) sg_quickSeen = [NSMutableDictionary dictionary];
@@ -1382,6 +1387,11 @@ static void rememberPage(NSString *kind) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (!groups.count) return;
     SGRContextMenuStoreGlyphs(_groups);
+    if ((self.playlistSort || self.libraryCreate) && !self.kind.length) {
+        UIView *cacheOwner = self.specialNativeSource ?: self.anchor.superview;
+        if (cacheOwner) objc_setAssociatedObject(cacheOwner, &kSpecialRowsKey, [groups copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
     // A page's quick items go with its rows, which leave them out, so a menu opened from the stored rows after a relaunch
     // has its quick row too.
     if (!self.items && !self.playlistSort && !self.libraryCreate) {
