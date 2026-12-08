@@ -31,7 +31,7 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create'), default='all')
     p.add_argument('--no-video', action='store_true')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
@@ -70,7 +70,7 @@ def main():
         geometry = {}
         ids = (LIST, 'SPTFreeTierPlaylistSearchTableView', '_contentViewContainer', 'PL.Header', SORT,
                HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
-               DROPDOWN, DURATION, 'Components.UI.ProgressBarUnitNowPlaying', 'SPTNowPlayingSliderV2',
+               DROPDOWN, 'Vitrine.Dropdown.DeferredStatus', 'Vitrine.PlaylistMenu.Sort', 'YourLibraryHeader.plus', DURATION, 'Components.UI.ProgressBarUnitNowPlaying', 'SPTNowPlayingSliderV2',
                '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage')
         for identifier in ids:
             r = req('find', id=identifier); geometry[identifier] = {'find':r}
@@ -186,15 +186,34 @@ def main():
         initial = req('state')
         if not initial.get('ok'): raise RuntimeError('SG_DRIVER unavailable')
         save(root/'meta.json', {'udid':a.udid,'port':a.port,'initial':initial, 'playlist_uri':a.playlist_uri, 'mode':'automatic; actions use SG_DRIVER; no manual gestures'})
+        def open_timed_menu(identifier, name):
+            button = wait_id(identifier)
+            before = req('log')
+            t = time.monotonic()
+            action('tap', id=identifier, index=button['index'])
+            wait_id(DROPDOWN, 5)
+            panel_time = time.monotonic()-t
+            deadline = time.monotonic()+7
+            while time.monotonic() < deadline:
+                current = req('log', since=before.get('last', 0))
+                lines = json.dumps(current, ensure_ascii=False)
+                if name in lines and not shown('Vitrine.Dropdown.DeferredStatus') and shown(DROPDOWN):
+                    save(root/'menu-timings.json', {'observedPanelSeconds':panel_time,
+                         'observedReadySeconds':time.monotonic()-t, 'driverLog':current})
+                    return
+                time.sleep(.1)
+            save(root/'menu-timings.json', {'observedPanelSeconds':panel_time,
+                 'ready':False, 'driverLog':req('log', since=before.get('last', 0))})
+            raise RuntimeError('Owned dropdown did not load live rows')
+        if a.section == 'library-create':
+            transition('library_create_owned_dropdown', lambda: open_timed_menu('YourLibraryHeader.plus', 'Library Create read '))
         if a.section == 'sort':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
                 sim('openurl', a.udid, a.playlist_uri)
             wait_id(LIST, 15); rest()
             def open_sort():
-                button = wait_id(SORT)
-                action('tap', id=SORT, index=button['index'])
-                wait_id(DROPDOWN, 5)
+                open_timed_menu(SORT, 'playlist sort read ')
             transition('sort_owned_dropdown', open_sort)
             # Keep the actual menu on screen for the captured evidence. No
             # sorting choice is made or persisted by this diagnostic.

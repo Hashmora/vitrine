@@ -1506,9 +1506,12 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
             press.accessibilityTraits |= UIAccessibilityTraitSelected;
     }
     press.accessibilityLabel = element.title;
-    if ([element isKindOfClass:UIAction.class] &&
-        [((UIAction *)element).identifier isEqualToString:@"Vitrine.Dropdown.DeferredStatus"])
-        press.accessibilityIdentifier = @"Vitrine.Dropdown.DeferredStatus";
+    if ([element isKindOfClass:UIAction.class]) {
+        NSString *identifier = ((UIAction *)element).identifier;
+        if ([identifier isEqualToString:@"Vitrine.Dropdown.DeferredStatus"] ||
+            [identifier isEqualToString:@"Vitrine.PlaylistMenu.Sort"])
+            press.accessibilityIdentifier = identifier;
+    }
     if (element.subtitle.length) press.accessibilityValue = element.subtitle;
     UIColor *foreground = (dropdownAttributes(element) & UIMenuElementAttributesDestructive)
         ? [UIColor colorWithRed:1 green:0.36 blue:0.34 alpha:enabled ? 1 : 0.38]
