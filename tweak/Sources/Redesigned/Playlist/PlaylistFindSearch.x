@@ -73,7 +73,7 @@ static void clearBackdrop(UIView *bar) {
 }
 %end
 
-static char kDockKey, kSearchLeavingKey, kNativeBarStateKey, kDockCloseRequestKey;
+static char kDockKey, kSearchLeavingKey, kNativeBarStateKey, kDockCloseRequestKey, kPullHandoffKey;
 static Class sg_playlistFindController;
 
 // Spotify resets navigation.alpha while rebuilding the bar. Keep its rendering
@@ -156,6 +156,34 @@ SGRSearchDock *SGRPlaylistSearchDock(UIViewController *controller) {
     return objc_getAssociatedObject(controller, &kDockKey);
 }
 
+// Wait until the search collection has committed its first visible layout.
+// A real empty playlist/result set is allowed to settle after a bounded wait.
+// Do not fade the backdrop while the old playlist is still the presented page.
+static void finishPullHandoff(UIViewController *controller, UIView *preview, NSUInteger attempt) {
+    if (!controller || objc_getAssociatedObject(controller, &kPullHandoffKey) != preview) return;
+    if ([objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue] || !controller.viewIfLoaded.window) {
+        objc_setAssociatedObject(controller, &kPullHandoffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGRPlaylistReleasePullBackdrop(preview, NO);
+        return;
+    }
+    UIView *page = controller.viewIfLoaded;
+    UIView *list = SGRFindByIdentifier(page, @"SPTFreeTierPlaylistSearchTableView", NULL);
+    BOOL ready = [list isKindOfClass:UICollectionView.class] && list.window == page.window &&
+        !list.hidden && list.alpha > 0.01 && CGRectGetHeight(list.bounds) > 0 &&
+        ((UICollectionView *)list).visibleCells.count > 0;
+    if (ready || attempt >= 20) {
+        objc_setAssociatedObject(controller, &kPullHandoffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGRPlaylistReleasePullBackdrop(preview, YES);
+        return;
+    }
+    __weak UIViewController *weakController = controller;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *live = weakController;
+        if (live) finishPullHandoff(live, preview, attempt+1);
+        else SGRPlaylistReleasePullBackdrop(preview, NO);
+    });
+}
+
 static void dockPlaylistField(UIViewController *controller) {
     if ([objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue]) return;
     if (SGRPlaylistSearchDock(controller)) {
@@ -179,6 +207,10 @@ static void dockPlaylistField(UIViewController *controller) {
     __weak UISearchBar *nativeBar = bar;
     UIWindow *window = field.window;
     UIView *preview = SGRPlaylistPendingPullPreview(window);
+    if (preview) {
+        SGRPlaylistHoldPullBackdrop(preview, YES);
+        objc_setAssociatedObject(controller, &kPullHandoffKey, preview, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     SGRSearchDock *dock = [SGRSearchDock showField:field close:^{
         UIViewController *page = weakController;
         // Only the explicit dock X requests our non-horizontal exit. Leave
@@ -199,8 +231,18 @@ static void dockPlaylistField(UIViewController *controller) {
         }
         UINavigationController *nav = page.navigationController;
         if (page && nav.topViewController == page) [nav popViewControllerAnimated:YES];
-    } fromPreview:preview];
-    if (!dock) return;
+    } fromPreview:preview handoff:^{
+        UIViewController *live = weakController;
+        if (live) finishPullHandoff(live, preview, 0);
+        else SGRPlaylistReleasePullBackdrop(preview, NO);
+    }];
+    if (!dock) {
+        if (preview) {
+            SGRPlaylistHoldPullBackdrop(preview, NO);
+            objc_setAssociatedObject(controller, &kPullHandoffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
     SGRPlaylistConsumePullPreview(window, preview);
     objc_setAssociatedObject(controller, &kDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     hideNativeBar(controller, navigation);
@@ -259,6 +301,11 @@ static void fadeFindPage(UIViewController *page, SGRSearchDock *dock) {
 }
 - (void)viewWillDisappear:(BOOL)animated {
     objc_setAssociatedObject(self, &kSearchLeavingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *pending = objc_getAssociatedObject(self, &kPullHandoffKey);
+    if (pending) {
+        objc_setAssociatedObject(self, &kPullHandoffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGRPlaylistReleasePullBackdrop(pending, NO);
+    }
     SGRSearchDock *dock = objc_getAssociatedObject(self, &kDockKey);
     if (dock) {
         [dock restoreFieldVertically];

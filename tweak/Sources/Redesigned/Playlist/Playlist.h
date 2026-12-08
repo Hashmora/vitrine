@@ -39,6 +39,8 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list);
 // An in-flight pull preview consumed only by the playlist's native find page.
 UIView *SGRPlaylistPendingPullPreview(UIWindow *window);
 void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview);
+void SGRPlaylistHoldPullBackdrop(UIView *preview, BOOL hold);
+void SGRPlaylistReleasePullBackdrop(UIView *preview, BOOL animated);
 void SGRPlaylistFindDidReturn(UIView *page);
 
 // The playlist page `view` is on, or nil: SPTFreeTierPlaylistEncoreHeaderViewController's own view, the one

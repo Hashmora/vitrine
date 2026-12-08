@@ -477,6 +477,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 @property(nonatomic, strong) UIVisualEffectView *backdrop;
 @property(nonatomic, strong) UIViewPropertyAnimator *backdropAnimator;
 @property(nonatomic) CGFloat blurStrength;
+@property(nonatomic) BOOL holdsBackdrop;
 - (void)prepareBackdrop;
 @end
 @implementation SGRPlaylistPullPreview
@@ -502,7 +503,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
     // The preview and its independent blur leave together on cancellation
     // or when the real dock consumes this preview.
     UIViewPropertyAnimator *animator = self.backdropAnimator;
-    if (alpha <= 0.001 && animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
+    if (!self.holdsBackdrop && alpha <= 0.001 && animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
         animator.reversed = YES;
         [animator continueAnimationWithTimingParameters:nil durationFactor:0.23];
     }
@@ -517,6 +518,29 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
     }
 }
 @end
+
+// Once the native controller is taking over, fading the preview capsule
+// must not uncover the old playlist. The search list releases the blur.
+void SGRPlaylistHoldPullBackdrop(UIView *view, BOOL hold) {
+    if ([view isKindOfClass:SGRPlaylistPullPreview.class])
+        ((SGRPlaylistPullPreview *)view).holdsBackdrop = hold;
+}
+void SGRPlaylistReleasePullBackdrop(UIView *view, BOOL animated) {
+    if (![view isKindOfClass:SGRPlaylistPullPreview.class]) { [view removeFromSuperview]; return; }
+    SGRPlaylistPullPreview *preview = (SGRPlaylistPullPreview *)view;
+    if (!preview.window || !animated || SGRReduceMotion()) { [preview removeFromSuperview]; return; }
+    preview.holdsBackdrop = NO;
+    UIViewPropertyAnimator *animator = preview.backdropAnimator;
+    if (animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
+        animator.reversed = YES;
+        [animator continueAnimationWithTimingParameters:nil durationFactor:0.22];
+    }
+    // The effect animator pauses at its endpoints. Always remove the
+    // temporary views, including on an interrupted navigation transition.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [preview removeFromSuperview];
+    });
+}
 
 // The _contentViewContainer height collapses with every scroll. Its local
 // origin (the reserved chrome), unlike its height, is invariant. The outer

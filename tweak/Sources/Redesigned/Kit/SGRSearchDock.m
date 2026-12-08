@@ -58,6 +58,11 @@ BOOL SGRSendSearchAction(UIControl *control) {
 }
 
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview {
+    return [self showField:field close:close fromPreview:preview handoff:nil];
+}
+
++ (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview
+                  handoff:(void (^)(void))handoff {
     UIWindow *window = field.window;
     UIView *parent = field.superview;
     if (!window || !parent || window.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact) return nil;
@@ -152,8 +157,14 @@ BOOL SGRSendSearchAction(UIControl *control) {
             dock.transform = CGAffineTransformIdentity;
             dock.alpha = 1;
             if (fromPull) preview.alpha = 0;
-        } completion:^(__unused BOOL finished) { if (fromPull) [preview removeFromSuperview]; }];
-    } else if (fromPull) [preview removeFromSuperview];
+        } completion:^(__unused BOOL finished) {
+            if (fromPull) { if (handoff) handoff(); else [preview removeFromSuperview]; }
+        }];
+    } else if (fromPull) {
+        preview.alpha = 0;
+        if (handoff) dispatch_async(dispatch_get_main_queue(), handoff);
+        else [preview removeFromSuperview];
+    }
     if (!dock->_closeSeparated) {
         // Use the glass group's existing 0.38s/0.8 spring. The new circle
         // starts inside the right edge, not in an already empty slot.
