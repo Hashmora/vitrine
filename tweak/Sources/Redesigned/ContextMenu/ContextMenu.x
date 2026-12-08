@@ -453,6 +453,7 @@ static void raiseHost(UIWindow *window) {
     NSString *_quickShown;
     NSTimer *_poll;
     CFTimeInterval _openedAt, _askedAt;
+    NSUInteger _sortReadAttempts;
     // The menu is asked for while the sheet's presentation is still under way, which UIKit takes only some of
     // the time; if it does not come, it is asked for again once the sheet is up.
     // Direct: Spotify's sheet asked for, and when; it did not come; the menu closed with nothing for it to do,
@@ -519,7 +520,21 @@ static void raiseHost(UIWindow *window) {
 // asked for, so the time they take is not the menu's.
 - (void)present {
     if (self.displayed || self.ended || self.revealed) return;
-    if ((self.playlistSort || [self.sheet isKindOfClass:SGRLibraryCreateSheetClass()]) && ![self readRows]) {
+    if (self.playlistSort && ![self readRows]) {
+        // The sorting picker often builds its list after presentation. Keep
+        // the native sheet hidden while it loads, never substitute fake rows.
+        if (++_sortReadAttempts <= 12 && self.presented.presentingViewController && self.anchor.window) {
+            __weak SGRMenuSession *weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [weakSelf present];
+            });
+        } else {
+            SGLog(@"system menu: playlist sort rows unavailable after %lu attempts; native fallback", (unsigned long)_sortReadAttempts);
+            [self reveal];
+        }
+        return;
+    }
+    if ([self.sheet isKindOfClass:SGRLibraryCreateSheetClass()] && ![self readRows]) {
         [self reveal];
         return;
     }
@@ -1867,6 +1882,7 @@ static SGRMenuSession *takeOver(UIViewController *presented, NSString *via) {
     if (!sg_firing && sortPickerIn(presented)) {
         UIView *button = takePlaylistSortSource();
         if (!button) return nil;
+        SGLog(@"system menu: playlist sort claimed %@ from %@", via, NSStringFromClass(button.class));
         SGRMenuSession *session = [SGRMenuSession new];
         session.playlistSort = YES;
         session.takenAt = CACurrentMediaTime();
@@ -2085,6 +2101,17 @@ static void watchPinnedMore(SGRMirrorButton *button) {
     SGRPinnedMoreHook = watchPinnedMore;
     SGRPassController(NSClassFromString(@"SPTSortingFilteringPickerViewController"), ^(UIViewController *controller) {
         SGRMenuSession *session = sessionFor(controller, NO);
+        // Some wrappers receive their picker only during layout, too late
+        // for the original presentViewController: interception. Consume a
+        // recent explicit Sort claim at the picker, just like Library Create.
+        if (!session) {
+            UIViewController *outer = outermost(controller);
+            if (!outer.presentingViewController && !outer.isBeingPresented) return;
+            if (!outer.isBeingPresented && !controller.viewIfLoaded.window) return;
+            if (!sg_playlistSortSource.window || CACurrentMediaTime() - sg_playlistSortAt > kRequestWindow) return;
+            session = takeOver(outer, @"when the sort picker appears");
+            if (session) openWhenUp(session, controller, 0);
+        }
         if (session.playlistSort && !session.revealed && !session.ended) [session hide];
     });
     SGRPassController(SGRLibraryCreateSheetClass(), ^(UIViewController *controller) {

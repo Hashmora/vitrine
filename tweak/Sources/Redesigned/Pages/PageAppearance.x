@@ -11,6 +11,7 @@
 // geometry, glyphs and actions (including Spotify's menu anchors), not the visible
 // header. Unsupported pages and open menus temporarily use their existing controls.
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
+#import "Redesigned/ContextMenu/ContextMenu.h"
 static char kHeaderMorphKey, kHostGlassKey, kHostDimKey, kHostSortMorphGlassKey;
 static NSString *const kHeaderMorphOpacity = @"sgr.header.host.opacity";
 
@@ -211,6 +212,8 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         [self clear];
         [self checkMenuLater];
     }
+    if ([source.accessibilityIdentifier isEqualToString:@"Vitrine.PlaylistSort"])
+        SGRNotePlaylistSortSource(source);
     [source sendActionsForControlEvents:UIControlEventTouchDown];
     [source sendActionsForControlEvents:UIControlEventTouchUpInside];
 }
