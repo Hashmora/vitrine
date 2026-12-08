@@ -294,6 +294,9 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 @property (nonatomic) BOOL direct;
 @property (nonatomic) BOOL playlistSort, libraryCreate;
 @property (nonatomic, weak) UIView *specialNativeSource;
+@property (nonatomic) BOOL moreSortResolved, moreSortVisible;
+@property (nonatomic, weak) UIView *moreSortSource;
+@property (nonatomic, copy) NSString *moreSortTitle;
 // The mod's button over the player's ⋯ this menu was opened from, to open a fresh menu from when Spotify's sheet has gone.
 @property (nonatomic, weak) UIView *front;
 // Spotify's ⋯ (direct), whose action brings its sheet up, and the controller Spotify presented that sheet from.
@@ -330,6 +333,8 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)pageArrived;
 - (void)hidePage;
 - (UIMenu *)ownedMenu;
+- (void)captureMoreSort;
+- (BOOL)isMoreSortTitle:(NSString *)title identifier:(NSString *)identifier;
 - (BOOL)showOwnedMenu:(UIMenu *)menu;
 - (void)showSheetIfNoMenu;
 - (void)sheetArrived;
@@ -696,7 +701,27 @@ static void raiseHost(UIWindow *window) {
 // them waited for; More's rows are, when More is opened before the sheet has them.
 // UIMenu is a data model only. Owned dropdowns resolve More from the latest
 // stored/live Spotify rows; never ask UIKit to build a deferred _UIContextMenuView.
+// Capture the model visibility before requesting the hidden native sheet.
+// That sheet may relayout the page, but must not change this open menu's rows.
+- (void)captureMoreSort {
+    if (self.moreSortResolved) return;
+    self.moreSortResolved = YES;
+    if (self.items || self.playlistSort || self.libraryCreate) return;
+    NSString *title = nil;
+    BOOL visible = NO;
+    self.moreSortSource = SGRPlaylistMoreSortSource(self.spotify ?: self.anchor.superview, &title, &visible);
+    self.moreSortTitle = title;
+    self.moreSortVisible = visible;
+}
+- (BOOL)isMoreSortTitle:(NSString *)title identifier:(NSString *)identifier {
+    if (!self.moreSortSource) return NO;
+    if ([identifier isEqualToString:@"Vitrine.PlaylistMenu.Sort"]) return YES;
+    if (self.moreSortTitle.length && [title localizedCaseInsensitiveCompare:self.moreSortTitle] == NSOrderedSame) return YES;
+    return [identifier.lowercaseString containsString:@"sort"];
+}
+
 - (UIMenu *)ownedMenu {
+    [self captureMoreSort];
     NSArray<UIMenuElement *> *rows = _groups ? [self rowElements] : (self.specialNativeSource ? nil : [self storedElements]);
     if (!rows.count) {
         UIAction *pending = [UIAction actionWithTitle:@"Loading options…" image:nil identifier:@"Vitrine.Dropdown.DeferredStatus" handler:^(UIAction *action) {}];
@@ -707,15 +732,24 @@ static void raiseHost(UIWindow *window) {
     if (!self.items) {
         NSArray<UIMenuElement *> *children = [self pageElements:rows];
         // One canonical Sort action, independent of both cached and native More rows.
-        NSString *title = nil; BOOL visible = NO;
-        UIView *source = SGRPlaylistMoreSortSource(self.spotify ?: self.anchor.superview, &title, &visible);
-        if (source && title.length && !visible) {
+        NSString *title = self.moreSortTitle;
+        if (self.moreSortSource && title.length && !self.moreSortVisible) {
             __weak SGRMenuSession *weakSelf = self;
             UIAction *sort = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"arrow.up.arrow.down"]
                 identifier:@"Vitrine.PlaylistMenu.Sort" handler:^(UIAction *picked) {
                 weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
             }];
-            children = [@[inlineGroup(@[sort])] arrayByAddingObjectsFromArray:children];
+            // Put Sort inside the first ordinary group, never in its own
+            // inline group (which adds an unwanted divider).
+            NSMutableArray<UIMenuElement *> *merged = [children mutableCopy];
+            NSUInteger position = 0;
+            if ([merged.firstObject isKindOfClass:UIMenu.class] && [((UIMenu *)merged.firstObject).identifier isEqualToString:kQuickMenu]) position = 1;
+            if (position < merged.count && [merged[position] isKindOfClass:UIMenu.class] &&
+                (((UIMenu *)merged[position]).options & UIMenuOptionsDisplayInline)) {
+                UIMenu *group = (UIMenu *)merged[position];
+                merged[position] = inlineGroup([@[sort] arrayByAddingObjectsFromArray:group.children]);
+            } else [merged insertObject:sort atIndex:position];
+            children = merged;
         }
         return [UIMenu menuWithTitle:@"" image:nil identifier:kTopMenu options:0 children:children];
     }
@@ -1212,14 +1246,11 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
 
 - (NSArray<UIMenuElement *> *)rowElements {
     NSMutableArray<UIMenuElement *> *groups = [NSMutableArray array];
-    NSString *sortTitle = nil;
-    BOOL hideSort = !self.playlistSort && !self.libraryCreate && SGRPlaylistMoreSortSource(self.spotify ?: self.anchor.superview, &sortTitle, NULL) != nil;
+    [self captureMoreSort];
     for (NSArray<SGRSheetRow *> *group in _groups) {
         NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
         for (SGRSheetRow *row in group) {
-            BOOL sortRow = [row.identifier isEqualToString:@"Vitrine.PlaylistMenu.Sort"] ||
-                (sortTitle.length && [row.title localizedCaseInsensitiveCompare:sortTitle] == NSOrderedSame);
-            if (!row.quick && !(hideSort && sortRow)) [actions addObject:[self elementFor:row]];
+            if (!row.quick && ![self isMoreSortTitle:row.title identifier:row.identifier]) [actions addObject:[self elementFor:row]];
         }
         if (actions.count) [groups addObject:inlineGroup(actions)];
     }
@@ -1277,16 +1308,14 @@ static void rememberPage(NSString *kind) {
     }
     __weak SGRMenuSession *weakSelf = self;
     NSMutableArray<UIMenuElement *> *elements = [NSMutableArray array];
-    NSString *sortTitle = nil;
-    BOOL hideSort = !self.playlistSort && !self.libraryCreate && SGRPlaylistMoreSortSource(self.spotify ?: self.anchor.superview, &sortTitle, NULL) != nil;
+    [self captureMoreSort];
     for (NSArray<NSDictionary *> *group in groups) {
         if (![group isKindOfClass:NSArray.class]) continue;
         NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
         for (NSDictionary *row in group) {
             NSString *title = [row isKindOfClass:NSDictionary.class] ? row[@"title"] : nil;
             if (![title isKindOfClass:NSString.class]) continue;
-            if (hideSort && ([row[@"identifier"] isEqual:@"Vitrine.PlaylistMenu.Sort"] ||
-                (sortTitle.length && [title localizedCaseInsensitiveCompare:sortTitle] == NSOrderedSame))) continue;
+            if ([self isMoreSortTitle:title identifier:row[@"identifier"]]) continue;
             UIImage *image = SGRContextMenuStoredGlyph(title, row);
             UIAction *action = [UIAction actionWithTitle:title image:image identifier:nil handler:^(UIAction *picked) {
                 weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
@@ -1629,9 +1658,8 @@ static void rememberPage(NSString *kind) {
     _waiting = NO;
     if (!self.playlistSort && !self.libraryCreate) {
         UIView *more = self.spotify ?: self.anchor.superview;
-        NSString *sortTitle = nil;
-        UIView *sort = SGRPlaylistMoreSortSource(more, &sortTitle, NULL);
-        if (sort && sortTitle.length && [title localizedCaseInsensitiveCompare:sortTitle] == NSOrderedSame) {
+        UIView *sort = self.moreSortSource;
+        if (sort && !self.moreSortVisible && [self isMoreSortTitle:title identifier:nil]) {
             UIViewController *presented = self.presented;
             void (^openSort)(void) = ^{
                 if (!SGROpenLegacyPlaylistSort(more, sort)) {

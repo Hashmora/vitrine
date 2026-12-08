@@ -144,7 +144,11 @@ static BOOL separateSortVisible(UIView *page) {
 }
 UIView *SGRPlaylistMoreSortSource(UIView *more, NSString **title, BOOL *visible) {
     UIView *page = more.superview;
-    if (!page || objc_getAssociatedObject(page, &kPinnedMoreForSortKey) != more) return nil;
+    if (!page || objc_getAssociatedObject(page, &kPinnedMoreForSortKey) != more) {
+        page = SGRPlaylistPageOf(more);
+        SGRMirrorButton *pinnedMore = objc_getAssociatedObject(page, &kPinnedMoreForSortKey);
+        if (!pinnedMore || (more != pinnedMore && more != pinnedMore.source && ![more isDescendantOfView:pinnedMore])) return nil;
+    }
     SGRMirrorButton *sort = objc_getAssociatedObject(page, &kPinnedSortKey);
     UIView *native = sort.source ?: objc_getAssociatedObject(page, &kSortKey);
     if (title) *title = pillWord(native) ?: sort.accessibilityLabel;
