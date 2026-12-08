@@ -480,18 +480,32 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 @property(nonatomic, strong) UIView *preview;
 @property(nonatomic, strong) UIImageView *icon;
 @property(nonatomic, strong) UILabel *label;
-@property(nonatomic) CGFloat progress, startTranslation;
+@property(nonatomic) CGFloat progress, startTranslation, restOffsetY;
 @property(nonatomic) BOOL armed, clamping;
 - (void)panChanged:(UIPanGestureRecognizer *)pan;
 - (void)limitOverscroll:(UIScrollView *)list;
 @end
 
 @implementation SGRPlaylistFindPull
+// The native top inset can include a second, expanded-header allowance.
+// A freshly opened playlist rests at -contentHeight, not necessarily at
+// -adjustedContentInset.top. In the runtime trace those differed by 126pt
+// (64pt in Liked Songs). Do not require that extra pull before arming.
+- (CGFloat)restingOffsetForList:(UIScrollView *)list {
+    CGFloat inset = list.adjustedContentInset.top;
+    UIView *page = SGRPlaylistPageOf(list);
+    UIView *header = SGRFindByIdentifier(page, @"PL.Header", NULL);
+    UIView *content = SGRFindByIdentifier(header, @"_contentViewContainer", NULL);
+    CGFloat height = content.bounds.size.height;
+    if (height > 1 && height <= inset && inset - height <= 200) return -height;
+    return -inset;
+}
+
 - (BOOL)canArm:(UIPanGestureRecognizer *)pan {
     UIScrollView *list = self.list;
     CGPoint velocity = [pan velocityInView:list];
     CGPoint translation = [pan translationInView:list.window ?: list];
-    CGFloat top = list.contentOffset.y + list.adjustedContentInset.top;
+    CGFloat top = list.contentOffset.y - [self restingOffsetForList:list];
     BOOL downward = velocity.y > fabs(velocity.x) || translation.y > fabs(translation.x);
     return list.window && self.field.window == list.window && !self.field.isFirstResponder &&
            list.scrollEnabled && downward && top <= 2;
@@ -499,13 +513,23 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 
 - (void)limitOverscroll:(UIScrollView *)list {
     if (!self.armed || self.clamping || list != self.list || !list.dragging) return;
-    CGFloat top = list.contentOffset.y + list.adjustedContentInset.top;
+    CGFloat top = list.contentOffset.y - self.restOffsetY;
     if (top >= -kFindHeroStretch) return;
     self.clamping = YES;
     CGPoint offset = list.contentOffset;
-    offset.y = -list.adjustedContentInset.top - kFindHeroStretch;
+    offset.y = self.restOffsetY - kFindHeroStretch;
     [list setContentOffset:offset animated:NO];
     self.clamping = NO;
+}
+
+// Only undo the displacement owned by this pull. If the gesture reversed
+// into a normal upward scroll, leave the user's new position alone.
+- (void)restorePullRest {
+    UIScrollView *list = self.list;
+    if (!list.window || list.contentOffset.y >= self.restOffsetY - 0.5) return;
+    CGPoint offset = list.contentOffset;
+    offset.y = self.restOffsetY;
+    [list setContentOffset:offset animated:NO];
 }
 
 - (void)removePreviewAnimated:(BOOL)animated committed:(BOOL)committed {
@@ -578,13 +602,15 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
     CGFloat translation = [pan translationInView:self.list.window ?: self.list].y;
     if (pan.state == UIGestureRecognizerStateBegan) {
         self.armed = [self canArm:pan];
+        if (self.armed) self.restOffsetY = [self restingOffsetForList:self.list];
         self.startTranslation = 0;
     }
     if (pan.state == UIGestureRecognizerStateChanged && !self.armed && [self canArm:pan]) {
         self.armed = YES;
         // A drag that began further down the list only counts after reaching
         // its top. A recognizer that starts at the top counts from frame one.
-        CGFloat top = self.list.contentOffset.y + self.list.adjustedContentInset.top;
+        self.restOffsetY = [self restingOffsetForList:self.list];
+        CGFloat top = self.list.contentOffset.y - self.restOffsetY;
         self.startTranslation = MAX(0, translation - MAX(0, -top) - 4);
     }
     CGFloat progress = self.armed ? MAX(0, MIN(1, (translation - self.startTranslation) / kFindPullDistance)) : 0;
@@ -598,8 +624,9 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
             break;
         case UIGestureRecognizerStateEnded: {
             BOOL commit = self.armed && progress >= 1 && self.field.window && self.field.window == self.list.window;
-            if (self.armed) [self limitOverscroll:self.list];
+            BOOL wasArmed = self.armed;
             self.armed = NO;
+            if (wasArmed) [self restorePullRest];
             if (commit) {
                 [self showProgress:1];
                 UIView *preview = self.preview;
@@ -621,10 +648,13 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
             break;
         }
         case UIGestureRecognizerStateCancelled:
-        case UIGestureRecognizerStateFailed:
+        case UIGestureRecognizerStateFailed: {
+            BOOL wasArmed = self.armed;
             self.armed = NO;
+            if (wasArmed) [self restorePullRest];
             [self removePreviewAnimated:YES committed:NO];
             break;
+        }
         default: break;
     }
 }
