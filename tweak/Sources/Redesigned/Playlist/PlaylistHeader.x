@@ -477,20 +477,43 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 // A pending preview owns it until the dock takes over or the pull cancels.
 @interface SGRPlaylistPullPreview : UIView
 @property(nonatomic, strong) UIVisualEffectView *backdrop;
+@property(nonatomic, strong) UIViewPropertyAnimator *backdropAnimator;
 @property(nonatomic) CGFloat blurStrength;
+- (void)prepareBackdrop;
 @end
 @implementation SGRPlaylistPullPreview
+- (void)prepareBackdrop {
+    UIVisualEffectView *blur = self.backdrop;
+    if (!blur) return;
+    // Animate the effect itself; changing a visual effect view's alpha
+    // is not a reliable way of controlling backdrop blur on UIKit.
+    self.backdropAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:1 curve:UIViewAnimationCurveLinear animations:^{
+        blur.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
+    }];
+    self.backdropAnimator.pausesOnCompletion = YES;
+    [self.backdropAnimator startAnimation];
+    [self.backdropAnimator pauseAnimation];
+    self.backdropAnimator.fractionComplete = 0;
+}
 - (void)setBlurStrength:(CGFloat)strength {
     _blurStrength = strength;
-    self.backdrop.alpha = strength * self.alpha;
+    self.backdropAnimator.fractionComplete = strength;
 }
 - (void)setAlpha:(CGFloat)alpha {
     [super setAlpha:alpha];
-    self.backdrop.alpha = self.blurStrength * alpha;
+    // The preview and its independent blur leave together on cancellation
+    // or when the real dock consumes this preview.
+    UIViewPropertyAnimator *animator = self.backdropAnimator;
+    if (alpha <= 0.001 && animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
+        animator.reversed = YES;
+        [animator continueAnimationWithTimingParameters:nil durationFactor:0.23];
+    }
 }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window) {
+        if (self.backdropAnimator.state == UIViewAnimatingStateActive) [self.backdropAnimator stopAnimation:YES];
+        self.backdropAnimator = nil;
         [self.backdrop removeFromSuperview];
         self.backdrop = nil;
     }
@@ -606,13 +629,12 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
         preview.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
         preview.frame = CGRectMake(CGRectGetMidX(safe) - smallWidth / 2, bottom - height, smallWidth, height);
         preview.alpha = 0;
-        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark]];
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:nil];
         blur.frame = window.bounds;
         blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         blur.userInteractionEnabled = NO;
         blur.accessibilityElementsHidden = YES;
         blur.accessibilityIdentifier = @"Vitrine.PlaylistFindPullBlur";
-        blur.alpha = 0;
         preview.backdrop = blur;
         [window addSubview:blur];
         self.preview = preview;
@@ -629,6 +651,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
         self.label.alpha = 0;
         [preview addSubview:self.label];
         [window addSubview:preview];
+        [preview prepareBackdrop];
         UIView *glass = SGRGlassFillBox(preview, &kPullGlassKey, YES);
         SGRDarkenGlass(glass, &kPullDimKey, height / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
     }

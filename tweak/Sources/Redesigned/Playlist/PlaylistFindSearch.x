@@ -73,7 +73,8 @@ static void clearBackdrop(UIView *bar) {
 }
 %end
 
-static char kDockKey, kSearchLeavingKey, kNativeBarStateKey;
+static char kDockKey, kSearchLeavingKey, kNativeBarStateKey, kDockCloseRequestKey;
+static Class sg_playlistFindController;
 
 // Spotify resets navigation.alpha while rebuilding the bar. Keep its rendering
 // and hit targets suppressed for exactly the lifetime of the relocated field,
@@ -179,6 +180,16 @@ static void dockPlaylistField(UIViewController *controller) {
     UIWindow *window = field.window;
     UIView *preview = SGRPlaylistPendingPullPreview(window);
     SGRSearchDock *dock = [SGRSearchDock showField:field close:^{
+        UIViewController *page = weakController;
+        // Only the explicit dock X requests our non-horizontal exit. Leave
+        // interactive back and native navigation on the stock path.
+        if (page) {
+            objc_setAssociatedObject(page, &kDockCloseRequestKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController *live = weakController;
+                if (live) objc_setAssociatedObject(live, &kDockCloseRequestKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            });
+        }
         UIBarButtonItem *item = nativeCancel;
         if (item.action && [UIApplication.sharedApplication sendAction:item.action to:item.target from:item forEvent:nil]) return;
         UISearchBar *searchBar = nativeBar;
@@ -186,7 +197,6 @@ static void dockPlaylistField(UIViewController *controller) {
             [searchBar.delegate searchBarCancelButtonClicked:searchBar];
             return;
         }
-        UIViewController *page = weakController;
         UINavigationController *nav = page.navigationController;
         if (page && nav.topViewController == page) [nav popViewControllerAnimated:YES];
     } fromPreview:preview];
@@ -196,6 +206,42 @@ static void dockPlaylistField(UIViewController *controller) {
     hideNativeBar(controller, navigation);
     [controller.viewIfLoaded setNeedsLayout];
 }
+
+// The pull preview already owns the visible transition. A second native
+// horizontal push is redundant and moves the playlist sideways beneath it.
+// On explicit X, fade the departing list while the dock travels vertically.
+static void fadeFindPage(UIViewController *page, SGRSearchDock *dock) {
+    UIWindow *window = dock.window;
+    UIView *view = page.viewIfLoaded;
+    if (!window || view.window != window || SGRReduceMotion()) return;
+    UIView *snapshot = [view snapshotViewAfterScreenUpdates:NO];
+    if (!snapshot) return;
+    snapshot.frame = [view convertRect:view.bounds toView:window];
+    snapshot.userInteractionEnabled = NO;
+    snapshot.accessibilityElementsHidden = YES;
+    [window insertSubview:snapshot belowSubview:dock];
+    [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut |
+        UIViewAnimationOptionAllowUserInteraction animations:^{ snapshot.alpha = 0; }
+        completion:^(__unused BOOL finished) { [snapshot removeFromSuperview]; }];
+}
+
+%group SGRPlaylistFindNavigation
+%hook SPNavigationController
+- (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
+    UINavigationController *nav = (UINavigationController *)self;
+    BOOL own = sg_playlistFindController && [controller isKindOfClass:sg_playlistFindController] &&
+        SGRPlaylistPendingPullPreview(nav.viewIfLoaded.window) != nil;
+    %orig(controller, own ? NO : animated);
+}
+- (UIViewController *)popViewControllerAnimated:(BOOL)animated {
+    UIViewController *top = ((UINavigationController *)self).topViewController;
+    SGRSearchDock *dock = sg_playlistFindController && [top isKindOfClass:sg_playlistFindController] ? SGRPlaylistSearchDock(top) : nil;
+    BOOL own = dock.window && [objc_getAssociatedObject(top, &kDockCloseRequestKey) boolValue];
+    if (own) fadeFindPage(top, dock);
+    return %orig(own ? NO : animated);
+}
+%end
+%end
 
 %group SGRPlaylistFindDock
 %hook _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController
@@ -235,6 +281,8 @@ static void dockPlaylistField(UIViewController *controller) {
     %init;
     Class search = SGRSwiftClass(@"ListUXPlatform_FreeTierPlaylistImpl", @"FTPSearchViewController");
     if (search) {
+        sg_playlistFindController = search;
+        if (NSClassFromString(@"SPNavigationController")) { %init(SGRPlaylistFindNavigation); }
         %init(SGRPlaylistFindDock, _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController = search);
         SGRObserveBarPasses(^(UIView *view) {
             if (![view isKindOfClass:UINavigationBar.class]) return;
