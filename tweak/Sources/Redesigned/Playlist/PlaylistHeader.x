@@ -40,7 +40,7 @@ static const CGFloat kDissolve = 0.46, kTopScrim = 140, kTopScrimAlpha = 0.28;
 // the hero from; and an artwork view narrower than this is a placeholder glyph rather than the cover.
 static const CGFloat kMinHero = 120, kMinCover = 80;
 // Pull-to-find has its own feedback; the artwork should not be its progress indicator.
-static const CGFloat kFindPullDistance = 42, kFindHeroStretch = 6;
+static const CGFloat kFindPullDistance = 42;
 static char kFindPullKey;
 
 static char kCoverKey, kMetaKey, kPlayKey, kLayoutKey, kToolbarKey, kScrimKey, kBarScrimKey;
@@ -231,7 +231,7 @@ static void applyHero(UIView *layout, UIView *cover, UIView *plane, UIView *bloc
     // On past the block's top by `reach`, so the title sits on the bottom of the dissolve the way the Music app
     // sets it on the picture. `reach` comes from the block at rest (applyHeader).
     BOOL hasFindPull = SGBelowiOS26() && objc_getAssociatedObject(SGRPlaylistPageOf(layout), &kFindPullKey) != nil;
-    CGFloat visualStretch = hasFindPull ? MIN(stretch, kFindHeroStretch) : stretch;
+    CGFloat visualStretch = hasFindPull ? 0 : stretch;
     CGFloat bottom = MAX(kMinHero, round(height + reach)) + visualStretch;
     // A flexible height would let Spotify's next plane resize bypass the cap.
     hero.autoresizingMask = hasFindPull ? UIViewAutoresizingNone : UIViewAutoresizingFlexibleHeight;
@@ -484,52 +484,64 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 @property(nonatomic) BOOL armed, clamping;
 - (void)panChanged:(UIPanGestureRecognizer *)pan;
 - (void)limitOverscroll:(UIScrollView *)list;
+- (CGFloat)restingOffsetForList:(UIScrollView *)list;
+- (void)restorePullRest;
 @end
 
 @implementation SGRPlaylistFindPull
-// The native top inset can include a second, expanded-header allowance.
-// A freshly opened playlist rests at -contentHeight, not necessarily at
-// -adjustedContentInset.top. In the runtime trace those differed by 126pt
-// (64pt in Liked Songs). Do not require that extra pull before arming.
+// The _contentViewContainer height collapses with every scroll. Its local
+// origin (the reserved chrome), unlike its height, is invariant. The outer
+// PL.Header retains the full header height. Recover the native resting
+// position without ever using the current collapsed/stretched content height.
 - (CGFloat)restingOffsetForList:(UIScrollView *)list {
-    CGFloat inset = list.adjustedContentInset.top;
     UIView *page = SGRPlaylistPageOf(list);
     UIView *header = SGRFindByIdentifier(page, @"PL.Header", NULL);
     UIView *content = SGRFindByIdentifier(header, @"_contentViewContainer", NULL);
-    CGFloat height = content.bounds.size.height;
-    if (height > 1 && height <= inset && inset - height <= 200) return -height;
-    return -inset;
+    if (!header || !content || ![content.superview.accessibilityIdentifier isEqualToString:@"_headerContentContainer"])
+        return NAN;
+    CGFloat full = CGRectGetHeight(header.bounds);
+    CGFloat reserved = CGRectGetMinY(content.frame);
+    CGFloat inset = list.adjustedContentInset.top;
+    if (!isfinite(full) || !isfinite(reserved) || full <= reserved || reserved < 0 ||
+        fabs(full - inset) > 2 || reserved > 200) return NAN;
+    return reserved - full;
 }
 
 - (BOOL)canArm:(UIPanGestureRecognizer *)pan {
     UIScrollView *list = self.list;
     CGPoint velocity = [pan velocityInView:list];
     CGPoint translation = [pan translationInView:list.window ?: list];
-    CGFloat top = list.contentOffset.y - [self restingOffsetForList:list];
+    CGFloat rest = [self restingOffsetForList:list];
     BOOL downward = velocity.y > fabs(velocity.x) || translation.y > fabs(translation.x);
-    return list.window && self.field.window == list.window && !self.field.isFirstResponder &&
-           list.scrollEnabled && downward && top <= 2;
+    return isfinite(rest) && list.window && self.field.window == list.window && !self.field.isFirstResponder &&
+           list.scrollEnabled && downward && list.contentOffset.y <= rest + 2;
 }
 
+// Keep the native header at its original expanded geometry. This is a
+// one-sided clamp; ordinary scrolling, including returning to the top,
+// remains native. Never rewrite contentInset or use the preview as layout.
 - (void)limitOverscroll:(UIScrollView *)list {
-    if (!self.armed || self.clamping || list != self.list || !list.dragging) return;
-    CGFloat top = list.contentOffset.y - self.restOffsetY;
-    if (top >= -kFindHeroStretch) return;
+    if (self.clamping || list != self.list || !list.window || self.field.window != list.window) return;
+    if (!self.armed && !list.tracking && !list.dragging && !list.decelerating) return;
+    CGFloat rest = self.armed ? self.restOffsetY : [self restingOffsetForList:list];
+    if (!isfinite(rest) || list.contentOffset.y >= rest - 0.1) return;
     self.clamping = YES;
     CGPoint offset = list.contentOffset;
-    offset.y = self.restOffsetY - kFindHeroStretch;
+    offset.y = rest;
     [list setContentOffset:offset animated:NO];
     self.clamping = NO;
 }
 
-// Only undo the displacement owned by this pull. If the gesture reversed
-// into a normal upward scroll, leave the user's new position alone.
+// Never leave the header below its native resting position. Do not rewind a
+// normal scroll when a gesture reverses or finishes above that boundary.
 - (void)restorePullRest {
     UIScrollView *list = self.list;
-    if (!list.window || list.contentOffset.y >= self.restOffsetY - 0.5) return;
+    if (!list.window || !isfinite(self.restOffsetY) || list.contentOffset.y >= self.restOffsetY - 0.1) return;
+    self.clamping = YES;
     CGPoint offset = list.contentOffset;
     offset.y = self.restOffsetY;
     [list setContentOffset:offset animated:NO];
+    self.clamping = NO;
 }
 
 - (void)removePreviewAnimated:(BOOL)animated committed:(BOOL)committed {
@@ -610,8 +622,13 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
         // A drag that began further down the list only counts after reaching
         // its top. A recognizer that starts at the top counts from frame one.
         self.restOffsetY = [self restingOffsetForList:self.list];
-        CGFloat top = self.list.contentOffset.y - self.restOffsetY;
-        self.startTranslation = MAX(0, translation - MAX(0, -top) - 4);
+        // The scroll to the top is not the pull. Count only translation
+        // after crossing the resting boundary.
+        self.startTranslation = translation;
+    }
+    if (self.armed && self.list.contentOffset.y > self.restOffsetY + 2) {
+        self.armed = NO;
+        [self removePreviewAnimated:YES committed:NO];
     }
     CGFloat progress = self.armed ? MAX(0, MIN(1, (translation - self.startTranslation) / kFindPullDistance)) : 0;
     switch (pan.state) {
@@ -686,6 +703,13 @@ static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
     }
     pull.field = (UITextField *)field;
     pull.accessory = accessory;
+    if (!isfinite([pull restingOffsetForList:pull.list])) return NO;
+    // On return from the native find controller, Spotify may still carry an
+    // overscrolled offset. Correct only the portion outside the native rest.
+    if (!pull.armed && !pull.list.tracking && !pull.list.dragging && !pull.list.decelerating) {
+        pull.restOffsetY = [pull restingOffsetForList:pull.list];
+        [pull restorePullRest];
+    }
     return YES;
 }
 static void glassUp(UIView *box, const void *key) {
