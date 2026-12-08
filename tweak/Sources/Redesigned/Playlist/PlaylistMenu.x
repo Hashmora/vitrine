@@ -145,8 +145,23 @@ static UIScrollView *sortList(UIView *page) {
     return [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
 }
 
+// Spotify can install the list at a nonzero offset while its header settles.
+// That is its initial resting position, not a user scroll.
+static char kSortRestOffsetKey, kSortHasScrolledKey;
 static CGFloat sortScroll(UIScrollView *list) {
-    return list ? MAX(0, list.contentOffset.y + list.adjustedContentInset.top) : 0;
+    if (!list) return 0;
+    CGFloat offset = list.contentOffset.y + list.adjustedContentInset.top;
+    NSNumber *rest = objc_getAssociatedObject(list, &kSortRestOffsetKey);
+    BOOL moving = list.tracking || list.dragging || list.decelerating;
+    BOOL hasScrolled = [objc_getAssociatedObject(list, &kSortHasScrolledKey) boolValue];
+    if (!rest || (!hasScrolled && !moving) || offset < rest.doubleValue) {
+        rest = @(offset);
+        objc_setAssociatedObject(list, &kSortRestOffsetKey, rest, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat distance = MAX(0, offset - rest.doubleValue);
+    if (moving && distance > 2 && !hasScrolled)
+        objc_setAssociatedObject(list, &kSortHasScrolledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return distance;
 }
 
 static void sortVisibility(SGRMirrorButton *button, CGFloat alpha, BOOL animated) {
@@ -253,7 +268,7 @@ void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton
     objc_setAssociatedObject(page, &kPinnedSortSlotKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(page, &kPinnedMoreForSortKey, moreButton, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *toolbar = objc_getAssociatedObject(page, &kToolbarKey);
-    UIView *button = headerButton ?: objc_getAssociatedObject(toolbar, &kCurationSortKey);
+    UIView *button = headerButton ?: objc_getAssociatedObject(page, &kSortKey) ?: objc_getAssociatedObject(toolbar, &kCurationSortKey);
     if (button || objc_getAssociatedObject(page, &kPinnedSortKey)) placeSort(page, (SGRMirrorButton *)moreButton, button);
 }
 
