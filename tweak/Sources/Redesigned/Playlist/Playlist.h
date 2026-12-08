@@ -40,6 +40,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview);
 // The playlist page `view` is on, or nil: SPTFreeTierPlaylistEncoreHeaderViewController's own view, the one
 // the tree names PL.Header, for anything under the header, and FTPViewController's view for the list.
 UIViewController *SGRPlaylistHeaderOf(UIView *view);
+BOOL SGRPlaylistIsLikedSongs(UIViewController *headerVC);
 // The page `view` is on -- FTPViewController's own view, the one the field and the pinned ⋯ belong to --
 // or nil when it is on no playlist page.
 UIView *SGRPlaylistPageOf(UIView *view);

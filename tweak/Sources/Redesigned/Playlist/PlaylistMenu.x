@@ -161,7 +161,8 @@ static void layoutSort(UIView *page, SGRMirrorButton *pinned, SGRMirrorButton *m
     if (!pinned || SGRGlassGroupMenuOpen(more) || SGRGlassGroupMenuOpen(pinned)) return;
     BOOL hasMore = more && !more.hidden && more.superview == page;
     UIView *holder = objc_getAssociatedObject(page, &kPinnedGroupHolderKey);
-    BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden;
+    UIView *header = SGRFindByIdentifier(page, @"PL.Header", NULL);
+    BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden && !SGRPlaylistIsLikedSongs(SGRPlaylistHeaderOf(header));
     if (!grouped) {
         pinned.sharedGlass = NO;
         more.sharedGlass = NO;

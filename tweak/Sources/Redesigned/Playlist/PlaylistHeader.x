@@ -490,7 +490,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 - (BOOL)canArm:(UIPanGestureRecognizer *)pan {
     UIScrollView *list = self.list;
     CGPoint velocity = [pan velocityInView:list];
-    CGPoint translation = [pan translationInView:list];
+    CGPoint translation = [pan translationInView:list.window ?: list];
     CGFloat top = list.contentOffset.y + list.adjustedContentInset.top;
     BOOL downward = velocity.y > fabs(velocity.x) || translation.y > fabs(translation.x);
     return list.window && self.field.window == list.window && !self.field.isFirstResponder &&
@@ -575,7 +575,7 @@ void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
 
 - (void)panChanged:(UIPanGestureRecognizer *)pan {
     if (pan != self.list.panGestureRecognizer) return;
-    CGFloat translation = [pan translationInView:self.list].y;
+    CGFloat translation = [pan translationInView:self.list.window ?: self.list].y;
     if (pan.state == UIGestureRecognizerStateBegan) {
         self.armed = [self canArm:pan];
         self.startTranslation = 0;
