@@ -37,9 +37,12 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview', 'library-search', 'shared-header'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview', 'library-search', 'shared-header', 'shared-header-coverage'), default='all')
     p.add_argument('--library-tab-title', default='Your Library', help='Localized library tab title for the library-search check.')
     p.add_argument('--library-playlists-title', default='Playlists', help='Localized Library Playlists filter for shared-header capture.')
+    p.add_argument('--home-tab-title', default='Home')
+    p.add_argument('--search-tab-title', default='Search')
+    p.add_argument('--folder-row-id', default='Folder.Row.Library')
     p.add_argument('--no-video', action='store_true')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
@@ -83,7 +86,7 @@ def main():
         (folder/'tree.txt').write_text(req('tree'))
         geometry = {}
         ids = (LIST, 'SPTFreeTierPlaylistSearchTableView', '_contentViewContainer', 'PL.Header', SORT,
-               HOST, TRAILING_GLASS, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, LOCAL_BACK, LOCAL_TEXT, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
+               HOST, TRAILING_GLASS, 'Vitrine.SharedNavigationOutgoing', 'Vitrine.HomeFilter', 'YourLibraryFolderHeader.back', 'YourLibraryFolderHeader.contextMenu', 'now-playing-minimize-button', 'mobile-nowplaying-close-button', 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, LOCAL_BACK, LOCAL_TEXT, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
                DROPDOWN, 'Vitrine.Dropdown.DeferredStatus', 'Vitrine.PlaylistMenu.Sort', 'YourLibraryHeader.plus', DURATION, 'Components.UI.ProgressBarUnitNowPlaying', 'SPTNowPlayingSliderV2',
                '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage',
                'Vitrine.LegacyBrowseSearchPill', 'Vitrine.LegacySearchInputDock',
@@ -548,13 +551,10 @@ def main():
                 slots = [v for v in slots if v.get('shown') and v.get('enabled')]
                 return {'pane':pane['frame'], 'identity':address.group(0), 'slots':slots}
             def sample_motion(name):
-                samples = []
-                until = time.monotonic()+.85
-                while time.monotonic()<until:
-                    pview = shown(TRAILING_GLASS)
-                    if pview: samples.append({'t':stamp(), 'frame':pview['frame']})
-                    time.sleep(.025)
-                save(root/(name+'-frames.json'), samples)
+                # Record the compositor without /find traversals on the app's
+                # main thread. The old 30 Hz polling could itself cause hitches.
+                time.sleep(.85)
+                save(root/(name+'-frames.json'), {'mode':'video-only', 'after':header_state()})
             def playlist_rows():
                 rows = req('find', id='Playlist.Row.Library').get('views', [])
                 return [v for v in rows if v.get('shown') and v['frame'][1]>120 and v['frame'][1]+v['frame'][3]<650]
@@ -595,6 +595,53 @@ def main():
                 raise RuntimeError('Back did not restore Library geometry')
             a_right = sum(initial_header['pane'][::2]); b_right = sum(playlist_header['pane'][::2])
             if abs(a_right-b_right)>3: raise RuntimeError(f'Trailing anchor moved: {a_right} -> {b_right}')
+        if a.section == 'shared-header-coverage':
+            results = {}
+            def hosted_slot(identifiers, seconds=8):
+                end = time.monotonic()+seconds
+                while time.monotonic()<end:
+                    slots = req('find', **{'class':'SGRHeaderHostSlot'}).get('views', [])
+                    for v in slots:
+                        if v.get('shown') and v.get('enabled') and v.get('id') in identifiers:
+                            return v
+                    time.sleep(.2)
+                raise RuntimeError(f'No hosted slot for {identifiers}')
+            def record(name, run, check):
+                transition(name, run)
+                try:
+                    results[name] = {'status':'passed', 'slot':check()}
+                except RuntimeError as err:
+                    results[name] = {'status':'failed','error':str(err)}
+                save(root/'shared-header-coverage.json', results)
+            record('header_home', lambda:action('tab', title=a.home_tab_title),
+                   lambda:hosted_slot(('Vitrine.HomeFilter',)))
+            record('header_search', lambda:action('tab', title=a.search_tab_title),
+                   lambda:hosted_slot(('Components.UI.SideDrawerButton',)))
+            record('header_library', lambda:action('tab', title=a.library_tab_title),
+                   lambda:hosted_slot(('YourLibraryHeader.search',)))
+            folder = shown(a.folder_row_id)
+            if not folder:
+                rows = req('find', label='. Folder', contains=1).get('views', [])
+                folder = next((v for v in rows if v.get('shown') and v.get('id')), None)
+            if folder:
+                def open_folder():
+                    x,y,w,h = folder['frame']
+                    action('tap', at=f'{round(x+w/2)},{round(y+h/2)}')
+                record('header_folder', open_folder, lambda:hosted_slot(('YourLibraryFolderHeader.back',)))
+                if results['header_folder']['status']=='passed':
+                    back = results['header_folder']['slot']
+                    record('header_folder_back', lambda:action('tap', **{'class':'SGRHeaderHostSlot','index':back['index']}),
+                           lambda:hosted_slot(('YourLibraryHeader.search',)))
+            else:
+                results['header_folder'] = {'status':'skipped','reason':'No visible folder row in the current Library'}
+            record('header_player', lambda:action('player.open'),
+                   lambda:hosted_slot(('now-playing-minimize-button','mobile-nowplaying-close-button')))
+            if results['header_player']['status']=='passed':
+                record('header_player_back', lambda:action('player.close'),
+                       lambda:hosted_slot(('YourLibraryHeader.search',)))
+            save(root/'shared-header-coverage.json', results)
+            if any(v['status']=='failed' for v in results.values()):
+                raise RuntimeError('One or more toolbar coverage checks failed; see shared-header-coverage.json')
         if a.section == 'sort-more':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
