@@ -160,9 +160,11 @@ static void watchLiveLyrics(void) {
         watcher = [SGRLiveLyricsWatcher new];
         watcher.track = liveLyricsTrack();
         SGAddPlayerStateObserver(watcher);
-        offers = [NSNotificationCenter.defaultCenter addObserverForName:SGLyricsOffersDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            if ([note.object isEqual:liveLyricsTrack()])
-                [NSNotificationCenter.defaultCenter postNotificationName:kLiveLyricsRowsChanged object:nil];
+        offers = [NSNotificationCenter.defaultCenter addObserverForName:SGLyricsOffersDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if ([note.object isEqual:liveLyricsTrack()])
+                    [NSNotificationCenter.defaultCenter postNotificationName:kLiveLyricsRowsChanged object:nil];
+            });
         }];
         (void)offers;
     });
