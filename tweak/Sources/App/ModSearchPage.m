@@ -288,7 +288,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 }
 
 - (void)dealloc {
-    [_pullBlurAnimator stopAnimation:YES];
+    if (_pullBlurAnimator.state == UIViewAnimatingStateActive) [_pullBlurAnimator stopAnimation:YES];
     [_pullHint removeFromSuperview];
     [_pullBlur removeFromSuperview];
     [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -596,7 +596,10 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     UITableView *table = self.tableView;
     _baseSearchTop = table.contentInset.top;
     _baseIndicatorTop = table.verticalScrollIndicatorInsets.top;
-    [self showBottomSearch];
+    // A pull has a live window preview. Let UIKit finish its current
+    // shouldBeginEditing call before the dock reparents/activates the field.
+    BOOL deferredPull = _pullHint != nil && [self usesBottomSearch];
+    if (!deferredPull) [self showBottomSearch];
     table.tableHeaderView = nil;
     _searchHeader.backgroundColor = _searchDock ? UIColor.clearColor : UIColor.blackColor;
     if (!_searchDock) [table addSubview:_searchHeader];
@@ -605,6 +608,18 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     [self showSearchHistory];
     [self.tableView setContentOffset:CGPointMake(0, -self.tableView.adjustedContentInset.top) animated:NO];
     [self.tableView layoutIfNeeded];
+    if (deferredPull) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGModSearchPage *page = weakSelf;
+            if (!page || !page->_filtering || !page->_searchHeader.field.isFirstResponder) {
+                [page discardPullAnimated:YES]; return;
+            }
+            [page showBottomSearch];
+            if (page->_searchDock) [page->_searchHeader removeFromSuperview];
+            [page updateSettingsInsets];
+        });
+    }
     return YES;
 }
 
