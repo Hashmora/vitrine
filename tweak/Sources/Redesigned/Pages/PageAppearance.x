@@ -421,7 +421,7 @@ static __weak SGRHeaderMorphCoordinator *sg_lastNavigationHeader;
         if (page != view && ![page isDescendantOfView:view]) continue;
         CGFloat area = page.bounds.size.width * page.bounds.size.height;
         BOOL explicit = objc_getAssociatedObject(page, &kHeaderControlsKey) != nil;
-        if (best && (bestExplicit && !explicit || bestExplicit == explicit && area < bestArea)) continue;
+        if (best && ((bestExplicit && !explicit) || (bestExplicit == explicit && area < bestArea))) continue;
         SGRHeaderHostState *candidate = headerHostState(page, root);
         if (candidate) { best = candidate; bestArea = area; bestExplicit = explicit; }
     }
