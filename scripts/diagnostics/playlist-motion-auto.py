@@ -376,7 +376,12 @@ def main():
             def close_main():
                 frame = wait_id(close)['frame']
                 action('tap', at=f'{round(frame[0]+frame[2]/2)},{round(frame[1]+frame[3]/2)}')
-                wait_gone(dock); wait_id(browse)
+                wait_gone(dock); restored = wait_id(browse)['frame']
+                time.sleep(.45)
+                restored = wait_id(browse)['frame']
+                if any(abs(start[i]-restored[i])>4 for i in range(4)):
+                    raise RuntimeError(f'Cancel did not restore expanded Browse: {start} -> {restored}')
+                save(root/'main-search-close-geometry.json', {'initial':start,'restored':restored})
             transition('main_search_close_tap', close_main)
         if a.section == 'sort-more':
             if a.playlist_uri:

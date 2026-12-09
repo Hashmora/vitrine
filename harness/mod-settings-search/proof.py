@@ -115,7 +115,7 @@ else:
     focus_search()
 wait_id(CLOSE)
 time.sleep(0.25)
-check("focus shows empty search instead of root settings", not any(v.get("shown") for v in
+check("focus shows history instead of root settings", not any(v.get("shown") for v in
       phone("find", "--text", "Redesigned UI")["views"]))
 phone("type", "zzqqzzqqnoresult")
 phone("wait", "--text", "No settings found", "--timeout", "5")
@@ -124,8 +124,10 @@ phone("tap", "--id", CLOSE)
 wait_id(FIELD, gone=True)
 check("close restores root", bool(shown(LIST)) and not shown(FIELD))
 pull(190)
-prior = phone("pref", "--key", "spotifyglass.speed.remember")["now"]
 focus_search()
+phone("wait", "--text", "zzqqzzqqnoresult", "--timeout", "5")
+check("last query appears on entry to focus", True)
+prior = phone("pref", "--key", "spotifyglass.speed.remember")["now"]
 phone("type", "remember speed pitch")
 phone("wait", "--text", "Remember Speed & Pitch", "--timeout", "5")
 check("multiword nested setting match", True)
