@@ -1261,14 +1261,9 @@ static SGRPlatterHandoff *sg_handoff;
 
 static UIView *anyPlatterIn(UIView *bar) {
     if (!bar) return nil;
-    __block UIView *platter = nil;
-    SGForEachView(bar, ^(UIView *v) {
-        if (!platter) {
-            const char *name = class_getName(v.class);
-            if (strstr(name, "PlatterView")) platter = v;
-        }
+    return SGFirstView(bar, ^BOOL(UIView *v) {
+        return SGClassNamed(v.class, @"PlatterView");
     });
-    return platter;
 }
 
 @implementation SGRPlatterHandoff
@@ -1296,12 +1291,12 @@ static UIView *anyPlatterIn(UIView *bar) {
         self.targetButton = found;
         self.targetLitButton = foundLit;
     }
-    [self tick];
     self.link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
     if (@available(iOS 15.0, *)) {
         self.link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
     }
     [self.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    [self tick];
 }
 
 - (void)tick {
