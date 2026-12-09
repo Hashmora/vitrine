@@ -34,6 +34,7 @@
 #import "AudioEffectsApply.h"
 #import "AudioEffectsPresets.h"
 #import "SGDSPEngine.h"
+#import "SGDSPEffects.h"
 
 // A burst of changes to a setting is gathered this long before it applies.
 static const double kApplyAfter = 0.03;
@@ -53,6 +54,7 @@ static NSArray<NSString *> *effectSwitches(void) {
 typedef enum { SGOutputUnseen, SGOutputPCM, SGOutputUnsupported } SGOutputState;
 
 static _Atomic(SGDSPEngine *) sg_engine;       // made once on the queue, never freed
+static double sg_reverbTailSeconds;            // config queue only
 static atomic_bool sg_running;                 // the switch on and the engine set up for the output
 static atomic_int sg_outputState;
 static BOOL sg_reachable;                      // Shared/Player reaches Spotify's output
@@ -121,22 +123,22 @@ static BOOL laidOut(const AudioBufferList *data, UInt32 frames, UInt32 channels,
 // The buffer through the engine in place, whatever its format: the buffers themselves as the engine's lanes
 // when they are float, one per channel (the hardware's usual), otherwise read into the scratch lanes and
 // written back. The first two channels are the engine's; a mono output is fed to both and gets their mean.
-static void processBuffer(SGDSPEngine *engine, AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data) {
+static BOOL processBuffer(SGDSPEngine *engine, AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data, BOOL tail, BOOL *wetOut) {
     uint64_t layout = atomic_load_explicit(&sg_layout, memory_order_relaxed);
     UInt32 formatFlags = (UInt32)layout, channels = (UInt32)(layout >> 32) & 0xffff, bytes = (UInt32)(layout >> 48);
     BOOL isFloat = (formatFlags & kAudioFormatFlagIsFloat) != 0;
     BOOL split = (formatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
     UInt32 fraction = (formatFlags & kLinearPCMFormatFlagsSampleFractionMask) >> kLinearPCMFormatFlagsSampleFractionShift;
-    if ((bytes != 2 && bytes != 4) || channels < 1) return;
+    if ((bytes != 2 && bytes != 4) || channels < 1) return NO;
     // Buffers not laid out as the format says are left alone rather than read as noise: the format read at
     // the start can be a moment old.
     if (!laidOut(data, frames, channels, bytes, split)) {
         atomic_fetch_add_explicit(&sg_skipped, 1, memory_order_relaxed);
-        return;
+        return NO;
     }
     // A silent buffer's contents are not promised; the engine gets zeros, and its tail replaces them.
     BOOL silent = (*flags & kAudioUnitRenderAction_OutputIsSilence) != 0;
-    BOOL loud = NO;
+    BOOL loud = NO, wet = NO;
 
     if (split && isFloat && bytes == 4 && channels >= 2) {
         float *left = data->mBuffers[0].mData, *right = data->mBuffers[1].mData;
@@ -146,6 +148,7 @@ static void processBuffer(SGDSPEngine *engine, AudioUnitRenderActionFlags *flags
         }
         SGDSPEngineProcess(engine, left, right, frames);
         loud = !silent || anySound(left, frames) || anySound(right, frames);
+        if (tail) for (UInt32 i = 0; i < frames && !wet; i++) wet = fabsf(left[i]) > 1e-4f || fabsf(right[i]) > 1e-4f;
     } else {
         for (UInt32 done = 0; done < frames;) {
             UInt32 count = MIN(frames - done, (UInt32)kScratchFrames);
@@ -158,6 +161,7 @@ static void processBuffer(SGDSPEngine *engine, AudioUnitRenderActionFlags *flags
             }
             SGDSPEngineProcess(engine, sg_left, sg_right, count);
             loud = loud || !silent || anySound(sg_left, count) || anySound(sg_right, count);
+            if (tail) for (UInt32 i = 0; i < count && !wet; i++) wet = fabsf(sg_left[i]) > 1e-4f || fabsf(sg_right[i]) > 1e-4f;
             void *firstOut = data->mBuffers[0].mData, *secondOut = split && channels > 1 ? data->mBuffers[1].mData : firstOut;
             for (UInt32 i = 0; i < count; i++) {
                 UInt32 at = (done + i) * stride;
@@ -172,6 +176,8 @@ static void processBuffer(SGDSPEngine *engine, AudioUnitRenderActionFlags *flags
         }
     }
     if (loud) *flags &= ~kAudioUnitRenderAction_OutputIsSilence;
+    *wetOut = wet;
+    return YES;
 }
 
 #pragma mark - the output's sound, read (AudioEffects.h)
@@ -213,7 +219,12 @@ static OSStatus rendered(void *refCon, AudioUnitRenderActionFlags *flags, const 
     if (atomic_load_explicit(&sg_running, memory_order_acquire)) {
         SGDSPEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
         // A new rate is being set up on the queue: until then the sound passes as it is.
-        if (engine && SGDSPEngineSampleRate(engine) == loadDouble(&sg_rateBits)) processBuffer(engine, flags, frames, data);
+        if (engine && SGDSPEngineSampleRate(engine) == loadDouble(&sg_rateBits)) {
+            BOOL tail = SGPlayerOutputTailActive((AudioUnit)refCon);
+            BOOL wet = NO;
+            if (processBuffer(engine, flags, frames, data, tail, &wet) && tail)
+                SGPlayerNoteOutputTailRender((AudioUnit)refCon, frames, wet);
+        }
     }
     SGAudioOutputReader reader = atomic_load_explicit(&sg_reader, memory_order_acquire);
     if (reader) readOut(reader, *flags, frames, data);
@@ -267,6 +278,7 @@ static BOOL readFormat(AudioUnit unit) {
     if (!takes) {
         atomic_store(&sg_layout, 0);
         atomic_store(&sg_outputState, SGOutputUnsupported);
+        SGPlayerSetOutputTailDuration(0);
         return NO;
     }
     storeDouble(&sg_rateBits, format.mSampleRate);
@@ -429,7 +441,11 @@ static void applyEffect(SGDSPEngine *engine, NSString *effect) {
         what = [NSString stringWithFormat:@"Liveprog %@%@%@", onOff(on), on ? @", " : @"", on ? [NSString stringWithFormat:@"%@ compiled in %.0f ms",
                 path.lastPathComponent, (CFAbsoluteTimeGetCurrent() - start) * 1000] : @""];
     } else if ([effect isEqualToString:SGKeyDSPReverb]) {
-        SGDSPEngineSetReverb(engine, on, (int)SGDSPNumber(SGKeyDSPReverbPreset), (float)SGDSPNumber(SGKeyDSPReverbAmount));
+        int preset = (int)SGDSPNumber(SGKeyDSPReverbPreset);
+        float amount = (float)SGDSPNumber(SGKeyDSPReverbAmount);
+        BOOL ready = SGDSPEngineSetReverb(engine, on, preset, amount);
+        sg_reverbTailSeconds = ready && amount > 0 ? SGDSPReverbTailSeconds(preset) : 0;
+        SGPlayerSetOutputTailDuration(SGDSPSwitch(SGKeyDSP) ? sg_reverbTailSeconds : 0);
         what = [NSString stringWithFormat:@"reverb %@, %@", onOff(on), choice(SGDSPReverbPresetNames(), SGKeyDSPReverbPreset)];
     } else if ([effect isEqualToString:SGKeyDSPStereoWide]) {
         double level = SGDSPNumber(SGKeyDSPStereoWideLevel);
@@ -512,6 +528,7 @@ static void setTending(BOOL on) {
 // it was, and the notify let in or kept out. Answers whether every effect was set.
 static BOOL applyMaster(void) {
     if (!SGDSPSwitch(SGKeyDSP)) {
+        SGPlayerSetOutputTailDuration(0);
         setTending(NO);
         if (atomic_exchange(&sg_running, false)) SGLog(@"dsp: off, Spotify's sound passes as it is");
         return NO;
@@ -551,6 +568,7 @@ static BOOL applyMaster(void) {
         atomic_store_explicit(&sg_running, true, memory_order_release);
         SGLog(@"dsp: on");
     }
+    SGPlayerSetOutputTailDuration(sg_reverbTailSeconds);
     setTending(YES);
     return everything;
 }
@@ -625,7 +643,12 @@ static void followRoute(void) {
     // Posted on the audio session's thread: handed to main without waiting, so it cannot deadlock against main.
     [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) {
+        SGPlayerCancelOutputTail();
         dispatch_async(dispatch_get_main_queue(), ^{ followRoute(); });
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil
+                                                usingBlock:^(NSNotification *note) {
+        SGPlayerCancelOutputTail();
     }];
     dispatch_async(dispatch_get_main_queue(), ^{
         followRoute();
