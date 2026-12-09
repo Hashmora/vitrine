@@ -627,7 +627,9 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
 - (void)showProgress:(CGFloat)progress {
     UIWindow *window = self.field.window;
     if (!window || window != self.list.window) { [self removePreviewAnimated:NO committed:NO]; return; }
-    if (progress <= 0.001) { [self removePreviewAnimated:YES committed:NO]; return; }
+    // Keep one hint for the entire drag, even if it retreats through zero.
+    // Its effect animator must stay paused/scrubbable until actual release.
+    if (progress <= 0.001 && !self.preview) return;
     CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
     CGFloat height = 48, bottom = CGRectGetMaxY(safe) - 8;
     CGFloat smallWidth = MIN(82, CGRectGetWidth(safe) - 16);
@@ -671,7 +673,7 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
     // The gesture controls only the hint/backdrop before the threshold.
     // Crossing it starts a single independent spring from the centre;
     // holding or moving farther must not continuously resize the capsule.
-    self.preview.alpha = MIN(1, progress * 8);
+    self.preview.alpha = MAX(0.0011, SGRSearchPullHintAlpha(progress));
     self.preview.blurStrength = full ? 1 : MIN(0.85, progress);
     if (full == self.expanded && !created) return;
     self.expanded = full;

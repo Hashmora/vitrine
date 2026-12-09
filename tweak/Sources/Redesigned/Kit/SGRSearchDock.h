@@ -1,5 +1,12 @@
 #import <UIKit/UIKit.h>
 
+// A reversible hint across both pull-to-search entry points. The old 8x
+// ramp reached full opacity after only five points of additional travel.
+static inline CGFloat SGRSearchPullHintAlpha(CGFloat progress) {
+    CGFloat t = MIN(1, MAX(0, progress / 0.65));
+    return t*t*(3-2*t);
+}
+
 @interface SGRSearchDock : UIView
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close;
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview;
