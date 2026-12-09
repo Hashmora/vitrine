@@ -17,6 +17,9 @@ void SGRStyleSearchPullHint(UIView *hint, const void *paneKey, const void *dimKe
 // Persistent local results pages share the tab bar search parking geometry.
 - (void)enablePlaylistKeyboardParkingForPage:(UIView *)page;
 - (void)enableSettingsKeyboardParkingForPage:(UIView *)page restoring:(BOOL)restoring;
+- (void)enableLibraryKeyboardParkingForPage:(UIView *)page restoring:(BOOL)restoring;
+// Local result pages can update their native viewport when the dock moves.
+@property(nonatomic, copy) void (^geometryChanged)(void);
 @property(nonatomic, readonly, getter=isKeyboardParked) BOOL keyboardParked;
 - (void)restoreField;
 - (void)restoreFieldVertically;

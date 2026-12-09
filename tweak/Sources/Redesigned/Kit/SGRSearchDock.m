@@ -10,6 +10,7 @@ static CFTimeInterval sg_keyboardBegan;
 static NSTimeInterval sg_keyboardDuration;
 static UIViewAnimationOptions sg_keyboardCurve;
 static __weak SGRSearchDock *sg_visibleDock;
+static __weak SGRSearchDock *sg_libraryDock;
 
 static CGFloat keyboardOverlap(UIWindow *window) {
     CGRect keyboard = [window convertRect:sg_keyboardFrame fromCoordinateSpace:window.screen.coordinateSpace];
@@ -40,8 +41,7 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 - (void)searchTextChanged:(UITextField *)field;
 @end
 
-BOOL SGRPlaylistSearchTabBarActive(void) {
-    SGRSearchDock *dock = sg_visibleDock;
+static BOOL dockPageVisible(SGRSearchDock *dock) {
     if (!dock.playlistKeyboardParking || !dock.window || dock.playlistPage.window != dock.window) return NO;
     for (UIView *v = dock.playlistPage; v; v = v.superview) {
         if (v.hidden || v.alpha < 0.01) return NO;
@@ -49,8 +49,30 @@ BOOL SGRPlaylistSearchTabBarActive(void) {
     return YES;
 }
 
+BOOL SGRPlaylistSearchTabBarActive(void) {
+    // Library's search is a UIView inside the library controller, rather
+    // than a separately pushed controller. A retained, hidden tab must not
+    // leave its window-level dock visible over another page.
+    SGRSearchDock *library = sg_libraryDock;
+    BOOL libraryVisible = dockPageVisible(library);
+    SGRSearchDock *dock = sg_visibleDock;
+    if (!dockPageVisible(dock) && libraryVisible) {
+        sg_visibleDock = library;
+        dock = library;
+    }
+    if (library) {
+        BOOL hidden = !libraryVisible || dock != library;
+        if (library.hidden != hidden) library.hidden = hidden;
+    }
+    return dockPageVisible(dock);
+}
+
 void SGRPlaylistSearchTabBarDidLayout(void) {
-    if (SGRPlaylistSearchTabBarActive()) [sg_visibleDock reconcilePlaylistTabBarSlot];
+    if (!SGRPlaylistSearchTabBarActive()) return;
+    SGRSearchDock *dock = sg_visibleDock;
+    if (dock == sg_libraryDock && !dock.keyboardParked && keyboardOverlap(dock.window) <= 1 && dock.softwareKeyboardSeen)
+        [dock moveKeyboardTo:-kGap overlap:0 duration:0 curve:UIViewAnimationOptionCurveEaseInOut];
+    [dock reconcilePlaylistTabBarSlot];
 }
 
 BOOL SGRSendSearchAction(UIControl *control) {
@@ -267,6 +289,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     stylePane(_capsule, &kFieldPane, &kFieldDim);
     stylePane(_close, &kClosePane, &kCloseDim);
     [self refreshNativeClear];
+    if (self.geometryChanged) self.geometryChanged();
 }
 
 - (void)liftPullTo:(CGFloat)constant duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve {
@@ -313,6 +336,11 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 }
 
 - (void)enableSettingsKeyboardParkingForPage:(UIView *)page restoring:(BOOL)restoring {
+    [self enableKeyboardParkingForPage:page preserveInputIdentifier:YES parkWithoutKeyboard:restoring];
+}
+
+- (void)enableLibraryKeyboardParkingForPage:(UIView *)page restoring:(BOOL)restoring {
+    sg_libraryDock = self;
     [self enableKeyboardParkingForPage:page preserveInputIdentifier:YES parkWithoutKeyboard:restoring];
 }
 
@@ -496,6 +524,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     _field = nil;
     BOOL wasPlaylist = self.playlistKeyboardParking;
     self.playlistKeyboardParking = NO;
+    self.geometryChanged = nil;
+    if (sg_libraryDock == self) sg_libraryDock = nil;
     if (sg_visibleDock == self) sg_visibleDock = nil;
     if (wasPlaylist) {
         SGRSetTabBarMinimized(NO, NO);
@@ -544,7 +574,7 @@ static void updateKeyboard(NSNotification *note) {
     sg_keyboardCurve = [note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
     SGRSearchDock *dock = sg_visibleDock;
     UIWindow *window = dock.window;
-    if (!window) return;
+    if (!window || (dock == sg_libraryDock && !dockPageVisible(dock))) return;
     CGFloat overlap = keyboardOverlap(window);
     CGFloat constant = -kGap - overlap;
     [dock moveKeyboardTo:constant overlap:overlap duration:sg_keyboardDuration curve:sg_keyboardCurve];

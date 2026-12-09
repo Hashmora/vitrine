@@ -24,6 +24,59 @@
 #import "Library.h"
 
 static char kFieldKey, kCancelKey, kCancelButtonKey, kFieldGlassKey, kCancelGlassKey, kSearchDockKey;
+static char kDockRestoringKey, kDockCloseRequestKey, kSearchListKey, kListBaseBottomKey, kListAppliedBottomKey;
+static char kListBaseIndicatorKey, kListAppliedIndicatorKey;
+
+// Keep Spotify's own top/side insets and keyboard handling. Add only the
+// clearance that is still missing at the bottom of the actual result list.
+static void restoreSearchList(UIScrollView *list) {
+    if (![list isKindOfClass:UIScrollView.class]) return;
+    NSNumber *applied = objc_getAssociatedObject(list, &kListAppliedBottomKey);
+    NSNumber *base = objc_getAssociatedObject(list, &kListBaseBottomKey);
+    UIEdgeInsets inset = list.contentInset;
+    if (applied && base && fabs(inset.bottom-applied.doubleValue) < 0.5) {
+        inset.bottom = base.doubleValue; list.contentInset = inset;
+    }
+    applied = objc_getAssociatedObject(list, &kListAppliedIndicatorKey);
+    base = objc_getAssociatedObject(list, &kListBaseIndicatorKey);
+    inset = list.verticalScrollIndicatorInsets;
+    if (applied && base && fabs(inset.bottom-applied.doubleValue) < 0.5) {
+        inset.bottom = base.doubleValue; list.verticalScrollIndicatorInsets = inset;
+    }
+    objc_setAssociatedObject(list, &kListAppliedBottomKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(list, &kListBaseBottomKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(list, &kListAppliedIndicatorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(list, &kListBaseIndicatorKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void reconcileSearchList(UIView *page, SGRSearchDock *dock) {
+    if (!page.window || dock.window != page.window || dock.hidden) return;
+    UIView *candidate = SGRFindByIdentifier(page, SGRLibraryListIdentifier, &kSearchListKey);
+    if (![candidate isKindOfClass:UIScrollView.class]) return;
+    UIScrollView *list = (UIScrollView *)candidate;
+    UIEdgeInsets inset = list.contentInset;
+    NSNumber *applied = objc_getAssociatedObject(list, &kListAppliedBottomKey);
+    NSNumber *base = objc_getAssociatedObject(list, &kListBaseBottomKey);
+    if (!base || !applied || fabs(inset.bottom-applied.doubleValue) >= 0.5) {
+        base = @(inset.bottom);
+        objc_setAssociatedObject(list, &kListBaseBottomKey, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat automatic = MAX(0, list.adjustedContentInset.bottom-inset.bottom);
+    CGFloat clearance = MAX(0, [dock bottomClearanceForView:list]-automatic);
+    CGFloat bottom = MAX(base.doubleValue, clearance);
+    objc_setAssociatedObject(list, &kListAppliedBottomKey, @(bottom), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (fabs(inset.bottom-bottom) >= 0.5) { inset.bottom = bottom; list.contentInset = inset; }
+    inset = list.verticalScrollIndicatorInsets;
+    applied = objc_getAssociatedObject(list, &kListAppliedIndicatorKey);
+    base = objc_getAssociatedObject(list, &kListBaseIndicatorKey);
+    if (!base || !applied || fabs(inset.bottom-applied.doubleValue) >= 0.5) {
+        base = @(inset.bottom);
+        objc_setAssociatedObject(list, &kListBaseIndicatorKey, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    bottom = MAX(base.doubleValue, clearance);
+    objc_setAssociatedObject(list, &kListAppliedIndicatorKey, @(bottom), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (fabs(inset.bottom-bottom) >= 0.5) { inset.bottom = bottom; list.verticalScrollIndicatorInsets = inset; }
+}
 
 // Room Cancel's capsule takes beside its label on each side, and its height (the field's). The capsule keeps kEdgeInset
 // from the screen's edge (the header's own inset) and kFieldGap from the field, so it narrows and slides in before it
@@ -87,9 +140,28 @@ static BOOL dockLibraryField(UIView *page, UIView *header, UIView *field, UIView
     UIView *button = SGRFindByIdentifier(cancel, @"Components.Header.UI.Toolbar.Button", &kCancelButtonKey);
     if (![button isKindOfClass:UIControl.class] || !((UIControl *)button).allControlEvents) return NO;
     __weak UIControl *nativeCancel = (UIControl *)button;
-    SGRSearchDock *dock = [SGRSearchDock showField:(UITextField *)field close:^{ SGRSendSearchAction(nativeCancel); }];
+    __weak UIView *weakPage = page;
+    SGRSearchDock *dock = [SGRSearchDock showField:(UITextField *)field close:^{
+        UIView *live = weakPage;
+        if (!live) return;
+        objc_setAssociatedObject(live, &kDockCloseRequestKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!SGRSendSearchAction(nativeCancel)) {
+            objc_setAssociatedObject(live, &kDockCloseRequestKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIView *still = weakPage;
+            if (still) objc_setAssociatedObject(still, &kDockCloseRequestKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        });
+    }];
     if (!dock) return NO;
     objc_setAssociatedObject(page, &kSearchDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL restoring = [objc_getAssociatedObject(page, &kDockRestoringKey) boolValue];
+    objc_setAssociatedObject(page, &kDockRestoringKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak SGRSearchDock *weakDock = dock;
+    dock.geometryChanged = ^{ reconcileSearchList(weakPage, weakDock); };
+    [dock enableLibraryKeyboardParkingForPage:page restoring:restoring];
+    reconcileSearchList(page, dock);
     sgr_showSearchField = field;
     field.backgroundColor = UIColor.clearColor;
     field.layer.cornerRadius = 0;
@@ -105,9 +177,16 @@ static BOOL dockLibraryField(UIView *page, UIView *header, UIView *field, UIView
 - (void)didMoveToWindow {
     %orig;
     UIView *page = (UIView *)self;
-    if (page.window) return;
+    if (page.window) { [page setNeedsLayout]; return; }
     SGRSearchDock *dock = objc_getAssociatedObject(page, &kSearchDockKey);
-    [dock restoreField];
+    if (dock) {
+        BOOL explicitClose = [objc_getAssociatedObject(page, &kDockCloseRequestKey) boolValue];
+        objc_setAssociatedObject(page, &kDockRestoringKey, explicitClose ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(page, &kDockCloseRequestKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        restoreSearchList((UIScrollView *)SGRFindByIdentifier(page, SGRLibraryListIdentifier, &kSearchListKey));
+        if (explicitClose) [dock restoreFieldVertically];
+        else [dock restoreField];
+    }
     objc_setAssociatedObject(page, &kSearchDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *header = childNamed(page, @"YourLibrarySearchHeaderView");
     header.alpha = 1;
@@ -118,7 +197,9 @@ static BOOL dockLibraryField(UIView *page, UIView *header, UIView *field, UIView
     UIView *header = childNamed((UIView *)self, @"YourLibrarySearchHeaderView");
     if (!header) return;
     SGRLibraryClearScrim(header);
-    if (objc_getAssociatedObject(self, &kSearchDockKey)) {
+    SGRSearchDock *dock = objc_getAssociatedObject(self, &kSearchDockKey);
+    if (dock) {
+        reconcileSearchList((UIView *)self, dock);
         header.alpha = 0;
         return;
     }
