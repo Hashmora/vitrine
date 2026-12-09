@@ -284,6 +284,7 @@ BOOL SGRDropdownPerformAction(UIMenuElement *element) {
 
 @interface SGRDropdownItem : NSObject
 @property (nonatomic, strong) UIMenuElement *element;
+@property (nonatomic, strong) UIMenuElement *accessory;
 @property (nonatomic) BOOL tile;
 @end
 @implementation SGRDropdownItem
@@ -329,6 +330,14 @@ static NSArray<NSArray<SGRDropdownItem *> *> *groupsOf(UIMenu *menu) {
                 [groups addObjectsFromArray:children];
             }
         } else {
+            NSString *identifier = [element isKindOfClass:UIAction.class] ? ((UIAction *)element).identifier : nil;
+            SGRDropdownItem *prior = plain.lastObject;
+            NSString *voice = [prior.element isKindOfClass:UIAction.class] ? ((UIAction *)prior.element).identifier : nil;
+            if ([identifier hasPrefix:SGRDropdownDJPreviewPrefix] && [voice hasPrefix:SGRDropdownDJVoicePrefix] &&
+                [[identifier substringFromIndex:SGRDropdownDJPreviewPrefix.length] isEqualToString:[voice substringFromIndex:SGRDropdownDJVoicePrefix.length]]) {
+                prior.accessory = element;
+                continue;
+            }
             SGRDropdownItem *item = [SGRDropdownItem new];
             item.element = element;
             [plain addObject:item];
@@ -1495,7 +1504,8 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
 - (void)addRow:(SGRDropdownItem *)item at:(CGFloat)y {
     UIMenuElement *element = item.element;
     CGFloat h = rowHeight(element);
-    SGRDropdownPress *press = [[SGRDropdownPress alloc] initWithFrame:CGRectMake(kInset, y, kWidth - 2*kInset, h)];
+    CGFloat accessoryWidth = item.accessory ? 44 : 0;
+    SGRDropdownPress *press = [[SGRDropdownPress alloc] initWithFrame:CGRectMake(kInset+accessoryWidth, y, kWidth - 2*kInset-accessoryWidth, h)];
     press.element = element;
     press.pick = self.choose;
     BOOL enabled = !(dropdownAttributes(element) & UIMenuElementAttributesDisabled);
@@ -1522,7 +1532,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     glyph.image = [element.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     glyph.tintColor = foreground;
     glyph.contentMode = UIViewContentModeScaleAspectFit;
-    [press addSubview:glyph];
+    if (!item.accessory) [press addSubview:glyph];
     // The reference's two-line Speed title is not a single, vertically
     // centred UIKit label. Reserve two lines above its secondary value.
     BOOL tallSubtitle = element.subtitle.length && h >= 79;
@@ -1533,12 +1543,13 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     UILabel *name = textLabel(element.title, [UIFont systemFontOfSize:17 weight:UIFontWeightRegular], foreground);
     CGFloat labelX = self.liveSourceRows && !sortOption ? 14 : 50;
     if (self.liveSourceRows && !sortOption) labelWidth = 186;
+    if (item.accessory) { labelX = 6; labelWidth = MAX(1, press.bounds.size.width-30); }
     name.frame = CGRectMake(labelX, labelY, labelWidth, labelHeight);
     name.numberOfLines = tallSubtitle || wrapsTitle ? 2 : 1;
     [press addSubview:name];
     if (element.subtitle.length) {
         UILabel *detail = textLabel(element.subtitle, [UIFont systemFontOfSize:13], [UIColor colorWithWhite:1 alpha:enabled ? 0.65 : 0.32]);
-        detail.frame = CGRectMake(labelX, tallSubtitle ? 54 : 32, self.liveSourceRows && !sortOption ? 186 : 166, 18);
+        detail.frame = CGRectMake(labelX, tallSubtitle ? 54 : 32, item.accessory ? labelWidth : (self.liveSourceRows && !sortOption ? 186 : 166), 18);
         detail.numberOfLines = 1;
         [press addSubview:detail];
     }
@@ -1561,10 +1572,30 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
             tick.frame = CGRectMake(14, (h-22)/2, 24, 22);
         } else {
             tick = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark"]];
-            tick.frame = CGRectMake(206, (h-20)/2, 18, 20);
+            tick.frame = CGRectMake(206-accessoryWidth, (h-20)/2, 18, 20);
         }
         tick.tintColor = self.liveSourceRows && !sortOption ? SGRAccent() : UIColor.whiteColor;
         [press addSubview:tick];
+    }
+    // Independent sibling, not a child of the voice control. Both direct
+    // touch and the menu's pan/hold selection use these non-overlapping rects.
+    if (item.accessory) {
+        SGRDropdownPress *preview = [[SGRDropdownPress alloc] initWithFrame:CGRectMake(kInset,y,accessoryWidth,h)];
+        preview.element = item.accessory;
+        preview.pick = self.choose;
+        preview.enabled = !(dropdownAttributes(item.accessory) & UIMenuElementAttributesDisabled);
+        preview.accessibilityLabel = item.accessory.title;
+        preview.accessibilityValue = element.title;
+        preview.accessibilityIdentifier = @"Vitrine.Dropdown.DJPreviewButton";
+        if (!preview.enabled) preview.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[item.accessory.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]];
+        icon.frame = CGRectMake((accessoryWidth-24)/2,(h-24)/2,24,24);
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        icon.tintColor = [UIColor colorWithWhite:1 alpha:preview.enabled ? 1 : 0.38];
+        icon.userInteractionEnabled = NO;
+        [preview addSubview:icon];
+        [self.body addSubview:preview];
+        [self.allButtons addObject:preview];
     }
     [self.body addSubview:press];
     [self.allButtons addObject:press];
@@ -1728,9 +1759,9 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     // Coordinates are in the UIScrollView viewport (including contentOffset).
     // Group separators and header chrome never own a row contact.
     for (SGRDropdownPress *press in self.allButtons) {
-        if ((!includeDisabled && !press.enabled) || press.hidden) continue;
+        if (press.hidden) continue;
         CGRect area = [press convertRect:press.bounds toView:self.scroll];
-        if (CGRectContainsPoint(area, point)) return press;
+        if (CGRectContainsPoint(area, point)) return includeDisabled || press.enabled ? press : nil;
     }
     return nil;
 }
@@ -2848,13 +2879,15 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     if ([element isKindOfClass:UIMenu.class]) { [self pushMenu:(UIMenu *)element title:element.title]; return; }
     if (dropdownAttributes(element) & (UIMenuElementAttributesDisabled | UIMenuElementAttributesHidden)) return;
     if (self.legacyMorph && [element isKindOfClass:UIAction.class] &&
-        [((UIAction *)element).identifier isEqualToString:@"Vitrine.Dropdown.DJPreview"]) {
+        ([((UIAction *)element).identifier isEqualToString:@"Vitrine.Dropdown.DJPreview"] ||
+         [((UIAction *)element).identifier hasPrefix:SGRDropdownDJPreviewPrefix])) {
         // Preview is an independent action, not selection of a DJ voice.
         SGRDropdownPerformAction(element);
         return;
     }
     if (self.legacyMorph && self.panels.count == 1 && [element isKindOfClass:UIAction.class] &&
-        [((UIAction *)element).identifier isEqualToString:SGRDropdownSortAction]) {
+        ([((UIAction *)element).identifier isEqualToString:SGRDropdownSortAction] ||
+         [((UIAction *)element).identifier isEqualToString:SGRDropdownDJPickerAction])) {
         // Unlike a normal row, Sort obtains another native list. Do not
         // collapse the source panel before that list has arrived.
         SGRDropdownPerformAction(element);
@@ -3828,7 +3861,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     } completion:nil];
 }
 - (void)update:(UIMenu *)menu {
-    if (!menu || !self.window || self.closing || self.popping || self.liveRowsBuilder || (self.legacyMorph && self.embedded)) return;
+    if (!menu || !self.window || self.closing || self.popping || self.waitingForOwnedRows || self.liveRowsBuilder || (self.legacyMorph && self.embedded)) return;
     if (self.morphLink) { self.morphPendingRoot = menu; return; }
     for (SGRDropdownPanel *panel in self.panels) if ([panel elasticInteractionActive]) { self.morphPendingRoot=menu; return; }
     for (SGRDropdownPanel *panel in self.panels) [panel resetElastic];

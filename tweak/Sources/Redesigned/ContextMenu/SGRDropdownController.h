@@ -42,3 +42,7 @@ BOOL SGRDropdownMorphToRows(UIView *anchor, UIMenu *(^builder)(void), NSNotifica
 #define SGRDropdownSortOption @"Vitrine.PlaylistSort.Option"
 #define SGRDropdownSpeedAction @"com.vitrine.dropdown.speed"
 #define SGRDropdownLyricsAction @"com.vitrine.dropdown.lyrics"
+
+#define SGRDropdownDJPickerAction @"Vitrine.Dropdown.DJPicker"
+#define SGRDropdownDJVoicePrefix @"Vitrine.Dropdown.DJVoice."
+#define SGRDropdownDJPreviewPrefix @"Vitrine.Dropdown.DJPreview."

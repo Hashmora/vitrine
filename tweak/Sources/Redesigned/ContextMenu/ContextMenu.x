@@ -38,6 +38,7 @@
 // After a pick of Spotify's, how long its sheet has to start going, or to push a page of its own (which shows
 // it at once), before it is taken to have stayed up for some other reason and is shown.
 static const NSTimeInterval kSettle = 1;
+static NSString *const kDJPreviewRowsChanged = @"Vitrine.Dropdown.DJPreviewRowsChanged";
 // How often the sheet is asked for its rows until it has them.
 static const NSTimeInterval kRowsPoll = 0.1;
 // How long a pick made before the sheet has its live rows waits for them before the sheet is shown.
@@ -342,6 +343,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)refreshDJPreviewRows;
 - (void)watchDJPreviewPage;
 - (void)activateDJPreview:(SGRSheetRow *)row;
+- (BOOL)beginDJPickerTransition;
 - (void)readNativePlaySlots;
 - (void)activateDJRootPreview:(SGRSheetRow *)row;
 - (void)hidePage;
@@ -499,7 +501,7 @@ static void raiseHost(UIWindow *window) {
     // its own), its rows and heading as read, and the poll for them. The page's rows open as a menu of their own from the ⋯.
     SGRSheetRow *_pageRow;
     __weak UIViewController *_page;
-    BOOL _pagePresented;
+    BOOL _pagePresented, _djPickerHosted;
     NSArray<SGRSheetRow *> *_pageRows;
     NSString *_pageTitle;
     NSTimer *_pagePoll;
@@ -1068,9 +1070,12 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
         }
         if (!row.table && !row.path && !row.nativePlaySlot && _page) {
             UIView *pageRoot = _pagePresented ? sheetIn(_page).viewIfLoaded : _page.viewIfLoaded;
-            if (row.nativePlayRoot && (row.nativePlayRoot == pageRoot || [row.nativePlayRoot isDescendantOfView:pageRoot])) root = row.nativePlayRoot;
-            else if (!row.nativePlayOwner.length) root = pageRoot;
-            else for (UIControl *candidate in listRowsIn(pageRoot)) {
+            if (row.nativePlayRoot && (row.nativePlayRoot == pageRoot || [row.nativePlayRoot isDescendantOfView:pageRoot])) {
+                for (UILabel *label in SGRContextMenuLabels(row.nativePlayRoot))
+                    if ([label.text isEqualToString:row.nativePlayOwner]) root = row.nativePlayRoot;
+            }
+            if (!root && !row.nativePlayOwner.length) root = pageRoot;
+            else if (!root) for (UIControl *candidate in listRowsIn(pageRoot)) {
                 BOOL match = NO;
                 for (UILabel *label in SGRContextMenuLabels(candidate)) if ([label.text isEqualToString:row.nativePlayOwner]) match = YES;
                 if (match) { root = candidate; break; }
@@ -1088,7 +1093,22 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
             if (_page) [self revealPage]; else [self reveal];
             return;
         }
-        SGLog(@"system menu: native preview picked by %@", fireControl(play));
+        // Preview is a nested Encore button. Do not use the enclosing
+        // ListRow's accessibility activation or table selection as fallback.
+        if ([self isDJPreviewPage:_pageRow.title]) {
+            __block UIControlEvents events = 0;
+            if ([play respondsToSelector:@selector(enumerateEventHandlers:)]) {
+                [play enumerateEventHandlers:^(UIAction *action, id target, SEL selector, UIControlEvents handled, BOOL *stop) {
+                    if (action || (target && selector)) events |= handled;
+                }];
+            }
+            UIControlEvents activation = events & UIControlEventTouchUpInside ? UIControlEventTouchUpInside :
+                (events & UIControlEventPrimaryActionTriggered ? UIControlEventPrimaryActionTriggered : 0);
+            if (activation) {
+                [play sendActionsForControlEvents:activation];
+                SGLog(@"system menu: DJ preview %@ fired native event 0x%lx", row.nativePlayOwner, (unsigned long)activation);
+            } else SGLog(@"system menu: DJ preview %@ has no recognised native control event", row.nativePlayOwner);
+        } else SGLog(@"system menu: native preview picked by %@", fireControl(play));
         return;
     }
     if (row.control) {
@@ -1279,7 +1299,10 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
             ![(a.subtitle ?: @"") isEqualToString:(b.subtitle ?: @"")] ||
             ![(a.identifier ?: @"") isEqualToString:(b.identifier ?: @"")];
     }
-    if (changed) SGRDropdownUpdate(self.anchor, [self livePageMenu]);
+    if (changed) {
+        if (_djPickerHosted) [NSNotificationCenter.defaultCenter postNotificationName:kDJPreviewRowsChanged object:self];
+        else SGRDropdownUpdate(self.anchor, [self livePageMenu]);
+    }
 }
 
 - (void)watchDJPreviewPage {
@@ -1327,7 +1350,10 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
     else [self forget:_pageRow.title under:kPageRowsKey];
     _pagePick = nil;
     if (_menuGone) [self dismissAll];
-    else [self revealPage];
+    else {
+        [self revealPage];
+        if (_djPickerHosted) SGRDropdownDismissFrom(self.anchor);
+    }
 }
 
 - (void)activateDJPreview:(SGRSheetRow *)row {
@@ -1347,9 +1373,20 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
 - (NSArray<UIMenuElement *> *)pageRowElements {
     __weak SGRMenuSession *weakSelf = self;
     NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
-    for (SGRSheetRow *row in _pageRows) {
-        BOOL preview = row.nativePlay && [self isDJPreviewPage:_pageRow.title];
-        UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:(preview ? @"Vitrine.Dropdown.DJPreview" : nil) handler:^(UIAction *picked) {
+    BOOL dj = [self isDJPreviewPage:_pageRow.title];
+    for (NSUInteger i = 0; i < _pageRows.count; i++) {
+        SGRSheetRow *row = _pageRows[i];
+        BOOL preview = dj && row.nativePlay;
+        SGRSheetRow *next = i+1 < _pageRows.count ? _pageRows[i+1] : nil;
+        SGRSheetRow *prior = i ? _pageRows[i-1] : nil;
+        BOOL pairedVoice = dj && !preview && next.nativePlay && [next.nativePlayOwner isEqualToString:row.title];
+        BOOL pairedPreview = preview && prior && !prior.nativePlay && [row.nativePlayOwner isEqualToString:prior.title];
+        NSString *identifier = pairedVoice ? [SGRDropdownDJVoicePrefix stringByAppendingFormat:@"%lu", (unsigned long)i] :
+            pairedPreview ? [SGRDropdownDJPreviewPrefix stringByAppendingFormat:@"%lu", (unsigned long)(i-1)] :
+            preview ? @"Vitrine.Dropdown.DJPreview" : nil;
+        // The voice row used to borrow the nested play glyph. Its entire
+        // width selected the voice, including that misleading picture.
+        UIAction *action = [UIAction actionWithTitle:row.title image:pairedVoice ? nil : row.image identifier:identifier handler:^(UIAction *picked) {
             if (preview) [weakSelf activateDJPreview:row];
             else weakSelf.pick = ^{ [weakSelf firePageRow:row]; };
         }];
@@ -1371,7 +1408,21 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
                                 children:@[inlineGroup(@[back]), inlineGroup([self pageRowElements])]];
     return menu;
 }
-- (void)showPageMenu { [self reopenWith:[self livePageMenu]]; }
+- (BOOL)beginDJPickerTransition {
+    if (![self isDJPreviewPage:@"Pick your DJ"] || !SGRDropdownHoldForRows(self.anchor)) return NO;
+    _djPickerHosted = YES;
+    [self fireTitle:@"Pick your DJ"];
+    return YES;
+}
+
+- (void)showPageMenu {
+    if (_djPickerHosted && [self isDJPreviewPage:_pageRow.title]) {
+        __weak SGRMenuSession *weakSelf = self;
+        if (SGRDropdownMorphToRows(self.anchor, ^UIMenu *{ return [weakSelf livePageMenu]; }, kDJPreviewRowsChanged, self)) return;
+        _djPickerHosted = NO;
+    }
+    [self reopenWith:[self livePageMenu]];
+}
 
 // Back from a page's own menu: the page closed and the menu opened again, once the page's menu has gone.
 // The session is held strongly until then. Where Spotify took its card down (Sleep timer's, which held it), only the
@@ -1380,6 +1431,7 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
 // they have run, so nothing is kept alive after.
 - (void)backFromPage {
     SGRMenuSession *session = self;
+    _djPickerHosted = NO;
     [self closePage:^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             // Spotify took its card down for the page (Sleep timer's): the menu opens as a tap on the ⋯ opens it, on
@@ -1599,8 +1651,10 @@ static void rememberPage(NSString *kind) {
             if ([self.kind isEqualToString:@"dj"] && SGRContextMenuIsPlayTitle(title)) continue;
             if ([self isMoreSortTitle:title identifier:row[@"identifier"]]) continue;
             UIImage *image = self.playlistSort ? nil : SGRContextMenuStoredGlyph(title, row);
-            UIAction *action = [UIAction actionWithTitle:title image:image identifier:self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", title] : nil handler:^(UIAction *picked) {
-                weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
+            BOOL picker = [self isDJPreviewPage:title];
+            NSString *identifier = picker ? SGRDropdownDJPickerAction : (self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", title] : nil);
+            UIAction *action = [UIAction actionWithTitle:title image:image identifier:identifier handler:^(UIAction *picked) {
+                if (!picker || ![weakSelf beginDJPickerTransition]) weakSelf.pick = ^{ [weakSelf fireTitle:title]; };
             }];
             NSString *subtitle = row[@"subtitle"];
             if ([subtitle isKindOfClass:NSString.class]) action.subtitle = subtitle;
@@ -1677,10 +1731,11 @@ static void rememberPage(NSString *kind) {
 - (UIAction *)actionFor:(SGRSheetRow *)row {
     __weak SGRMenuSession *weakSelf = self;
     BOOL preview = row.nativePlay && [self.kind isEqualToString:@"dj"] && SGUseLegacyGlass();
-    NSString *identifier = preview ? @"Vitrine.Dropdown.DJPreview" : (self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", row.title] : nil);
+    BOOL picker = [self isDJPreviewPage:row.title];
+    NSString *identifier = preview ? @"Vitrine.Dropdown.DJPreview" : (picker ? SGRDropdownDJPickerAction : (self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", row.title] : nil));
     UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:identifier handler:^(UIAction *picked) {
         if (preview) [weakSelf activateDJRootPreview:row];
-        else weakSelf.pick = ^{ [weakSelf fire:row]; };
+        else if (!picker || ![weakSelf beginDJPickerTransition]) weakSelf.pick = ^{ [weakSelf fire:row]; };
     }];
     action.subtitle = row.subtitle;
     if (self.playlistSort && row.checked) action.state = UIMenuElementStateOn;
@@ -2102,7 +2157,7 @@ static void rememberPage(NSString *kind) {
     sg_firing = self;
     _rowPresented = NO;
     _firedRow = row;
-    _firedPlain = [self opensPlainPage:row.title];
+    _firedPlain = ![self isDJPreviewPage:row.title] && [self opensPlainPage:row.title];
     [self press:row];
     // A row that opens a page has its page read into a menu of its own (takePage); one that leaves the sheet up some other
     // way shows it after kSettle, or kPageWait for a row known to open a page, which Spotify can take longer than kSettle
@@ -2130,6 +2185,7 @@ static void rememberPage(NSString *kind) {
               navigation ? [[navigation.viewControllers valueForKey:@"class"] componentsJoinedByString:@" > "] : NSStringFromClass(self.sheet.class),
               still.presentedViewController ? [NSString stringWithFormat:@", and presents %@", NSStringFromClass(still.presentedViewController.class)] : @"");
         [self reveal];
+        if (self->_djPickerHosted) SGRDropdownDismissFrom(self.anchor);
     });
 }
 
