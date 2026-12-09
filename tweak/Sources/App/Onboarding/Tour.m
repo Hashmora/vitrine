@@ -341,8 +341,9 @@ static BOOL adFree(void) {
 
 @implementation SGOnboardingController {
     SGTourLogo *_logo;
-    SGLookCard *_redesigned, *_legacy, *_adsCard, *_sponsorBlockCard;
-    UISwitch *_ads, *_sponsorBlock;
+    SGLookCard *_redesigned, *_legacy, *_adsCard, *_sponsorBlockCard, *_legacyGlassCard;
+    UISwitch *_ads, *_sponsorBlock, *_legacyGlass;
+    UIView *_legacyGlassRow;
     UIStackView *_column;
     UIView *_splitTip;   // the redesign's; the lyrics tip's line changes with the look too
     UILabel *_lyricsTip;
@@ -458,6 +459,42 @@ static BOOL adFree(void) {
     _redesigned.selected = redesigned;
     _legacy.selected = !redesigned;
     _note = [self noteView];
+    // The material is a choice only on older systems. Keep the pending
+    // switch value when switching between looks; commit it on Finish only.
+    if (!glass) {
+        BOOL supported = SGLegacyGlassAvailable();
+        _legacyGlass = [UISwitch new];
+        _legacyGlass.onTintColor = SGGreen();
+        _legacyGlass.on = supported && SGFlag(SGKeyLegacyGlass, YES);
+        _legacyGlass.enabled = supported;
+        NSString *subtitle = supported ? @"Liquid Glass styling on older iOS versions." : @"Unavailable on this device. Plain blur will be used.";
+        _legacyGlassCard = [[SGLookCard alloc] initWithSymbol:@"sparkles" title:@"Legacy Liquid Glass" subtitle:subtitle accessory:_legacyGlass];
+        _legacyGlassCard.accessibilityIdentifier = @"Vitrine.Onboarding.LegacyGlass";
+        _legacyGlassCard.isAccessibilityElement = YES;
+        _legacyGlassCard.accessibilityLabel = @"Legacy Liquid Glass";
+        _legacyGlassCard.accessibilityHint = subtitle;
+        _legacyGlassCard.accessibilityValue = _legacyGlass.on ? @"On" : @"Off";
+        _legacyGlassCard.enabled = supported;
+        if (@available(iOS 17.0, *)) _legacyGlassCard.accessibilityTraits = UIAccessibilityTraitToggleButton;
+        else _legacyGlassCard.accessibilityTraits = UIAccessibilityTraitButton;
+        if (!supported) _legacyGlassCard.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
+        [_legacyGlassCard addTarget:self action:@selector(toggleLegacyGlass) forControlEvents:UIControlEventTouchUpInside];
+        // Hide the wrapper rather than the card: the stack's zero-height
+        // constraint must not fight the card's required icon/insets.
+        _legacyGlassRow = [UIView new];
+        _legacyGlassRow.clipsToBounds = YES;
+        _legacyGlassCard.translatesAutoresizingMaskIntoConstraints = NO;
+        [_legacyGlassRow addSubview:_legacyGlassCard];
+        NSLayoutConstraint *bottom = [_legacyGlassCard.bottomAnchor constraintEqualToAnchor:_legacyGlassRow.bottomAnchor];
+        bottom.priority = UILayoutPriorityRequired - 1;
+        [NSLayoutConstraint activateConstraints:@[
+            [_legacyGlassCard.topAnchor constraintEqualToAnchor:_legacyGlassRow.topAnchor],
+            [_legacyGlassCard.leadingAnchor constraintEqualToAnchor:_legacyGlassRow.leadingAnchor],
+            [_legacyGlassCard.trailingAnchor constraintEqualToAnchor:_legacyGlassRow.trailingAnchor], bottom
+        ]];
+        _legacyGlassRow.hidden = !redesigned;
+        _legacyGlassRow.alpha = redesigned ? 1 : 0;
+    }
 
     // Spotify without its ads: one switch for Hide ads, Hide upsells and Spoof Premium. Off leaves each as it
     // is; the tour again shows on only while all three are. They are read at launch, so on ends in a restart.
@@ -511,6 +548,7 @@ static BOOL adFree(void) {
 
     _column = [[UIStackView alloc] initWithArrangedSubviews:@[strip, heading, _redesigned, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips]];
     UIStackView *column = _column;
+    if (_legacyGlassRow) [column insertArrangedSubview:_legacyGlassRow atIndex:3];
     column.axis = UILayoutConstraintAxisVertical;
     column.spacing = 12;
     [column setCustomSpacing:28 afterView:strip];
@@ -566,7 +604,9 @@ static BOOL adFree(void) {
     [self refresh];
 
     // The tour opens on the logo alone; the page waits under it until the reeds land.
-    _page = @[heading, _redesigned, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips, _primary, footer];
+    NSMutableArray<UIView *> *page = [@[heading, _redesigned, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips, _primary, footer] mutableCopy];
+    if (_legacyGlassRow && !_legacyGlassRow.hidden) [page insertObject:_legacyGlassRow atIndex:2];
+    _page = page;
     [_logo prepare];
     BOOL reduce = UIAccessibilityIsReduceMotionEnabled();
     for (UIView *view in _page) {
@@ -596,11 +636,22 @@ static BOOL adFree(void) {
 - (void)picked:(SGLookCard *)card {
     _redesigned.selected = card == _redesigned;
     _legacy.selected = card == _legacy;
-    [UIView animateWithDuration:0.25 animations:^{
+    [self.view layoutIfNeeded];
+    [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.25 delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self->_legacyGlassRow.hidden = !self->_redesigned.selected;
+        self->_legacyGlassRow.alpha = self->_redesigned.selected ? 1 : 0;
         [self updateNote];
         self->_note.alpha = self->_note.hidden ? 0 : 1;
         [self.view layoutIfNeeded];
-    }];
+    } completion:nil];
+    [self refresh];
+}
+
+- (void)toggleLegacyGlass {
+    if (!_legacyGlass.enabled || !_redesigned.selected) return;
+    [_legacyGlass setOn:!_legacyGlass.on animated:YES];
+    _legacyGlassCard.accessibilityValue = _legacyGlass.on ? @"On" : @"Off";
     [self refresh];
 }
 
@@ -619,7 +670,8 @@ static BOOL adFree(void) {
 // The look and the ad switches are read at launch, so a choice that differs from the running one ends the
 // tour in a restart.
 - (BOOL)needsRestart {
-    return _redesigned.selected != SGRedesignedUI() || (_ads.on && !adFree());
+    BOOL glassChanged = _redesigned.selected && _legacyGlass.enabled && _legacyGlass.on != SGUseLegacyGlass();
+    return _redesigned.selected != SGRedesignedUI() || glassChanged || (_ads.on && !adFree());
 }
 
 - (void)refresh {
@@ -632,14 +684,16 @@ static BOOL adFree(void) {
 // Below iOS 26 the note above the button has said what the redesign risks there, so picking it and
 // going on is the warning accepted (SGSetRedesignedUI stores that).
 - (void)finish {
+    BOOL restart = self.needsRestart;
     SGSetEnabled(SGKeyOnboardingSeen, YES);
     SGSetRedesignedUI(_redesigned.selected);
+    if (_redesigned.selected && _legacyGlass.enabled) SGSetEnabled(SGKeyLegacyGlass, _legacyGlass.on);
     if (_ads.on) for (NSString *key in adKeys()) SGSetEnabled(key, YES);
     if (_sponsorBlock.on != SGHidden(SGKeySponsorBlockEnabled)) {
         SGSetEnabled(SGKeySponsorBlockEnabled, _sponsorBlock.on);
         SGSponsorBlockPreferencesDidChange();
     }
-    if (self.needsRestart) {
+    if (restart) {
         SGRestartSpotify();
         return;
     }
