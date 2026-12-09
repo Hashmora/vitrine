@@ -23,6 +23,9 @@ BLUR = 'Vitrine.PlaylistFindPullBlur'
 SORT = 'Vitrine.PlaylistSort'
 HOST = 'Vitrine.SharedNavigationHeader'
 DROPDOWN = 'Vitrine.Dropdown.Panel'
+LIBRARY_SEARCH = 'Components.Header.UI.Toolbar.SearchField'
+LIBRARY_LIST = 'YourLibraryContent.collectionView'
+DJ_BACK = 'Vitrine.Dropdown.DJBack'
 DURATION = 'now-playing-bar-duration'
 EDIT = 'queue-edit-button'
 EDIT_CLOSE = 'queue-close-edit-button'
@@ -33,7 +36,8 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview', 'library-search'), default='all')
+    p.add_argument('--library-tab-title', default='Your Library', help='Localized library tab title for the library-search check.')
     p.add_argument('--no-video', action='store_true')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
@@ -85,14 +89,15 @@ def main():
                'SearchBarSearch.TextField', 'SearchBarSearch.Placeholder', 'SearchBarSearch.Suffix',
                'Vitrine.LegacySearchFieldBacking', 'Vitrine.LocalSearchPill', 'Vitrine.LegacyTabBarHost',
                'Components.UI.SideDrawerButton', 'SearchToolBar.AccessoryItem.ScannablesButton',
-               'Vitrine.SearchToolbarGlass', 'Vitrine.PlaylistSort.Option')
+               'Vitrine.SearchToolbarGlass', 'Vitrine.PlaylistSort.Option', LIBRARY_SEARCH, LIBRARY_LIST,
+               DJ_BACK, 'Vitrine.Dropdown.DJPicker', 'Vitrine.Dropdown.More', 'Vitrine.Dropdown.Back')
         for identifier in ids:
             r = req('find', id=identifier); geometry[identifier] = {'find':r}
             for v in r.get('views', [])[:3]:
                 paths = ['frame', 'bounds', 'alpha', 'hidden', 'layer.hidden', 'layer.animationKeys', 'layer.presentationLayer.frame']
                 if identifier in ('SearchBarSearch.TextField', 'SearchBarSearch.Placeholder', 'SearchBarSearch.Suffix'):
                     paths += ['textContainerInset', 'textContainer.lineFragmentPadding']
-                if identifier in (LIST, 'SPTFreeTierPlaylistSearchTableView'):
+                if identifier in (LIST, 'SPTFreeTierPlaylistSearchTableView', LIBRARY_LIST):
                     paths += ['contentOffset', 'contentInset', 'adjustedContentInset', 'tracking', 'dragging']
                 geometry[identifier][str(v['index'])] = {k:req('get', id=identifier, index=v['index'], path=k) for k in paths}
         nav = req('find', **{'class':'ContainerUI_NavigationBarKit.SPNavigationBar'})
@@ -134,17 +139,28 @@ def main():
         if not live: raise RuntimeError('No visible leading tab circle')
         return min(live, key=lambda v: v['frame'][0])
     def parked_geometry(pill, close_id):
-        lead = leading_circle()['frame']
-        host = wait_id('Vitrine.LegacyTabBarHost')['frame']
+        legacy = shown('Vitrine.LegacyTabBarHost')
+        if legacy:
+            host = legacy['frame']
+            lead = leading_circle()['frame']
+            margin = 20
+        else:
+            system = req('find', **{'class':'SGRTabBarHost'}).get('views', [])
+            live = next((v for v in system if v.get('shown')), None)
+            if not live: raise RuntimeError('No visible system tab bar host')
+            host = live['frame']
+            margin = 21
+            lead = [host[0]+margin, host[1]+7, 48, 48]
         frame = wait_id(pill)['frame']
         close = wait_id(close_id)['frame']
-        expected_close = [host[0]+host[2]-20-lead[3], lead[1], lead[3], lead[3]]
+        expected_close = [host[0]+host[2]-margin-lead[3], lead[1], lead[3], lead[3]]
         expected = [lead[0]+lead[2]+8, lead[1], expected_close[0]-8-(lead[0]+lead[2]+8), lead[3]]
         if any(abs(x-y)>3 for x,y in zip(close,expected_close)):
             raise RuntimeError(f'Parked close is outside trailing slot: {close}; expected {expected_close}')
         if any(abs(x-y)>3 for x,y in zip(frame,expected)):
             raise RuntimeError(f'Parked search is outside composed slot: {frame}; expected {expected}')
-        return {'pill':frame, 'expected':expected, 'lead':lead, 'host':host, 'close':close, 'expectedClose':expected_close}
+        return {'pill':frame, 'expected':expected, 'lead':lead, 'host':host, 'close':close, 'expectedClose':expected_close,
+                'look':'legacy' if legacy else 'system'}
     def rest_target():
         # The content height is *collapsed* when scrolled. The full outer
         # height minus the local reserved chrome is the invariant native rest.
@@ -275,42 +291,114 @@ def main():
             wait_id(LIST, 15); rest()
             transition('sort_owned_dropdown', lambda: exercise_menu(SORT, 'playlist sort read '))
             # The last menu remains visible for the capture. No option is picked.
+        if a.section == 'library-search':
+            if not shown('YourLibraryHeader.search') and not shown(DOCK):
+                action('tab', title=a.library_tab_title)
+            def field_text():
+                v = wait_id(LIBRARY_SEARCH)
+                return req('get', id=LIBRARY_SEARCH, index=v['index'], path='text').get('value')
+            def open_library():
+                if not shown(DOCK): action('tap', id='YourLibraryHeader.search')
+                wait_id(DOCK, 10); wait_id(LIBRARY_SEARCH, 10); wait_id(CLOSE)
+                action('tap', id=LIBRARY_SEARCH)
+                action('type', text='jazz')
+                time.sleep(.45)
+            transition('library_search_focus', open_library)
+            query = field_text()
+            focused = wait_id(DOCK)['frame']
+            if not query: raise RuntimeError('No library query entered')
+            def park_library():
+                action('keyboard.dismiss')
+                time.sleep(.65)
+                if field_text() != query: raise RuntimeError('Library query was lost on keyboard dismissal')
+                dock = wait_id(DOCK)
+                parked = req('get', id=DOCK, index=dock['index'], path='keyboardParked')
+                if str(parked.get('value')).lower() not in ('1','true','yes'):
+                    raise RuntimeError(f'Library dock did not park: {parked}')
+                geometry = parked_geometry('Vitrine.LocalSearchPill', CLOSE)
+                if dock['frame'][1]-focused[1] < 40:
+                    raise RuntimeError('No software keyboard lift; enable software keyboard with scripts/sim-keyboard.sh')
+                save(root/'library-parked-slot.json', geometry)
+            transition('library_search_keyboard_hide', park_library)
+            def refocus_library():
+                action('tap', id=LIBRARY_SEARCH)
+                time.sleep(.55)
+                if field_text() != query: raise RuntimeError('Library query was lost on refocus')
+                frame = wait_id(DOCK)['frame']
+                if abs(frame[1]-focused[1]) > 8 or abs(frame[2]-focused[2]) > 8:
+                    raise RuntimeError(f'Library dock did not return above keyboard: {focused} -> {frame}')
+            transition('library_search_refocus', refocus_library)
+            transition('library_search_keyboard_hide_again', park_library)
+            def close_library():
+                action('tap', id=CLOSE)
+                wait_gone(DOCK, 8)
+                wait_id('YourLibraryHeader.search', 8)
+            transition('library_search_close', close_library)
         if a.section == 'dj-preview':
-            # Start on the DJ Now Playing screen; all subsequent actions
-            # are driver touches. Do not select or change the DJ voice.
+            # Start on DJ Now Playing; use actual driver touches throughout.
+            # Verify a round trip without selecting a voice or replaying root.
             picker = 'Vitrine.Dropdown.DJPicker'
-            def panel_identities():
+            def panel_state():
                 panels = [v for v in req('find', id=DROPDOWN).get('views', []) if v.get('shown')]
-                addresses = set()
+                out = {}
                 for panel in panels:
                     desc = req('get', id=DROPDOWN, index=panel['index'], path='description').get('value', '')
                     address = re.search(r'0x[0-9a-fA-F]+', str(desc))
                     if not address: raise RuntimeError(f'No panel identity in {desc}')
-                    addresses.add(address.group(0))
-                return addresses
-            def open_dj_picker():
+                    offset = req('get', id=DROPDOWN, index=panel['index'], path='scroll.contentOffset')
+                    if not offset.get('ok'): raise RuntimeError(f'Cannot inspect panel scroll offset: {offset}')
+                    out[address.group(0)] = {'frame':panel['frame'], 'offset':offset.get('value')}
+                return out
+            def wait_log(message, since):
+                deadline = time.monotonic()+10
+                while time.monotonic() < deadline:
+                    logs = req('log', since=since)
+                    if message in json.dumps(logs): return logs
+                    time.sleep(.12)
+                raise RuntimeError(f'Missing hosted transition: {message}')
+            def enter_more():
                 if not shown(DROPDOWN): action('tap', id='Context menu')
                 wait_id('Vitrine.Dropdown.More', 10)
                 if shown(picker): raise RuntimeError('DJ picker incorrectly promoted to root')
-                root_panels = panel_identities()
+                before = set(panel_state())
                 action('tap', id='Vitrine.Dropdown.More')
                 wait_id(picker, 10)
                 time.sleep(.5)
-                before = panel_identities()
-                if len(before-root_panels) != 1: raise RuntimeError(f'More panel not found: {before}')
+                after = panel_state()
+                if len(set(after)-before) != 1: raise RuntimeError(f'More panel not found: {after}')
+            transition('dj_root_to_more', enter_more)
+            more = panel_state()
+            def open_dj_picker():
                 start_log = req('log').get('last', 0)
                 action('tap', id=picker)
-                deadline = time.monotonic()+10
-                while time.monotonic() < deadline:
-                    logs = req('log', since=start_log)
-                    if 'DJ voice picker morphed from More panel' in json.dumps(logs): break
-                    time.sleep(.12)
-                else: raise RuntimeError('The DJ picker did not take the hosted transition')
+                logs = wait_log('DJ voice picker morphed from More panel', start_log)
+                wait_id(DJ_BACK, 10)
                 time.sleep(.5)
-                after = panel_identities()
-                if before != after: raise RuntimeError(f'DJ picker replaced the More stack: {before} -> {after}')
-                save(root/'dj-hosted-transition.json', {'before':sorted(before),'after':sorted(after),'log':logs})
+                after = panel_state()
+                if set(more) != set(after): raise RuntimeError(f'DJ picker replaced the More stack: {more} -> {after}')
+                save(root/'dj-hosted-transition.json', {'before':more,'after':after,'log':logs})
+            def back_to_more():
+                start_log = req('log').get('last', 0)
+                action('tap', id=DJ_BACK)
+                logs = wait_log('DJ voice picker returning to More panel', start_log)
+                wait_gone(DJ_BACK, 8)
+                wait_id(picker, 8)
+                wait_id('Vitrine.Dropdown.Back', 8)
+                time.sleep(.55)
+                after = panel_state()
+                if set(more) != set(after): raise RuntimeError(f'DJ Back replaced the stack: {more} -> {after}')
+                for key in more:
+                    if any(abs(x-y)>3 for x,y in zip(more[key]['frame'],after[key]['frame'])):
+                        raise RuntimeError(f'DJ Back did not restore More geometry: {more} -> {after}')
+                    if more[key]['offset'] != after[key]['offset']:
+                        raise RuntimeError(f'DJ Back changed scroll position: {more} -> {after}')
+                save(root/'dj-hosted-return.json', {'before':more,'after':after,'log':logs})
             transition('dj_more_to_voice_picker', open_dj_picker)
+            transition('dj_voice_picker_back_to_more', back_to_more)
+            # A second trip catches stale native-page ownership and delayed
+            # preview callbacks which could overwrite the restored More rows.
+            transition('dj_more_to_voice_picker_again', open_dj_picker)
+            transition('dj_voice_picker_back_to_more_again', back_to_more)
         if a.section == 'main-search':
             browse = 'Vitrine.LegacyBrowseSearchPill'
             dock = 'Vitrine.LegacySearchInputDock'
