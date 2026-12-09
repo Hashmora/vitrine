@@ -295,6 +295,7 @@ static void layoutHeader(UIStackView *row) {
     } else if (face && SGBelowiOS26()) {
         pane = SGRGlassInside(face, &kFaceGlassKey, 44);
     }
+    pane.accessibilityIdentifier = @"Vitrine.SearchToolbarGlass";
     if (pane != sg_headerPane) {
         restoreFaceContent();
         sg_headerPane = pane;

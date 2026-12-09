@@ -82,12 +82,15 @@ def main():
                '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage',
                'Vitrine.LegacyBrowseSearchPill', 'Vitrine.LegacySearchInputDock',
                'Vitrine.LegacySearchClose', 'Vitrine.LegacySearchMagnifier',
-               'SearchBarSearch.TextField', 'Vitrine.PlaylistSort.Option')
+               'SearchBarSearch.TextField', 'SearchBarSearch.Placeholder', 'SearchBarSearch.Suffix',
+               'Vitrine.LegacySearchFieldBacking', 'Vitrine.LocalSearchPill', 'Vitrine.LegacyTabBarHost',
+               'Components.UI.SideDrawerButton', 'SearchToolBar.AccessoryItem.ScannablesButton',
+               'Vitrine.SearchToolbarGlass', 'Vitrine.PlaylistSort.Option')
         for identifier in ids:
             r = req('find', id=identifier); geometry[identifier] = {'find':r}
             for v in r.get('views', [])[:3]:
                 paths = ['frame', 'bounds', 'alpha', 'hidden', 'layer.hidden', 'layer.animationKeys', 'layer.presentationLayer.frame']
-                if identifier == 'SearchBarSearch.TextField':
+                if identifier in ('SearchBarSearch.TextField', 'SearchBarSearch.Placeholder', 'SearchBarSearch.Suffix'):
                     paths += ['textContainerInset', 'textContainer.lineFragmentPadding']
                 if identifier in (LIST, 'SPTFreeTierPlaylistSearchTableView'):
                     paths += ['contentOffset', 'contentInset', 'adjustedContentInset', 'tracking', 'dragging']
@@ -125,6 +128,19 @@ def main():
         if not value.get('ok') or len(nums) != 4:
             raise RuntimeError(f'Cannot read {identifier}.{path}: {value}')
         return tuple(map(float, nums))
+    def leading_circle():
+        circles = req('find', **{'class': 'SGRLegacyCircle'}).get('views', [])
+        live = [v for v in circles if v.get('shown') and v['frame'][2] >= 30]
+        if not live: raise RuntimeError('No visible leading tab circle')
+        return min(live, key=lambda v: v['frame'][0])
+    def parked_geometry(pill):
+        lead = leading_circle()['frame']
+        host = wait_id('Vitrine.LegacyTabBarHost')['frame']
+        frame = wait_id(pill)['frame']
+        expected = [lead[0]+lead[2]+8, lead[1], host[0]+host[2]-20-(lead[0]+lead[2]+8), lead[3]]
+        if any(abs(x-y)>3 for x,y in zip(frame,expected)):
+            raise RuntimeError(f'Parked search is outside composed slot: {frame}; expected {expected}')
+        return {'pill':frame, 'expected':expected, 'lead':lead, 'host':host}
     def rest_target():
         # The content height is *collapsed* when scrolled. The full outer
         # height minus the local reserved chrome is the invariant native rest.
@@ -272,15 +288,19 @@ def main():
                 return req('get', id=identifier, index=v['index'], path='text').get('value')
             def check_text_slot(stage):
                 mark = wait_id(glyph)['frame']
-                text = wait_id(text_id)
-                inset = rect(text_id, 'textContainerInset')
-                padding = req('get', id=text_id, index=text['index'], path='textContainer.lineFragmentPadding')
-                x = text['frame'][0]+inset[1]+float(padding['value'])
+                parts = []
+                for identifier in (text_id, 'SearchBarSearch.Placeholder', 'SearchBarSearch.Suffix'):
+                    text = shown(identifier)
+                    if not text: continue
+                    inset = rect(identifier, 'textContainerInset')
+                    padding = req('get', id=identifier, index=text['index'], path='textContainer.lineFragmentPadding')
+                    x = text['frame'][0]+inset[1]+float(padding['value'])
+                    parts.append({'id':identifier, 'frame':text['frame'], 'textStartX':x})
+                    if text['frame'][0] < mark[0]+mark[2]+1 or x < mark[0]+mark[2]+2:
+                        raise RuntimeError(f'{identifier} overlaps magnifier ({stage})')
                 samples.append({'stage':stage, 'browse':start,'dock':wait_id(dock)['frame'], 'glyph':mark,
-                                'nativeTextFrame':text['frame'], 'textStartX':x, 'query':text_value(text_id)})
+                                'parts':parts, 'query':text_value(text_id)})
                 save(root/'main-search-geometry.json', samples)
-                if text['frame'][0] < mark[0]+mark[2]+1 or x < mark[0]+mark[2]+2:
-                    raise RuntimeError(f'Search text or its view overlaps leading magnifier ({stage})')
             def focus_main():
                 action('tap', id=browse)
                 wait_id(dock); wait_id(close); time.sleep(.55)
@@ -295,7 +315,8 @@ def main():
             if not query: raise RuntimeError('No test query entered')
             def check_parked():
                 wait_gone(close); wait_id(dock); time.sleep(.4)
-                restored = wait_id(browse)['frame']
+                pill = 'Vitrine.LegacySearchFieldBacking' if shown('Vitrine.LegacySearchFieldBacking') else browse
+                restored = parked_geometry(pill)['pill']
                 if any(abs(x-y)>3 for x,y in zip(start,restored)):
                     raise RuntimeError(f'Field did not return to its initial frame: {start} -> {restored}')
                 if text_value(text_id) != query: raise RuntimeError('Keyboard dismissal changed the query')
@@ -304,6 +325,25 @@ def main():
                 action('keyboard.dismiss')
                 check_parked()
             transition('main_search_keyboard_hide', hide_keyboard)
+            def switch_tab():
+                lead = leading_circle()['frame']
+                action('tap', at=f'{round(lead[0]+lead[2]/2)},{round(lead[1]+lead[3]/2)}')
+                wait_gone(dock)
+                time.sleep(.5)
+                circles = req('find', **{'class':'SGRLegacyCircle', 'label':'Search'}).get('views', [])
+                target = next((v for v in circles if v.get('shown')), None)
+                if target:
+                    frame = target['frame']
+                    action('tap', at=f'{round(frame[0]+frame[2]/2)},{round(frame[1]+frame[3]/2)}')
+                else:
+                    labels = req('find', **{'class':'UITabBarButtonLabel', 'text':'Search'}).get('views', [])
+                    target = next((v for v in labels if v.get('shown')), None)
+                    if target:
+                        frame = target['frame']
+                        action('tap', at=f'{round(frame[0]+frame[2]/2)},{round(frame[1]+frame[3]/2)}')
+                    else: action('tap', id='TabBar.Item.Search')
+                check_parked()
+            transition('main_search_tab_return', switch_tab)
             def refocus():
                 action('tap', id=text_id); wait_id(close); time.sleep(.4)
                 if start[1]-wait_id(dock)['frame'][1] < 40: raise RuntimeError('Keyboard did not lift on refocus')
@@ -399,6 +439,8 @@ def main():
                 if req('get', id=LOCAL_TEXT, index=v['index'], path='text').get('value') != query:
                     raise RuntimeError('Playlist keyboard dismissal changed the query')
                 if shown(LIST): raise RuntimeError('Playlist search closed on keyboard dismissal')
+                time.sleep(.45)
+                save(root/'playlist-parked-slot.json', parked_geometry('Vitrine.LocalSearchPill'))
             transition('07_playlist_keyboard_hide', park_playlist)
             def close():
                 action('tap', id=LOCAL_BACK)
