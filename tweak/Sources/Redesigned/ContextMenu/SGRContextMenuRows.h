@@ -20,6 +20,7 @@ BOOL SGRContextMenuIsPlayTitle(NSString *title);
 UIControl *SGRContextMenuPlayControl(UIView *root);
 BOOL SGRContextMenuPlayEnabled(UIControl *control, UIView *root);
 SGRSheetRow *SGRContextMenuReadRow(UITableView *table, NSIndexPath *path);
+SGRSheetRow *SGRContextMenuReadDJRow(UITableView *table, NSIndexPath *path);
 
 UIImage *SGRContextMenuGlyph(UIView *root, NSString *title);
 

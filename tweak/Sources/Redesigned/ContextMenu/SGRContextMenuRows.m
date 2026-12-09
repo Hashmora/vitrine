@@ -151,7 +151,7 @@ void SGRContextMenuStoreGlyphs(NSArray<NSArray<SGRSheetRow *> *> *groups) {
     if (changed) [defaults setObject:all forKey:kGlyphStoreKey];
 }
 
-SGRSheetRow *SGRContextMenuReadRow(UITableView *table, NSIndexPath *path) {
+static SGRSheetRow *readRow(UITableView *table, NSIndexPath *path, BOOL readPlay) {
     UITableViewCell *cell = [table cellForRowAtIndexPath:path];
     if (!cell && [table.dataSource respondsToSelector:@selector(tableView:cellForRowAtIndexPath:)]) {
         cell = [table.dataSource tableView:table cellForRowAtIndexPath:path];
@@ -167,7 +167,7 @@ SGRSheetRow *SGRContextMenuReadRow(UITableView *table, NSIndexPath *path) {
     NSArray<UILabel *> *labels = SGRContextMenuLabels(cell);
     // Some preview rows are icon-only; their native control has a label
     // but no UILabel, and a table delegate is not their tap target.
-    UIControl *play = SGUseLegacyGlass() ? SGRContextMenuPlayControl(cell) : nil;
+    UIControl *play = readPlay ? SGRContextMenuPlayControl(cell) : nil;
     if (play && (!labels.count || SGRContextMenuIsPlayTitle(labels.firstObject.text))) {
         SGRSheetRow *row = [SGRSheetRow new];
         row.path = path;
@@ -188,6 +188,14 @@ SGRSheetRow *SGRContextMenuReadRow(UITableView *table, NSIndexPath *path) {
     row.enabled = rowEnabled(table, path, cell, labels[0]);
     row.checked = SGRContextMenuChecked(cell);
     return row;
+}
+
+SGRSheetRow *SGRContextMenuReadRow(UITableView *table, NSIndexPath *path) {
+    return readRow(table, path, NO);
+}
+
+SGRSheetRow *SGRContextMenuReadDJRow(UITableView *table, NSIndexPath *path) {
+    return readRow(table, path, YES);
 }
 
 static __weak UIView *sg_libraryCreateSource;

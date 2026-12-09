@@ -325,6 +325,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)present;
 - (void)shown;
 - (void)reveal;
+- (void)revealPage;
 - (void)hide;
 - (void)menuEnded;
 - (UIView *)container;
@@ -979,7 +980,9 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
 - (void)storePage {
     if (!_pageRow.title.length || !_pageRows.count) return;
     NSMutableArray *rows = [NSMutableArray array];
+    BOOL hasNativePlay = NO;
     for (SGRSheetRow *row in _pageRows) {
+        if (row.nativePlay) hasNativePlay = YES;
         if (!row.title.length || !row.enabled) continue;
         // Sleep timer's check is the time set when it was read, which runs out: its stored rows carry none.
         BOOL checked = row.checked && ![_pageRow.identifier isEqualToString:kSleepTimerItem];
@@ -989,6 +992,10 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
     NSMutableDictionary *all = [[defaults dictionaryForKey:kPageMenusKey] mutableCopy] ?: [NSMutableDictionary dictionary];
     NSDictionary *page = @{@"title": _pageTitle ?: _pageRow.title, @"rows": rows};
     NSString *key = pageMenuKey([self pageRowsKind], _pageRow.title);
+    if (hasNativePlay) {
+        if (all[key]) { [all removeObjectForKey:key]; [defaults setObject:all forKey:kPageMenusKey]; }
+        return;
+    }
     if ([all[key] isEqual:page]) return;
     all[key] = page;
     [defaults setObject:all forKey:kPageMenusKey];
@@ -1051,7 +1058,7 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
             (!row.identifier.length || [play.accessibilityIdentifier isEqualToString:row.identifier]);
         if (!same || !play.window || !SGRContextMenuPlayEnabled(play, root)) {
             SGLog(@"system menu: native preview control changed or is disabled; revealing Spotify's sheet");
-            [self reveal];
+            if (_page) [self revealPage]; else [self reveal];
             return;
         }
         SGLog(@"system menu: native preview picked by %@", fireControl(play));
@@ -1059,7 +1066,7 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
     }
     if (row.control) {
         if ([self.sheet isKindOfClass:SGRLibraryCreateSheetClass()]) SGRActivate(row.control);
-        else if (row.control.enabled && row.control.userInteractionEnabled) (void)fireControl(row.control);
+        else [row.control sendActionsForControlEvents:UIControlEventTouchUpInside];
         return;
     }
     UITableView *table = _table;
@@ -1454,7 +1461,7 @@ static void rememberPage(NSString *kind) {
             if (![title isKindOfClass:NSString.class]) continue;
             // Playback controls are transient, not borrowed from another
             // page's cache. Old caches may contain a stale Play row too.
-            if (!special && SGUseLegacyGlass() && SGRContextMenuIsPlayTitle(title)) continue;
+            if ([self.kind isEqualToString:@"dj"] && SGRContextMenuIsPlayTitle(title)) continue;
             if ([self isMoreSortTitle:title identifier:row[@"identifier"]]) continue;
             UIImage *image = self.playlistSort ? nil : SGRContextMenuStoredGlyph(title, row);
             UIAction *action = [UIAction actionWithTitle:title image:image identifier:self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", title] : nil handler:^(UIAction *picked) {
@@ -1591,7 +1598,7 @@ static void rememberPage(NSString *kind) {
 // action changes. Never cache the availability of playback.
 - (void)readNativePlaySlots {
     UITableView *table = _table;
-    if (!table || !SGUseLegacyGlass() || self.playlistSort || self.libraryCreate) return;
+    if (!table || ![self.kind isEqualToString:@"dj"]) return;
     NSMutableArray<SGRSheetRow *> *rows = [NSMutableArray array];
     for (NSInteger slot = 1; slot <= 2; slot++) {
         UIView *root = slot == 1 ? table.tableHeaderView : table.tableFooterView;
@@ -1610,20 +1617,53 @@ static void rememberPage(NSString *kind) {
         row.image = SGRContextMenuGlyph(control, row.title) ?: [UIImage systemImageNamed:@"play.fill"];
         [rows addObject:row];
     }
-    BOOL changed = rows.count != _nativePlayRows.count;
+    BOOL tableChanged = NO;
+    for (UITableViewCell *cell in table.visibleCells) {
+        NSIndexPath *path = [table indexPathForCell:cell];
+        UIControl *control = SGRContextMenuPlayControl(cell);
+        if (!control || !path) continue;
+        SGRSheetRow *existing = nil;
+        for (NSArray<SGRSheetRow *> *group in _groups) for (SGRSheetRow *row in group)
+            if ([row.path isEqual:path] && SGRContextMenuIsPlayTitle(row.title)) existing = row;
+        BOOL enabled = SGRContextMenuPlayEnabled(control, cell);
+        if (existing) {
+            if (!existing.nativePlay || existing.enabled != enabled || ![existing.title isEqualToString:control.accessibilityLabel] ||
+                ![(existing.identifier ?: @"") isEqualToString:(control.accessibilityIdentifier ?: @"")]) {
+                existing.nativePlay = YES;
+                existing.enabled = enabled;
+                existing.title = control.accessibilityLabel;
+                existing.identifier = control.accessibilityIdentifier;
+                existing.image = SGRContextMenuGlyph(control, existing.title) ?: [UIImage systemImageNamed:@"play.fill"];
+                tableChanged = YES;
+            }
+            continue;
+        }
+        // A preview card can contain descriptive labels plus an independent
+        // Play button. Keep its original row and mirror the real button too.
+        SGRSheetRow *row = [SGRSheetRow new];
+        row.nativePlay = YES;
+        row.path = path;
+        row.title = control.accessibilityLabel;
+        row.identifier = control.accessibilityIdentifier;
+        row.enabled = enabled;
+        row.image = SGRContextMenuGlyph(control, row.title) ?: [UIImage systemImageNamed:@"play.fill"];
+        [rows addObject:row];
+    }
+    BOOL changed = tableChanged || rows.count != _nativePlayRows.count;
     if (!changed) for (NSUInteger i = 0; i < rows.count; i++) {
         SGRSheetRow *a = rows[i], *b = _nativePlayRows[i];
-        if (a.nativePlaySlot != b.nativePlaySlot || a.enabled != b.enabled || ![a.title isEqualToString:b.title] ||
+        if (a.nativePlaySlot != b.nativePlaySlot || a.enabled != b.enabled ||
+            ((a.path || b.path) && ![a.path isEqual:b.path]) || ![a.title isEqualToString:b.title] ||
             ![(a.identifier ?: @"") isEqualToString:(b.identifier ?: @"")]) { changed = YES; break; }
     }
     if (!changed) return;
     _nativePlayRows = [rows copy];
-    SGLog(@"system menu: %lu live preview controls in header/footer", (unsigned long)rows.count);
-    [self refreshMore];
+    SGLog(@"system menu: %lu extra live preview controls (table changed %d)", (unsigned long)rows.count, tableChanged);
+    if (_nativePlayPoll) [self refreshMore];
 }
 
 - (void)watchNativePlaySlots {
-    if (!SGUseLegacyGlass() || _nativePlayPoll || self.ended) return;
+    if (![self.kind isEqualToString:@"dj"] || _nativePlayPoll || self.ended) return;
     [self readNativePlaySlots];
     __weak SGRMenuSession *weakSelf = self;
     CFTimeInterval until = CACurrentMediaTime() + 2.0;
@@ -1747,7 +1787,7 @@ static void rememberPage(NSString *kind) {
 }
 
 - (SGRSheetRow *)rowAt:(NSIndexPath *)path inTable:(UITableView *)table {
-    return SGRContextMenuReadRow(table, path);
+    return [self.kind isEqualToString:@"dj"] ? SGRContextMenuReadDJRow(table, path) : SGRContextMenuReadRow(table, path);
 }
 
 - (NSArray<SGRSheetRow *> *)modRows:(NSArray<UIControl *> *)controls {
