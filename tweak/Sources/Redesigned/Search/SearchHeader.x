@@ -116,10 +116,11 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, weak) UITextView *insetText;
 @property(nonatomic, strong) NSMapTable<UITextView *, NSValue *> *nativeTextFrames, *appliedTextFrames;
 @property(nonatomic) BOOL aligningText;
-@property(nonatomic, strong) CADisplayLink *textGeometryLink;
+@property(nonatomic) BOOL textReconcilePending;
 @property(nonatomic, weak) UITextView *insetOwner;
 @property(nonatomic) UIEdgeInsets nativeInputInset, appliedInputInset;
 @property(nonatomic) BOOL ownsInputInset;
+@property(nonatomic) CGFloat requiredInputLeading;
 @property(nonatomic) CGFloat normalFillLeading, normalFillWidth;
 @property(nonatomic, strong) UIImageView *standaloneMagnifier;
 @property(nonatomic) BOOL softwareKeyboardSeen, closeRequested;
@@ -139,7 +140,6 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic) NSUInteger entryEpoch;
 @property(nonatomic) CGRect fieldTarget, cancelTarget;
 - (void)closeTapped;
-- (void)verifyTextGeometry:(CADisplayLink *)link;
 @end
 
 static SGRLegacySearchDock *sg_dock;
@@ -366,7 +366,6 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
     if (!selected) {
         if (dock.tabSuspended) return;
         dock.tabSuspended = YES;
-        dock.textGeometryLink.paused = YES;
         [UIView performWithoutAnimation:^{
             if (dock.floatingEntry) finishFloatingEntry(dock);
             dock.hidden = YES;
@@ -383,7 +382,6 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
     BOOL returning = dock.tabSuspended;
     if (returning) {
         dock.tabSuspended = NO;
-        dock.textGeometryLink.paused = NO;
         dock.keyboardParked = YES;
     }
     if (!dock.keyboardParked) return;
@@ -396,14 +394,21 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
         [dock setNeedsLayout];
     }
     if (returning) {
-        [UIView performWithoutAnimation:^{
-            [dock.window layoutIfNeeded];
-            [dock layoutIfNeeded];
-            dock.closeButton.userInteractionEnabled = YES;
-            dock.closeButton.accessibilityElementsHidden = NO;
-            dock.cancelBacking.alpha = dock.closeButton.alpha = 1;
-            dock.hidden = NO;
-        }];
+        // Tab-bar layout owns this call. Do not recursively lay out the
+        // window while it is composing the search slot.
+        __weak SGRLegacySearchDock *weakDock = dock;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGRLegacySearchDock *current = weakDock;
+            if (!current || sg_dock != current || current.tabSuspended || !current.window) return;
+            [UIView performWithoutAnimation:^{
+                [current.window layoutIfNeeded];
+                [current layoutIfNeeded];
+                current.closeButton.userInteractionEnabled = YES;
+                current.closeButton.accessibilityElementsHidden = NO;
+                current.cancelBacking.alpha = current.closeButton.alpha = 1;
+                current.hidden = NO;
+            }];
+        });
     }
 }
 
@@ -590,6 +595,7 @@ static void restoreInputInset(SGRLegacySearchDock *dock) {
         text.textContainerInset = dock.nativeInputInset;
     dock.insetOwner = nil;
     dock.ownsInputInset = NO;
+    dock.requiredInputLeading = 0;
 }
 
 static void restoreSearchTextFrame(SGRLegacySearchDock *dock) {
@@ -645,10 +651,14 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
         CGFloat right = CGRectGetMaxX(base);
         CGFloat fieldRight = [dock convertPoint:CGPointMake(CGRectGetMaxX(dock.fieldTarget)-8, 0) toView:text.superview].x;
         CGRect target = base;
-        target.origin.x = MAX(CGRectGetMinX(base), x);
-        target.size.width = MAX(1, MIN(right, fieldRight)-target.origin.x);
+        // The editable Swift TextView owns its frame. Fighting its layout
+        // with a second frame assignment causes repeated native layout.
+        if (!input) {
+            target.origin.x = MAX(CGRectGetMinX(base), x);
+            target.size.width = MAX(1, MIN(right, fieldRight)-target.origin.x);
+        }
         [dock.appliedTextFrames setObject:[NSValue valueWithCGRect:target] forKey:text];
-        if (!CGRectEqualToRect(text.frame, target)) text.frame = target;
+        if (!input && !CGRectEqualToRect(text.frame, target)) text.frame = target;
         if ([identifier isEqualToString:@"SearchBarSearch.Placeholder"]) {
             CGRect actual = [text.superview convertRect:text.frame toView:dock];
             CGFloat start = CGRectGetMinX(actual)+text.textContainerInset.left+text.textContainer.lineFragmentPadding;
@@ -661,7 +671,8 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
             // as well, but never add it twice when the physical frame sticks.
             CGRect actual = [text.superview convertRect:text.frame toView:dock];
             UIEdgeInsets inset = nativeInset;
-            inset.left = MAX(nativeInset.left, textStart-CGRectGetMinX(actual)-text.textContainer.lineFragmentPadding);
+            dock.requiredInputLeading = MAX(0, textStart-CGRectGetMinX(actual)-text.textContainer.lineFragmentPadding);
+            inset.left = MAX(nativeInset.left, dock.requiredInputLeading);
             dock.appliedInputInset = inset;
             dock.ownsInputInset = YES;
             if (!UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, inset)) text.textContainerInset = inset;
@@ -681,10 +692,27 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
     dock.aligningText = NO;
 }
 
+// Coalesce native changes until the native layout pass has returned. Never
+// call layout or another hooked setter from inside a setter on UITextView.
+static BOOL visibleIn(UIView *view, UIView *root);
+static void scheduleSearchTextReconcile(SGRLegacySearchDock *dock) {
+    if (!dock.ready || dock.aligningText || dock.layingOut || dock.textReconcilePending || dock.tabSuspended) return;
+    dock.textReconcilePending = YES;
+    __weak SGRLegacySearchDock *weakDock = dock;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SGRLegacySearchDock *current = weakDock;
+        current.textReconcilePending = NO;
+        if (!current || sg_dock != current || !current.ready || current.tabSuspended || current.hidden || !current.window) return;
+        alignSearchText(current, fieldFill(current.nativeRow));
+        UIControl *clear = (UIControl *)namedIn(current.nativeRow, @"SearchBarSearch.ClearButton");
+        BOOL shouldShow = [clear isKindOfClass:UIControl.class] && clear.enabled && visibleIn(clear, fieldFill(current.nativeRow));
+        if (current.nativeClear != clear || current.clearButton.hidden == shouldShow) [current setNeedsLayout];
+    });
+}
+
 static void reconcileSearchTextPart(UIView *view) {
     SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && !dock.layingOut && isSearchTextPart(view) &&
-        [view isDescendantOfView:dock.nativeRow]) alignSearchText(dock, fieldFill(dock.nativeRow));
+    if (dock.ready && isSearchTextPart(view) && [view isDescendantOfView:dock.nativeRow]) scheduleSearchTextReconcile(dock);
 }
 
 // Restore only the insets we own. If Spotify replaced its inset while the
@@ -749,18 +777,6 @@ static void adjustDockList(SGRLegacySearchDock *dock) {
 static void undockSearch(UIViewController *header, BOOL animate);
 
 @implementation SGRLegacySearchDock
-// Swift's text component is also positioned by its parent through center /
-// bounds. Validate only the live input, without walking the page every frame.
-// A stable frame is a no-op; repair a late native write before the next render.
-- (void)verifyTextGeometry:(CADisplayLink *)link {
-    if (!self.ready || self.hidden || self.tabSuspended || self.floatingEntry || self.layingOut || self.aligningText || !self.window) return;
-    UITextView *text = self.insetText;
-    NSValue *applied = text ? [self.appliedTextFrames objectForKey:text] : nil;
-    BOOL insetDrift = text && self.ownsInputInset && !UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, self.appliedInputInset);
-    if (!text || ![text isDescendantOfView:self.nativeRow] || !applied || insetDrift || !CGRectEqualToRect(text.frame, applied.CGRectValue)) {
-        [UIView performWithoutAnimation:^{ alignSearchText(self, fieldFill(self.nativeRow)); }];
-    }
-}
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window && sg_dock == self) {
@@ -926,20 +942,20 @@ static void undockSearch(UIViewController *header, BOOL animate);
     });
 }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    return [super pointInside:point withEvent:event] || CGRectContainsPoint(self.cancelBacking.frame, point);
+    if (!self.ready || self.hidden || self.tabSuspended || self.floatingEntry || self.closeRequested) return NO;
+    return CGRectContainsPoint(self.fieldTarget, point) || CGRectContainsPoint(self.cancelTarget, point);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = [super hitTest:point withEvent:event];
-    if (self.keyboardParked && !CGRectContainsPoint(self.fieldTarget, point) && !CGRectContainsPoint(self.cancelTarget, point)) return nil;
-    if (hit != self) return hit;
+    if (!self.userInteractionEnabled || self.alpha < 0.01 || ![self pointInside:point withEvent:event]) return nil;
+    if (CGRectContainsPoint(self.cancelTarget, point) && self.closeButton.userInteractionEnabled) return self.closeButton;
+    if (!self.clearButton.hidden && self.clearButton.userInteractionEnabled && CGRectContainsPoint(self.clearButton.frame, point)) return self.clearButton;
     UIView *row = self.nativeRow;
     CGPoint p = [self convertPoint:point toView:row];
     p.y = MAX(1, MIN(row.bounds.size.height-1, p.y));
-    if (CGRectContainsPoint(self.cancelBacking.frame, point)) {
-        return self.closeButton;
-    }
-    if (CGRectContainsPoint(self.fieldBacking.frame, point)) return [row hitTest:p withEvent:event] ?: namedIn(row, @"SearchBarSearch.TextField");
-    return nil;
+    UIView *hit = [row hitTest:p withEvent:event];
+    UIView *text = namedIn(row, @"SearchBarSearch.TextField");
+    if (hit && text && (hit == text || [hit isDescendantOfView:text])) return hit;
+    return text.userInteractionEnabled && !text.hidden ? text : nil;
 }
 @end
 
@@ -956,8 +972,6 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     // Switching tabs is not Cancel. Do not leave a window-level pill or a
     // pending reverse animation over the destination tab.
     if (leaving && !dock.closeRequested) animate = NO;
-    [dock.textGeometryLink invalidate];
-    dock.textGeometryLink = nil;
     sg_dock = nil;
     ++dock.entryEpoch;
     dock.floatingEntry = NO;
@@ -1139,8 +1153,6 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
             }];
         }
         dock.ready = YES;
-        dock.textGeometryLink = [CADisplayLink displayLinkWithTarget:dock selector:@selector(verifyTextGeometry:)];
-        [dock.textGeometryLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         if (!resumeParked && hadFocus && !text.isFirstResponder) {
             __weak UIView *weakText = text;
             dispatch_async(dispatch_get_main_queue(), ^{ if (sg_dock == dock && weakText.window == dock.window) [weakText becomeFirstResponder]; });
@@ -1297,28 +1309,10 @@ static BOOL inSearchPage(UIView *container) {
 %end
 %end
 
-// The concrete text view can lay itself out without its owning controller.
-// Reconcile after its own setters and layout, scoped to the current dock.
-%group SGRLegacySearchTextSlot
-%hook _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView
-- (void)setCenter:(CGPoint)center {
-    %orig;
-    SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && !dock.layingOut && (id)self == dock.insetText) [dock setNeedsLayout];
-}
-- (void)setBounds:(CGRect)bounds {
-    %orig;
-    SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && !dock.layingOut && (id)self == dock.insetText) [dock setNeedsLayout];
-}
-- (void)setFrame:(CGRect)frame {
-    %orig;
-    reconcileSearchTextPart((UIView *)self);
-}
-- (void)setTextContainerInset:(UIEdgeInsets)inset {
-    %orig;
-    reconcileSearchTextPart((UIView *)self);
-}
+// One scoped layout observation. Hooking both the Swift subclass and
+// UITextView's inherited setters can recurse and fight native layout.
+%group SGRLegacySearchTextParts
+%hook UITextView
 - (void)layoutSubviews {
     %orig;
     reconcileSearchTextPart((UIView *)self);
@@ -1326,21 +1320,20 @@ static BOOL inSearchPage(UIView *container) {
 %end
 %end
 
-// Placeholder and suffix are plain UITextView, not the Swift subclass.
-// Restrict the base hooks to our live row and three exact identifiers.
-%group SGRLegacySearchTextParts
-%hook UITextView
-- (void)setFrame:(CGRect)frame {
-    %orig;
-    reconcileSearchTextPart((UIView *)self);
-}
+// A single leaf setter is allowed to enforce the owned text inset. It
+// never calls alignSearchText or layoutIfNeeded, and the superclass setter
+// is not hooked. This prevents a native reset from scheduling an endless
+// correction/layout/reset cycle.
+%group SGRLegacySearchInputInset
+%hook _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView
 - (void)setTextContainerInset:(UIEdgeInsets)inset {
-    %orig;
-    reconcileSearchTextPart((UIView *)self);
-}
-- (void)layoutSubviews {
-    %orig;
-    reconcileSearchTextPart((UIView *)self);
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock.ready && !dock.aligningText && dock.ownsInputInset && (id)self == dock.insetOwner) {
+        if (!UIEdgeInsetsEqualToEdgeInsets(inset, dock.appliedInputInset)) dock.nativeInputInset = inset;
+        inset.left = MAX(inset.left, dock.requiredInputLeading);
+        dock.appliedInputInset = inset;
+    }
+    %orig(inset);
 }
 %end
 %end
@@ -1355,8 +1348,8 @@ static BOOL inSearchPage(UIView *container) {
         }];
     }
     %init(SGRLegacySearchTextParts);
-    Class textView = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView");
-    if (textView) { %init(SGRLegacySearchTextSlot, _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView = textView); }
+    Class inputClass = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView");
+    if (inputClass) { %init(SGRLegacySearchInputInset, _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView = inputClass); }
     // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
     Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     if (header) {
@@ -1367,10 +1360,7 @@ static BOOL inSearchPage(UIView *container) {
     if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");
     SGRPassView(container, ^(UIView *v) {
         if (v == sg_dock.nativeRow) {
-            if (!sg_dock.layingOut) {
-                alignSearchText(sg_dock, fieldFill(v));
-                [sg_dock setNeedsLayout];
-            }
+            scheduleSearchTextReconcile(sg_dock);
         }
         else if (v.window && inSearchPage(v)) {
             UIViewController *header = headerForNativeRow(v);
