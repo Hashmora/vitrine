@@ -322,6 +322,7 @@ static UIStackView *noteLine(UIImageView *icon, UILabel *text) {
     text.font = [UIFont systemFontOfSize:13];
     text.textColor = SGGrey();
     text.numberOfLines = 0;
+    [text setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     [text setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:@[icon, text]];
     line.alignment = UIStackViewAlignmentTop;
@@ -382,7 +383,7 @@ static BOOL adFree(void) {
 
     UIStackView *note = [[UIStackView alloc] initWithArrangedSubviews:@[line, _report]];
     note.axis = UILayoutConstraintAxisVertical;
-    note.alignment = UIStackViewAlignmentLeading;
+    note.alignment = UIStackViewAlignmentFill;
     note.spacing = 2;
     note.layoutMargins = UIEdgeInsetsMake(4, 4, 0, 4);
     note.layoutMarginsRelativeArrangement = YES;
@@ -396,13 +397,13 @@ static BOOL adFree(void) {
     if (untested) {
         _noteIcon.image = [UIImage systemImageNamed:@"exclamationmark.triangle.fill"];
         _noteIcon.tintColor = UIColor.systemYellowColor;
-        _noteText.text = SGRedesignUntestedWarning();
+        _noteText.text = [NSString stringWithFormat:@"The redesign is built on iOS 26's Liquid Glass. On iOS %@ Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", UIDevice.currentDevice.systemVersion];
     } else {
         _noteIcon.image = [UIImage systemImageNamed:@"info.circle.fill"];
         _noteIcon.tintColor = SGGrey();
         _noteText.text = @"Apple Music style lyrics, the redesigned player and the glass tab bar come with the redesign only.";
     }
-    _report.hidden = !untested || !SGRepoURL;
+    _report.hidden = YES;
     _note.hidden = _redesigned.selected && !untested;
     // The ads card stands apart from the look's cards and its note, whichever of those comes last.
     [_column setCustomSpacing:_note.hidden ? 32 : 12 afterView:_legacy];
@@ -546,9 +547,15 @@ static BOOL adFree(void) {
     tipsHeading.textColor = UIColor.whiteColor;
     UIView *tips = [self tipsView];
 
-    _column = [[UIStackView alloc] initWithArrangedSubviews:@[strip, heading, _redesigned, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips]];
+    UIView *redesignGroup = _redesigned;
+    if (_legacyGlassRow) {
+        UIStackView *group = [[UIStackView alloc] initWithArrangedSubviews:@[_redesigned, _legacyGlassRow]];
+        group.axis = UILayoutConstraintAxisVertical;
+        group.spacing = 0;
+        redesignGroup = group;
+    }
+    _column = [[UIStackView alloc] initWithArrangedSubviews:@[strip, heading, redesignGroup, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips]];
     UIStackView *column = _column;
-    if (_legacyGlassRow) [column insertArrangedSubview:_legacyGlassRow atIndex:3];
     column.axis = UILayoutConstraintAxisVertical;
     column.spacing = 12;
     [column setCustomSpacing:28 afterView:strip];
@@ -604,9 +611,7 @@ static BOOL adFree(void) {
     [self refresh];
 
     // The tour opens on the logo alone; the page waits under it until the reeds land.
-    NSMutableArray<UIView *> *page = [@[heading, _redesigned, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips, _primary, footer] mutableCopy];
-    if (_legacyGlassRow && !_legacyGlassRow.hidden) [page insertObject:_legacyGlassRow atIndex:2];
-    _page = page;
+    _page = @[heading, redesignGroup, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips, _primary, footer];
     [_logo prepare];
     BOOL reduce = UIAccessibilityIsReduceMotionEnabled();
     for (UIView *view in _page) {
