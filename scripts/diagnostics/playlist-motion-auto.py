@@ -33,7 +33,7 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview'), default='all')
     p.add_argument('--no-video', action='store_true')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
@@ -275,6 +275,35 @@ def main():
             wait_id(LIST, 15); rest()
             transition('sort_owned_dropdown', lambda: exercise_menu(SORT, 'playlist sort read '))
             # The last menu remains visible for the capture. No option is picked.
+        if a.section == 'dj-preview':
+            # Start on the DJ Now Playing screen; all subsequent actions
+            # are driver touches. Do not select or change the DJ voice.
+            picker = 'Vitrine.Dropdown.DJPicker'
+            def panel_identity():
+                panels = [v for v in req('find', id=DROPDOWN).get('views', []) if v.get('shown')]
+                if len(panels) != 1:
+                    raise RuntimeError(f'Expected a single hosted dropdown panel, got {len(panels)}')
+                desc = req('get', id=DROPDOWN, index=panels[0]['index'], path='description').get('value', '')
+                address = re.search(r'0x[0-9a-fA-F]+', str(desc))
+                if not address: raise RuntimeError(f'No panel identity in {desc}')
+                return address.group(0)
+            def open_dj_picker():
+                if not shown(DROPDOWN): action('tap', id='Context menu')
+                wait_id(picker, 10)
+                before = panel_identity()
+                start_log = req('log').get('last', 0)
+                action('tap', id=picker)
+                deadline = time.monotonic()+10
+                while time.monotonic() < deadline:
+                    logs = req('log', since=start_log)
+                    if 'DJ voice picker morphed from root panel' in json.dumps(logs): break
+                    time.sleep(.12)
+                else: raise RuntimeError('The DJ picker did not take the hosted transition')
+                time.sleep(.5)
+                after = panel_identity()
+                if before != after: raise RuntimeError(f'DJ picker replaced the root panel: {before} -> {after}')
+                save(root/'dj-hosted-transition.json', {'before':before,'after':after,'log':logs})
+            transition('dj_root_to_voice_picker', open_dj_picker)
         if a.section == 'main-search':
             browse = 'Vitrine.LegacyBrowseSearchPill'
             dock = 'Vitrine.LegacySearchInputDock'
@@ -302,8 +331,34 @@ def main():
                     parts.append({'id':identifier, 'frame':text['frame'], 'textStartX':x})
                     if x < mark[0]+mark[2]+2:
                         raise RuntimeError(f'{identifier} overlaps magnifier ({stage})')
+                # Also inspect the actual TextKit cursor/fragment, not just
+                # the declared UITextView frame and its model insets.
+                rendered = []
+                native = shown(text_id)
+                if native:
+                    lines = req('tree').splitlines()
+                    frame_re = re.compile(r'\{\{([-+\d.eE]+),\s*([-+\d.eE]+)\},\s*\{([-+\d.eE]+),\s*([-+\d.eE]+)\}\}')
+                    for i, line in enumerate(lines):
+                        if 'id=SearchBarSearch.TextField' not in line or ' hidden ' in line: continue
+                        depth = len(line)-len(line.lstrip())
+                        stack = [(depth, native['frame'][0])]
+                        for child in lines[i+1:]:
+                            level = len(child)-len(child.lstrip())
+                            if level <= depth: break
+                            while stack and stack[-1][0] >= level: stack.pop()
+                            frame = frame_re.search(child)
+                            if not frame or not stack: continue
+                            origin = stack[-1][1]+float(frame.group(1))
+                            stack.append((level, origin))
+                            if ' hidden' in child: continue
+                            kind = child.strip().split()[0]
+                            if kind in ('UIStandardTextCursorView', '_UITextLayoutFragmentView') and float(frame.group(3))>0:
+                                rendered.append({'kind':kind,'x':origin})
+                                if origin < mark[0]+mark[2]+1:
+                                    raise RuntimeError(f'Rendered {kind} overlaps magnifier ({stage}): {origin}')
+                        break
                 samples.append({'stage':stage, 'browse':start,'dock':wait_id(dock)['frame'], 'glyph':mark,
-                                'parts':parts, 'query':text_value(text_id)})
+                                'parts':parts, 'rendered':rendered, 'query':text_value(text_id)})
                 save(root/'main-search-geometry.json', samples)
             def focus_main():
                 action('tap', id=browse)

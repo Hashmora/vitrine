@@ -1521,7 +1521,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     if ([element isKindOfClass:UIAction.class]) {
         NSString *identifier = ((UIAction *)element).identifier;
         if ([identifier isEqualToString:@"Vitrine.Dropdown.DeferredStatus"] ||
-            [identifier isEqualToString:SGRDropdownSortAction] || sortOption)
+            [identifier isEqualToString:SGRDropdownSortAction] || [identifier isEqualToString:SGRDropdownDJPickerAction] || sortOption)
             press.accessibilityIdentifier = sortOption ? SGRDropdownSortOption : identifier;
     }
     if (element.subtitle.length) press.accessibilityValue = element.subtitle;
