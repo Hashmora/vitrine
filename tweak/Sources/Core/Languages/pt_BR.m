@@ -1024,7 +1024,7 @@ const char *const SGLanguage_pt_BR[] = {
     "the output playing now", "a saída tocando agora",
     "The plain blur comes back when Spotify starts again. Spotify closes now; open it again to see it.", "O desfoque simples volta quando o Spotify iniciar de novo. O Spotify fecha agora; abra-o de novo para ver.",
     "The pre-save of an upcoming release", "O pré-salvamento de um lançamento futuro",
-    "The redesign is built on iOS 26's Liquid Glass. iOS %@ draws a blur in its place, and nobody has tested the redesign there: pages can be laid out wrongly, and Spotify can freeze as it starts. If Spotify does not start with it, the next launch goes back to Legacy.", "A interface redesenhada usa o Liquid Glass do iOS 26. O iOS %@ desenha um desfoque no lugar dele, e ninguém testou a interface redesenhada nele: as páginas podem ficar com o layout errado e o Spotify pode travar ao abrir. Se o Spotify não abrir com ela, a próxima abertura volta ao visual legado.",
+    "The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", "O redesign é baseado no Liquid Glass do iOS 26. No iOS (%@), o Vitrine usa seu próprio Legacy Liquid Glass ou um desfoque simples.",
     "The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.", "O redesenho assume quando o Spotify iniciar de novo. O Spotify fecha agora; abra-o de novo para ver.",
     "The release on GitHub, where its .deb is", "A versão no GitHub, onde fica o .deb",
     "The shelf's own heading over its cards", "O título da própria prateleira sobre os cartões",

@@ -1024,7 +1024,7 @@ const char *const SGLanguage_vi[] = {
     "the output playing now", "đầu ra đang phát",
     "The plain blur comes back when Spotify starts again. Spotify closes now; open it again to see it.", "Nền nhòe trơn trở lại khi Spotify khởi động lại. Spotify sẽ đóng ngay bây giờ; hãy mở lại để xem.",
     "The pre-save of an upcoming release", "Lưu trước bản phát hành sắp ra mắt",
-    "The redesign is built on iOS 26's Liquid Glass. iOS %@ draws a blur in its place, and nobody has tested the redesign there: pages can be laid out wrongly, and Spotify can freeze as it starts. If Spotify does not start with it, the next launch goes back to Legacy.", "Giao diện thiết kế lại được xây trên Liquid Glass của iOS 26. iOS %@ chỉ vẽ hiệu ứng nhòe thay thế, và chưa ai thử giao diện này ở đó: trang có thể bị bố cục sai, và Spotify có thể bị treo khi khởi động. Nếu Spotify không khởi động được với nó, lần mở sau sẽ quay về giao diện cũ.",
+    "The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", "Giao diện mới dựa trên Liquid Glass của iOS 26. Trên iOS (%@), Vitrine sử dụng Legacy Liquid Glass của riêng mình hoặc hiệu ứng làm mờ đơn giản.",
     "The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.", "Giao diện thiết kế lại sẽ áp dụng khi Spotify khởi động lại. Spotify sẽ đóng ngay bây giờ; hãy mở lại để xem.",
     "The release on GitHub, where its .deb is", "Bản phát hành trên GitHub, nơi có tệp .deb",
     "The shelf's own heading over its cards", "Tiêu đề riêng của mục phía trên các thẻ",

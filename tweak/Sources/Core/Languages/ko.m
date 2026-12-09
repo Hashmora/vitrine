@@ -1024,7 +1024,7 @@ const char *const SGLanguage_ko[] = {
     "the output playing now", "지금 재생 중인 출력",
     "The plain blur comes back when Spotify starts again. Spotify closes now; open it again to see it.", "기본 흐림 효과는 Spotify를 다시 시작하면 돌아와요. 지금 Spotify가 종료돼요. 다시 열어 확인하세요.",
     "The pre-save of an upcoming release", "발매 예정 릴리스의 사전 저장",
-    "The redesign is built on iOS 26's Liquid Glass. iOS %@ draws a blur in its place, and nobody has tested the redesign there: pages can be laid out wrongly, and Spotify can freeze as it starts. If Spotify does not start with it, the next launch goes back to Legacy.", "재디자인은 iOS 26의 Liquid Glass를 기반으로 만들었어요. iOS %@에서는 대신 흐림 효과를 그리며, 아직 아무도 테스트하지 않았어요. 페이지 레이아웃이 어긋나거나 Spotify가 시작 중에 멈출 수 있어요. 이 기능으로 Spotify가 시작되지 않으면 다음 실행은 레거시로 돌아가요.",
+    "The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", "새 디자인은 iOS 26의 Liquid Glass를 기반으로 합니다. iOS (%@)에서는 Vitrine 자체의 Legacy Liquid Glass 또는 일반 블러를 사용합니다.",
     "The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.", "재디자인은 Spotify를 다시 시작하면 적용돼요. 지금 Spotify가 종료돼요. 다시 열어 확인하세요.",
     "The release on GitHub, where its .deb is", "GitHub의 릴리스, .deb가 있는 곳",
     "The shelf's own heading over its cards", "카드 위의 섹션 자체 제목",

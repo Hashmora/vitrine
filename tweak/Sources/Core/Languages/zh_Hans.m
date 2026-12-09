@@ -1024,7 +1024,7 @@ const char *const SGLanguage_zh_Hans[] = {
     "the output playing now", "当前播放的输出设备",
     "The plain blur comes back when Spotify starts again. Spotify closes now; open it again to see it.", "Spotify 再次启动时，普通模糊会恢复。Spotify 现在会关闭；请重新打开以查看。",
     "The pre-save of an upcoming release", "即将发行作品的预先保存",
-    "The redesign is built on iOS 26's Liquid Glass. iOS %@ draws a blur in its place, and nobody has tested the redesign there: pages can be laid out wrongly, and Spotify can freeze as it starts. If Spotify does not start with it, the next launch goes back to Legacy.", "重新设计的界面基于 iOS 26 的 Liquid Glass。iOS %@ 会改用模糊效果，而且尚未在该系统上测试过新设计：页面布局可能出错，Spotify 也可能在启动时卡死。如果 Spotify 无法带着它启动，下次启动会回到旧版。",
+    "The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", "重新设计的界面基于 iOS 26 的 Liquid Glass。在 iOS (%@) 上，Vitrine 改用自己的 Legacy Liquid Glass 或普通模糊效果。",
     "The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.", "Spotify 再次启动时，新设计会生效。Spotify 现在会关闭；请重新打开以查看。",
     "The release on GitHub, where its .deb is", "GitHub 上的发布版本，附 .deb 文件",
     "The shelf's own heading over its cards", "栏目自己的标题，显示在其卡片上方",
