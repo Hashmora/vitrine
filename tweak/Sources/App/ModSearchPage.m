@@ -381,12 +381,18 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 // preference key; for pages/actions without keys use the descriptor path.
 static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
     SGModSearchStep *last = entry.steps.lastObject;
-    if (last.key.length) return @[@"key", last.key];
-    NSMutableArray *parts = [NSMutableArray arrayWithObject:@"path"];
-    for (SGModSearchStep *step in entry.steps) {
-        [parts addObject:step.sectionTitle ?: @""];
-        [parts addObject:step.key.length ? step.key : step.title ?: @""];
+    NSMutableArray *parts = [NSMutableArray array];
+    if (last.key.length) [parts addObjectsFromArray:@[@"key", last.key]];
+    else {
+        [parts addObject:@"path"];
+        for (SGModSearchStep *step in entry.steps) {
+            [parts addObject:step.sectionTitle ?: @""];
+            [parts addObject:step.key.length ? step.key : step.title ?: @""];
+        }
     }
+    // Aliases such as Equalizer are authored settings descriptors, not
+    // raw queries. Preserve the selected destination and its display title.
+    if (![entry.title isEqualToString:last.title]) [parts addObjectsFromArray:@[@"alias", entry.title]];
     return parts;
 }
 
@@ -418,8 +424,7 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
     for (id identity in [defaults arrayForKey:kSettingsSearchHistory]) {
         if (![identity isKindOfClass:NSArray.class]) continue;
         for (SGModSearchEntry *entry in _catalog) {
-            // Prefer the actual setting title, not a search alias.
-            if (![entry.title isEqualToString:entry.steps.lastObject.title] || ![historyIdentity(entry) isEqual:identity]) continue;
+            if (![historyIdentity(entry) isEqual:identity]) continue;
             [entries addObject:entry];
             SGModRow *row = SGActionRow(entry.title, entry.breadcrumb, ^{});
             row.symbol = entry.sectionSymbol ?: @"gearshape";

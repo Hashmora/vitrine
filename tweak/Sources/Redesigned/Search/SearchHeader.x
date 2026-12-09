@@ -1397,12 +1397,17 @@ static void recordInputSlotWrite(SGRLegacySearchDock *dock, UITextView *text, CG
     UITextView *text = (UITextView *)self;
     SGRLegacySearchDock *dock = inputSlotOwner(text);
     if (!dock) { %orig; return; }
+    if (CGPointEqualToPoint(center, text.center)) { %orig; return; }
     CGRect proposed = text.frame;
+    NSValue *last = [dock.appliedTextFrames objectForKey:text];
+    NSValue *native = [dock.nativeTextFrames objectForKey:text];
+    if (last && native && CGRectEqualToRect(last.CGRectValue, proposed))
+        proposed.size = native.CGRectValue.size;
     proposed.origin = CGPointMake(center.x-CGRectGetWidth(proposed)/2, center.y-CGRectGetHeight(proposed)/2);
     CGRect adjusted = inputSlotFrame(dock, text, proposed);
-    // A center write may not resize bounds. Reserve the leading space now;
-    // the next leaf layout repairs width if the native frame also changed.
-    center.x += CGRectGetMinX(adjusted)-CGRectGetMinX(proposed);
+    // A center write may not resize bounds. Preserve the original native
+    // width in the baseline so repeated center writes never shrink it.
+    center.x = CGRectGetMinX(adjusted)+CGRectGetWidth(text.frame)/2;
     sg_searchInputGeometryWrite = YES;
     %orig(center);
     sg_searchInputGeometryWrite = NO;
