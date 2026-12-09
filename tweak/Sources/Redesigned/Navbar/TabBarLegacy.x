@@ -1262,6 +1262,12 @@ static void setCreateOpen(SGRLegacyTabBar *bar, BOOL open) {
     // Repeated layout passes may call this during the rotation. The requested
     // state is checked in turnCreate; never restart a half-finished animation.
     turnCreate(disc, overlay, open);
+    // The title and both copies of the disc move together; late UIKit layout
+    // uses the same target from kCreateTargetKey in alignTabContent.
+    [bar setNeedsLayout];
+    [UIView animateWithDuration:SGRReduceMotion() ? 0 : 0.25 delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ [bar layoutIfNeeded]; } completion:nil];
 }
 
 #pragma mark - the system bar
@@ -1338,18 +1344,23 @@ static void alignTabContent(UITabBar *bar) {
             button.frame = frame;
             [button layoutIfNeeded];
         }
-        if (!native) continue;
+        SGRLegacyTabBar *legacy = (SGRLegacyTabBar *)bar;
+        BOOL create = i < legacy.sources.count && isCreateSource(legacy.sources[i]);
+        UIView *disc = create ? objc_getAssociatedObject(button, &kCreateDiscKey) : nil;
+        BOOL createOpen = create && [objc_getAssociatedObject(disc, &kCreateTargetKey) boolValue];
+        BOOL hideLabels = SGHidden(SGRKeyNavbarHideLabels) || createOpen;
         UIImageView *icon = objc_getAssociatedObject(button, &kGlyphOverlayKey);
-        if (icon && !icon.hidden) {
-            icon.bounds = CGRectMake(0, 0, 24, 24);
-            // With captions gone, the 24pt glyph is centred on the 62pt capsule.
-            icon.center = CGPointMake(slotWidth / 2,
-                                      SGHidden(SGRKeyNavbarHideLabels) ? kNavButtonHeight / 2 : kNativeIconY + 12);
+        if (icon && !icon.hidden && (native || create)) {
+            if (native) icon.bounds = CGRectMake(0, 0, 24, 24);
+            CGFloat y = hideLabels ? CGRectGetMidY(button.bounds) : kNativeIconY + 12;
+            icon.center = CGPointMake(CGRectGetMidX(button.bounds), y);
+            if (disc) disc.center = icon.center;
         }
         for (UIView *sub in button.subviews) {
             if (![sub isKindOfClass:UILabel.class]) continue;
             UILabel *title = (UILabel *)sub;
-            if (title.bounds.size.height < 1) continue;
+            if (create) title.alpha = hideLabels ? 0 : 1;
+            if (!native || title.bounds.size.height < 1) continue;
             title.center = CGPointMake(slotWidth / 2, kNativeTitleY + title.bounds.size.height / 2);
         }
     }
