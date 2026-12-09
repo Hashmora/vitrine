@@ -105,7 +105,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, weak) UIView *originalParent;
 @property(nonatomic, strong) UIView *nativeRow;
 @property(nonatomic, strong) NSArray<NSLayoutConstraint *> *originalConstraints, *dockConstraints;
-@property(nonatomic, strong) NSLayoutConstraint *bottomConstraint;
+@property(nonatomic, strong) NSLayoutConstraint *bottomConstraint, *parkedTopConstraint;
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) NSUInteger originalIndex;
 @property(nonatomic) BOOL originalTranslates;
@@ -327,11 +327,29 @@ static CGRect parkedSlotForDock(SGRLegacySearchDock *dock) {
                       MAX(80, CGRectGetMaxX(safe)-20-left), kDockHeight);
 }
 
-static CGFloat parkedBottom(SGRLegacySearchDock *dock) {
-    CGRect slot = parkedSlotForDock(dock);
-    CGRect safe = dock.window.safeAreaLayoutGuide.layoutFrame;
-    if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(dock.window.bounds, dock.window.safeAreaInsets);
-    return CGRectGetMaxY(slot)-CGRectGetMaxY(safe);
+// Park against the window's top, not its transient keyboard safe-area guide.
+// A tab switch can rebuild the guide after the dock has already been laid out.
+static BOOL applyDockVertical(SGRLegacySearchDock *dock, BOOL park, CGFloat focusedBottom) {
+    if (!dock.window || !dock.parkedTopConstraint) return NO;
+    if (park) {
+        CGRect slot = parkedSlotForDock(dock);
+        if (CGRectIsNull(slot)) return NO;
+        CGFloat top = CGRectGetMinY(slot) - CGRectGetMinY(dock.window.bounds);
+        BOOL changed = !dock.parkedTopConstraint.active || fabs(dock.parkedTopConstraint.constant-top) > 0.1;
+        if (changed) {
+            dock.parkedTopConstraint.constant = top;
+            dock.bottomConstraint.active = NO;
+            dock.parkedTopConstraint.active = YES;
+        }
+        return changed;
+    }
+    BOOL changed = !dock.bottomConstraint.active || fabs(dock.bottomConstraint.constant-focusedBottom) > 0.1;
+    if (changed) {
+        dock.parkedTopConstraint.active = NO;
+        dock.bottomConstraint.constant = focusedBottom;
+        dock.bottomConstraint.active = YES;
+    }
+    return changed;
 }
 
 void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
@@ -365,14 +383,18 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
     CGRect slot = SGRLegacySearchTabBarSlot(dock.window);
     BOOL changed = !CGRectIsNull(slot) && !CGRectEqualToRect(slot, dock.parkedSlot);
     if (!CGRectIsNull(slot)) dock.parkedSlot = slot;
-    CGFloat bottom = parkedBottom(dock);
-    if (returning || fabs(dock.bottomConstraint.constant-bottom) > 0.1) {
-        dock.bottomConstraint.constant = bottom;
-        changed = YES;
+    changed = applyDockVertical(dock, YES, 0) || changed;
+    if (returning || changed) {
+        [dock.window setNeedsLayout];
+        [dock setNeedsLayout];
     }
-    // A changed horizontal slot needs a layout pass even when Y is unchanged.
-    if (returning || changed) [dock setNeedsLayout];
-    if (returning) dock.hidden = NO;
+    if (returning) {
+        [UIView performWithoutAnimation:^{
+            [dock.window layoutIfNeeded];
+            [dock layoutIfNeeded];
+            dock.hidden = NO;
+        }];
+    }
 }
 
 static void keyboardChanged(NSNotification *note) {
@@ -401,7 +423,6 @@ static void keyboardChanged(NSNotification *note) {
     if (hiding && !dock.softwareKeyboardSeen && !dock.keyboardParked) return;
     CGFloat constant = -kDockGap - overlap;
     if (park) {
-        constant = parkedBottom(dock);
         objc_setAssociatedObject(dock.header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else if (overlap > 1) {
         objc_setAssociatedObject(dock.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -413,14 +434,15 @@ static void keyboardChanged(NSNotification *note) {
             return;
         }
     }
-    if (fabs(dock.bottomConstraint.constant - constant) < 0.1 && dock.keyboardParked == park) return;
+    if (dock.keyboardParked == park && (park ? dock.parkedTopConstraint.active :
+        (dock.bottomConstraint.active && fabs(dock.bottomConstraint.constant-constant) < 0.1))) return;
     [window layoutIfNeeded];
     dock.closeButton.userInteractionEnabled = !park;
     dock.closeButton.accessibilityElementsHidden = park;
     [UIView animateWithDuration:SGRReduceMotion() ? 0 : sg_keyboardDuration delay:0
         options:sg_keyboardCurve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         dock.keyboardParked = park;
-        dock.bottomConstraint.constant = constant;
+        applyDockVertical(dock, park, constant);
         [dock setNeedsLayout]; [window layoutIfNeeded]; [dock layoutIfNeeded];
         dock.cancelBacking.alpha = dock.closeButton.alpha = park ? 0 : 1;
     } completion:nil];
@@ -860,6 +882,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     if (SGRLegacySearchTransitionOwnsPill(dock.fieldBacking)) restoreBrowsePill(animate);
     restoreDockList(dock);
     dock.filterRow.transform = dock.filterTransform;
+    dock.parkedTopConstraint.active = NO;
     [NSLayoutConstraint deactivateConstraints:dock.dockConstraints];
     UIView *parent = dock.originalParent;
     if (row.superview == dock && parent) {
@@ -929,6 +952,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         if (pill) dock.parkedSlot = sg_originFrame;
         dock.floatingEntry = pill != nil && !SGRReduceMotion();
         dock.fieldBacking = pill ?: [UIView new];
+        if (!pill) dock.fieldBacking.accessibilityIdentifier = @"Vitrine.LegacySearchFieldBacking";
         dock.fieldBacking.userInteractionEnabled = NO;
         dock.cancelBacking = [UIView new]; dock.cancelBacking.userInteractionEnabled = NO;
         if (!dock.floatingEntry) [dock addSubview:dock.fieldBacking];
@@ -958,6 +982,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         dock.frame = CGRectMake(CGRectGetMinX(safe)+kDockMargin, bottomY-kDockGap-kDockHeight, MAX(0, CGRectGetWidth(safe)-2*kDockMargin), kDockHeight);
         [window addSubview:dock];
         dock.bottomConstraint = [dock.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-kDockGap-overlap];
+        dock.parkedTopConstraint = [dock.topAnchor constraintEqualToAnchor:window.topAnchor];
         dock.dockConstraints = @[[dock.leadingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.leadingAnchor constant:kDockMargin],
                                  [dock.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-kDockMargin],
                                  [dock.heightAnchor constraintEqualToConstant:kDockHeight], dock.bottomConstraint];
@@ -993,7 +1018,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         if (resumeParked) {
             [UIView performWithoutAnimation:^{
                 dock.keyboardParked = YES;
-                dock.bottomConstraint.constant = parkedBottom(dock);
+                applyDockVertical(dock, YES, 0);
                 dock.closeButton.userInteractionEnabled = NO;
                 dock.closeButton.accessibilityElementsHidden = YES;
                 dock.cancelBacking.alpha = dock.closeButton.alpha = 0;

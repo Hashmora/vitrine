@@ -19,7 +19,7 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 }
 
 @interface SGRSearchDock ()
-@property (nonatomic, strong) NSLayoutConstraint *bottom;
+@property (nonatomic, strong) NSLayoutConstraint *bottom, *parkedTop;
 @property (nonatomic) BOOL pullEntering;
 @property (nonatomic) CGFloat pullStartWidth;
 @property (nonatomic) BOOL playlistKeyboardParking, softwareKeyboardSeen;
@@ -29,6 +29,7 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 - (void)moveKeyboardTo:(CGFloat)constant overlap:(CGFloat)overlap duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve;
 - (CGRect)playlistParkedSlot;
 - (void)reconcilePlaylistTabBarSlot;
+- (BOOL)applyParkedSlot:(CGRect)slot;
 @property (nonatomic, weak) UIView *pullPreview;
 @property (nonatomic, copy) void (^pullHandoff)(void);
 - (void)liftPullTo:(CGFloat)constant duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve;
@@ -139,6 +140,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     dock.frame = CGRectMake(CGRectGetMinX(safe) + kMargin, CGRectGetMaxY(safe) - kHeight - kGap - (preview && preview.window == window && !SGRReduceMotion() ? 0 : overlap),
                             CGRectGetWidth(safe) - 2 * kMargin, kHeight);
     dock->_capsule = [UIView new];
+    dock->_capsule.accessibilityIdentifier = @"Vitrine.LocalSearchPill";
     [dock addSubview:dock->_capsule];
     dock->_close = [UIButton buttonWithType:UIButtonTypeSystem];
     [dock->_close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:
@@ -170,6 +172,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     dock.translatesAutoresizingMaskIntoConstraints = NO;
     dock.bottom = [dock.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor
                                                    constant: dock.pullEntering ? -kGap : -kGap - overlap];
+    dock.parkedTop = [dock.topAnchor constraintEqualToAnchor:window.topAnchor];
     [NSLayoutConstraint activateConstraints:@[
         [dock.leadingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.leadingAnchor constant:kMargin],
         [dock.trailingAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.trailingAnchor constant:-kMargin],
@@ -338,6 +341,18 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
                       MAX(80, CGRectGetMaxX(safe)-20-left), kHeight);
 }
 
+- (BOOL)applyParkedSlot:(CGRect)slot {
+    if (!self.window || !self.parkedTop || CGRectIsNull(slot)) return NO;
+    CGFloat top = CGRectGetMinY(slot)-CGRectGetMinY(self.window.bounds);
+    BOOL changed = !self.parkedTop.active || fabs(self.parkedTop.constant-top) > 0.1;
+    if (changed) {
+        self.parkedTop.constant = top;
+        self.bottom.active = NO;
+        self.parkedTop.active = YES;
+    }
+    return changed;
+}
+
 - (void)reconcilePlaylistTabBarSlot {
     UIWindow *window = self.window;
     if (!window) return;
@@ -346,14 +361,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     BOOL changed = !CGRectEqualToRect(slot, self.parkedSlot);
     self.parkedSlot = slot;
     if (!self.keyboardParked) return;
-    CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
-    if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
-    CGFloat bottom = CGRectGetMaxY(slot)-CGRectGetMaxY(safe);
-    if (fabs(self.bottom.constant-bottom) > 0.1) {
-        self.bottom.constant = bottom;
-        changed = YES;
-    }
-    if (changed) [self setNeedsLayout];
+    changed = [self applyParkedSlot:slot] || changed;
+    if (changed) { [window setNeedsLayout]; [self setNeedsLayout]; }
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
@@ -377,12 +386,9 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
         return;
     }
     BOOL park = self.playlistKeyboardParking && self.softwareKeyboardSeen && overlap <= 1;
-    if (park && SGRLegacyTabBarOn()) {
-        CGRect safe = window.safeAreaLayoutGuide.layoutFrame;
-        if (CGRectIsEmpty(safe)) safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
-        constant = CGRectGetMaxY([self playlistParkedSlot])-CGRectGetMaxY(safe);
-    }
-    if (fabs(self.bottom.constant-constant) < 0.1 && self.keyboardParked == park) return;
+    BOOL tabPark = park && SGRLegacyTabBarOn();
+    if (self.keyboardParked == park && (tabPark ? self.parkedTop.active :
+        (self.bottom.active && fabs(self.bottom.constant-constant) < 0.1))) return;
     [window layoutIfNeeded];
     _back.userInteractionEnabled = park;
     _back.accessibilityElementsHidden = !park;
@@ -392,7 +398,12 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     [UIView animateWithDuration:SGRReduceMotion() ? 0 : duration delay:0
         options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         self.keyboardParked = park;
-        self.bottom.constant = constant;
+        if (tabPark) [self applyParkedSlot:[self playlistParkedSlot]];
+        else {
+            self.parkedTop.active = NO;
+            self.bottom.constant = constant;
+            self.bottom.active = YES;
+        }
         self->_closeSeparated = !park;
         self->_close.alpha = park ? 0 : 1;
         self->_back.alpha = park ? 1 : 0;
@@ -460,7 +471,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     UIWindow *window = self.window;
     if (!window || view.window != window) return 0;
     CGRect frame = [view convertRect:view.bounds toView:window];
-    CGFloat top = CGRectGetMaxY(window.bounds) - window.safeAreaInsets.bottom + self.bottom.constant - kHeight;
+    CGFloat top = self.parkedTop.active ? CGRectGetMinY([self playlistParkedSlot]) :
+        CGRectGetMaxY(window.bounds) - window.safeAreaInsets.bottom + self.bottom.constant - kHeight;
     return MAX(0, CGRectGetMaxY(frame) - top + kGap);
 }
 

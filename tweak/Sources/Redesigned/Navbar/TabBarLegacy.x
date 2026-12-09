@@ -2121,6 +2121,14 @@ static CGRect tabOriginFrame(SGRLegacyTabBar *bar, UIView *source, CGRect platte
                       CGRectGetMidY(platter) - side/2, side, side);
 }
 
+// Calculate the wide slot from the composed platter, even before Search
+// becomes the selected mode. Both dock owners use the same coordinates.
+static CGRect wideSearchSlot(UIView *host, CGRect platter) {
+    CGFloat side = MIN(kNavCompactCircleSide, CGRectGetHeight(platter));
+    return CGRectMake(20 + side + 8, CGRectGetMidY(platter) - side/2,
+        SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), 20, side, 8), side);
+}
+
 static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, NSArray<UIView *> *sources, CGRect platter, CGRect apartFrame,
                          UIView *navGlass, UIView *navTint, UIView *selPill) {
     UIView *trailSource = bar.apartSource;
@@ -2157,8 +2165,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     CGRect compactLead = CGRectMake(wideSearch ? compactMargin : 21,
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
     CGRect quietCircle = compactLead;
-    if (wideSearch) sg_trailFrame = CGRectMake(CGRectGetMaxX(compactLead) + 8, circleY,
-        SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), compactMargin, side, 8), side);
+    if (wideSearch) sg_trailFrame = wideSearchSlot(host, platter);
     else if (searchMode && sg_minimized) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else if (!trailSource) sg_trailFrame = CGRectZero;
     else if (compact) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
@@ -2455,13 +2462,16 @@ BOOL SGRLegacyTabBarSearchMode(void) { return sg_searchMode && !sg_minimized; }
 CGRect SGRLegacySearchTabBarSlot(UIView *view) {
     UIView *stock = sg_stockBar;
     UIView *host = stock ? objc_getAssociatedObject(stock, &kHostKey) : nil;
-    if (!SGRLegacyTabBarSearchMode() || !view.window || host.window != view.window ||
-        stock.hidden || stock.alpha < 0.01 || CGRectGetWidth(sg_trailFrame) < 80) return CGRectNull;
-    CGRect slot = [host convertRect:sg_trailFrame toView:view];
-    CGRect windowSlot = [view convertRect:slot toView:view.window];
-    if (CGRectGetMinY(windowSlot) < CGRectGetMidY(view.window.bounds) ||
-        CGRectGetMaxY(windowSlot) > CGRectGetMaxY(view.window.bounds) + 1) return CGRectNull;
-    return slot;
+    UIView *bar = stock ? objc_getAssociatedObject(stock, &kBarKey) : nil;
+    UIWindow *window = [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
+    if (!window || !host || host.window != window || !bar || bar.superview != host ||
+        stock.hidden || stock.alpha < 0.01 || CGRectGetHeight(bar.frame) < 40) return CGRectNull;
+    CGRect slot = wideSearchSlot(host, bar.frame);
+    if (CGRectGetWidth(slot) < 80) return CGRectNull;
+    CGRect windowSlot = [host convertRect:slot toView:window];
+    if (CGRectGetMinY(windowSlot) < CGRectGetMidY(window.bounds) ||
+        CGRectGetMaxY(windowSlot) > CGRectGetMaxY(window.bounds) + 1) return CGRectNull;
+    return view == window ? windowSlot : [window convertRect:windowSlot toView:view];
 }
 
 
