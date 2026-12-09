@@ -573,7 +573,8 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     __weak typeof(self) weakSelf = self;
     UIView *hint = _pullHint;
     _searchDock = [SGRSearchDock showField:_searchHeader.field close:^{ [weakSelf closeSearch]; } fromPreview:hint handoff:^{
-        [weakSelf discardPullAnimated:YES];
+        SGModSearchPage *page = weakSelf;
+        if (page && page->_pullHint == hint) [page discardPullAnimated:YES];
     }];
     if (!_searchDock) [self discardPullAnimated:YES];
 }

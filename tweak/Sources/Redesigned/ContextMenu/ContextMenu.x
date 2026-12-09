@@ -2249,7 +2249,8 @@ static void rememberPage(NSString *kind) {
 - (void)reveal {
     if (self.revealed || !self.presented) return;
     self.revealed = YES;
-    if (self.direct && (self.playlistSort || self.libraryCreate)) SGRDropdownDismissFrom(self.anchor);
+    if (_djPickerHosted || (self.direct && (self.playlistSort || self.libraryCreate))) SGRDropdownDismissFrom(self.anchor);
+    _djPickerHosted = NO;
     UIView *container = self.container;
     raiseHost(container.window);
     for (UIView *dimmer in _hiddenDimmers) dimmer.layer.opacity = [[_hiddenDimmers objectForKey:dimmer] floatValue];

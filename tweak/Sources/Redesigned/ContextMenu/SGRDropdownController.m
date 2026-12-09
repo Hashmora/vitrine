@@ -1759,9 +1759,9 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     // Coordinates are in the UIScrollView viewport (including contentOffset).
     // Group separators and header chrome never own a row contact.
     for (SGRDropdownPress *press in self.allButtons) {
-        if (press.hidden) continue;
+        if ((!includeDisabled && !press.enabled) || press.hidden) continue;
         CGRect area = [press convertRect:press.bounds toView:self.scroll];
-        if (CGRectContainsPoint(area, point)) return includeDisabled || press.enabled ? press : nil;
+        if (CGRectContainsPoint(area, point)) return press;
     }
     return nil;
 }
