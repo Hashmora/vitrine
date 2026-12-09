@@ -12,6 +12,8 @@
 // 0 = table cell, 1 = table header, 2 = table footer.
 @property (nonatomic) BOOL nativePlay;
 @property (nonatomic) NSInteger nativePlaySlot;
+@property (nonatomic, weak) UIView *nativePlayRoot;
+@property (nonatomic, copy) NSString *nativePlayOwner;
 // The quick item this row is, by its row title in quickItems(); nil for none.
 @property (nonatomic, copy) NSString *quick;
 @end

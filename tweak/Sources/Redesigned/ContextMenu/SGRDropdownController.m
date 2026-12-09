@@ -2847,6 +2847,12 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     [self clearSourceTouch];
     if ([element isKindOfClass:UIMenu.class]) { [self pushMenu:(UIMenu *)element title:element.title]; return; }
     if (dropdownAttributes(element) & (UIMenuElementAttributesDisabled | UIMenuElementAttributesHidden)) return;
+    if (self.legacyMorph && [element isKindOfClass:UIAction.class] &&
+        [((UIAction *)element).identifier isEqualToString:@"Vitrine.Dropdown.DJPreview"]) {
+        // Preview is an independent action, not selection of a DJ voice.
+        SGRDropdownPerformAction(element);
+        return;
+    }
     if (self.legacyMorph && self.panels.count == 1 && [element isKindOfClass:UIAction.class] &&
         [((UIAction *)element).identifier isEqualToString:SGRDropdownSortAction]) {
         // Unlike a normal row, Sort obtains another native list. Do not
