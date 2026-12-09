@@ -338,6 +338,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (BOOL)takePage:(UIViewController *)page presented:(BOOL)presented;
 - (void)pageArrived;
 - (UIMenu *)livePageMenu;
+- (void)closePage:(dispatch_block_t)then;
 - (BOOL)readPage;
 - (BOOL)isDJPreviewPage:(NSString *)title;
 - (void)refreshDJPreviewRows;
@@ -1405,8 +1406,17 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
 // The page's rows as a menu of their own from the ⋯, under the page's heading, with a way back to the menu.
 - (UIMenu *)livePageMenu {
     __weak SGRMenuSession *weakSelf = self;
-    UIAction *back = [UIAction actionWithTitle:@"Back" image:[UIImage systemImageNamed:@"chevron.backward"] identifier:nil handler:^(UIAction *picked) {
-        weakSelf.pick = ^{ [weakSelf backFromPage]; };
+    NSString *backID = _djPickerHosted && [self isDJPreviewPage:_pageRow.title] ? SGRDropdownDJBackAction : nil;
+    UIAction *back = [UIAction actionWithTitle:@"Back" image:[UIImage systemImageNamed:@"chevron.backward"] identifier:backID handler:^(UIAction *picked) {
+        SGRMenuSession *session = weakSelf;
+        if (session && session->_djPickerHosted && SGRDropdownReturnHostedRows(session.anchor)) {
+            session->_djPickerHosted = NO;
+            // Return only the native page. More and the original session
+            // remain presented, so there is no menuEnded/reopenWith cycle.
+            [session closePage:^{}];
+            return;
+        }
+        if (session) session.pick = ^{ [weakSelf backFromPage]; };
     }];
     UIMenu *menu = [UIMenu menuWithTitle:_pageTitle ?: _pageRow.title image:nil identifier:pageMenuIdentifier(_pageRow.title) options:0
                                 children:@[inlineGroup(@[back]), inlineGroup([self pageRowElements])]];

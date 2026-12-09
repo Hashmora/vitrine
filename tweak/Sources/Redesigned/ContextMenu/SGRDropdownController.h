@@ -38,11 +38,14 @@ void SGRDropdownRefreshContentSize(UIViewController *content);
 // visible, then use the same in-place hosted glass morph as the player.
 BOOL SGRDropdownHoldForRows(UIView *anchor);
 BOOL SGRDropdownMorphToRows(UIView *anchor, UIMenu *(^builder)(void), NSNotificationName name, id object);
+// Return a hosted submenu to its original rows without dismissing the overlay.
+BOOL SGRDropdownReturnHostedRows(UIView *anchor);
 #define SGRDropdownSortAction @"Vitrine.PlaylistMenu.Sort"
 #define SGRDropdownSortOption @"Vitrine.PlaylistSort.Option"
 #define SGRDropdownSpeedAction @"com.vitrine.dropdown.speed"
 #define SGRDropdownLyricsAction @"com.vitrine.dropdown.lyrics"
 
 #define SGRDropdownDJPickerAction @"Vitrine.Dropdown.DJPicker"
+#define SGRDropdownDJBackAction @"Vitrine.Dropdown.DJBack"
 #define SGRDropdownDJVoicePrefix @"Vitrine.Dropdown.DJVoice."
 #define SGRDropdownDJPreviewPrefix @"Vitrine.Dropdown.DJPreview."

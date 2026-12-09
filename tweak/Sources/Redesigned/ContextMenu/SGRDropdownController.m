@@ -1522,7 +1522,8 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     if ([element isKindOfClass:UIAction.class]) {
         NSString *identifier = ((UIAction *)element).identifier;
         if ([identifier isEqualToString:@"Vitrine.Dropdown.DeferredStatus"] ||
-            [identifier isEqualToString:SGRDropdownSortAction] || [identifier isEqualToString:SGRDropdownDJPickerAction] || sortOption)
+            [identifier isEqualToString:SGRDropdownSortAction] || [identifier isEqualToString:SGRDropdownDJPickerAction] ||
+            [identifier isEqualToString:SGRDropdownDJBackAction] || sortOption)
             press.accessibilityIdentifier = sortOption ? SGRDropdownSortOption : identifier;
     }
     if ([element isKindOfClass:UIMenu.class] && [((UIMenu *)element).identifier isEqualToString:@"com.vitrine.systemmenu.more"])
@@ -2258,11 +2259,18 @@ static __weak SGRDropdownPresentation *sg_hostedTransition;
 @property (nonatomic) BOOL morphReversing;
 @property (nonatomic, strong) UIMenuElement *reverseSelection;
 @property (nonatomic) BOOL hostedTransitioning;
+@property (nonatomic) BOOL hostedReturning;
 @property (nonatomic, strong) UIMenu *morphPendingRoot;
 @property (nonatomic, strong) UIMenu *rootMenu;
 @property (nonatomic, copy) UIMenu *(^liveRowsBuilder)(void);
 @property (nonatomic, strong) id liveRowsObserver;
 @property (nonatomic) BOOL liveRowsPending;
+// Preserve the resolved More menu, the same glass panel and its scroll
+// position while the native voice picker is hosted in that panel.
+@property (nonatomic, strong) UIMenu *liveRowsSourceMenu;
+@property (nonatomic) CGRect liveRowsSourceFrame;
+@property (nonatomic) CGPoint liveRowsSourceOffset;
+- (BOOL)returnHostedRows;
 - (BOOL)transitionToLiveRows:(UIMenu *(^)(void))builder notification:(NSNotificationName)name object:(id)object;
 - (void)refreshLiveRows;
 - (void)beginHostedTransitionForPanel:(SGRDropdownPanel *)panel from:(CGRect)from target:(CGRect)target content:(UIView *)content;
@@ -2882,6 +2890,12 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     [self clearSourceTouch];
     if ([element isKindOfClass:UIMenu.class]) { [self pushMenu:(UIMenu *)element title:element.title]; return; }
     if (dropdownAttributes(element) & (UIMenuElementAttributesDisabled | UIMenuElementAttributesHidden)) return;
+    if (self.legacyMorph && self.liveRowsBuilder && self.liveRowsSourceMenu &&
+        [element isKindOfClass:UIAction.class] && [((UIAction *)element).identifier isEqualToString:SGRDropdownDJBackAction]) {
+        // Unlike a selection, Back closes only the hidden native picker.
+        SGRDropdownPerformAction(element);
+        return;
+    }
     if (self.legacyMorph && [element isKindOfClass:UIAction.class] &&
         ([((UIAction *)element).identifier isEqualToString:@"Vitrine.Dropdown.DJPreview"] ||
          [((UIAction *)element).identifier hasPrefix:SGRDropdownDJPreviewPrefix])) {
@@ -3497,8 +3511,15 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         UIView *old = panel.morphOutgoingContent, *incoming = self.hostedIncoming;
         old.center = CGPointMake(CGRectGetMidX(panel.bounds),CGRectGetMidY(panel.bounds));
         incoming.center = CGPointMake(CGRectGetMidX(panel.bounds),CGRectGetMidY(panel.bounds));
-        old.alpha = 1-morphSmooth(t/0.58);
-        incoming.alpha = morphSmooth((t-0.16)/0.74);
+        // Play the forward content curves backwards on DJ -> More, not
+        // merely another forward crossfade with the two snapshots swapped.
+        if (self.hostedReturning) {
+            old.alpha = morphSmooth((1-t-0.16)/0.74);
+            incoming.alpha = 1-morphSmooth((1-t)/0.58);
+        } else {
+            old.alpha = 1-morphSmooth(t/0.58);
+            incoming.alpha = morphSmooth((t-0.16)/0.74);
+        }
         NSInteger blur = (NSInteger)lround(7*lens);
         if (panel.morphContentBlurStep != blur) {
             panel.morphContentBlurStep = blur;
@@ -3694,7 +3715,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
         UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.morphPanel.morphOutgoingContent removeFromSuperview];
     self.hostedIncoming = nil; self.hostedMeshes = nil; self.hostedOriginalMesh = nil;
-    self.hostedOriginalFilters = nil; self.morphHosted = NO; self.hostedTransitioning = NO;
+    self.hostedOriginalFilters = nil; self.morphHosted = NO; self.hostedTransitioning = NO; self.hostedReturning = NO;
 }
 - (BOOL)transitionToContent:(UIViewController *)controller preferredSize:(CGSize)size expanding:(BOOL)expanding {
     if (!self.legacyMorph || self.closing || self.embedded || !self.window || !controller || self.panels.count != 1) return NO;
@@ -3790,6 +3811,18 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     panel.userInteractionEnabled = NO;
     self.hostedTransitioning = YES;
     BOOL ownedRows = self.waitingForOwnedRows;
+    // Only the DJ picker advertises this explicit hosted Back action.
+    BOOL djBack = NO;
+    for (UIMenuElement *group in menu.children) {
+        if (![group isKindOfClass:UIMenu.class]) continue;
+        for (UIMenuElement *item in ((UIMenu *)group).children)
+            if ([item isKindOfClass:UIAction.class] && [((UIAction *)item).identifier isEqualToString:SGRDropdownDJBackAction]) djBack = YES;
+    }
+    if (ownedRows && djBack && panel.isSubmenu && [panel.menu.identifier isEqualToString:@"com.vitrine.systemmenu.more"]) {
+        self.liveRowsSourceMenu = panel.menu;
+        self.liveRowsSourceFrame = panel.frame;
+        self.liveRowsSourceOffset = panel.scroll.contentOffset;
+    }
     self.liveRowsBuilder = builder;
     self.waitingForOwnedRows = NO;
     self.morphPendingRoot = nil;
@@ -3810,6 +3843,50 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
         if (object && ![note.object isEqual:object]) return;
         dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf refreshLiveRows]; });
     }];
+    return YES;
+}
+- (BOOL)returnHostedRows {
+    if (self.closing || self.popping || self.hostedTransitioning || !self.window ||
+        !self.liveRowsBuilder || !self.liveRowsSourceMenu || self.panels.count < 2) return NO;
+    [self finishPlayerMorph];
+    SGRDropdownPanel *panel = self.panels.lastObject;
+    [panel resetElastic];
+    [self clearSourceTouch];
+    panel.userInteractionEnabled = NO;
+    self.hostedTransitioning = YES;
+    // Invalidate provider refreshes before rebuilding More. Late preview
+    // replies must never replace it with DJ rows again.
+    if (self.liveRowsObserver) [NSNotificationCenter.defaultCenter removeObserver:self.liveRowsObserver];
+    self.liveRowsObserver = nil; self.liveRowsBuilder = nil; self.liveRowsPending = NO;
+    self.morphPendingRoot = nil;
+    CGRect from = panel.frame;
+    UIView *old = [panel.scroll snapshotViewAfterScreenUpdates:NO];
+    old.frame = panel.bounds; old.userInteractionEnabled = NO;
+    if (old) [panel addSubview:old];
+    panel.morphOutgoingContent = old;
+    UIMenu *menu = self.liveRowsSourceMenu;
+    CGRect target = self.liveRowsSourceFrame;
+    CGPoint offset = self.liveRowsSourceOffset;
+    self.liveRowsSourceMenu = nil;
+    panel.liveSourceRows = NO;
+    [self loadMenu:menu intoPanel:panel title:menu.title maximum:MIN(kPanelMaximum, [self submenuAvailableHeight:menu])];
+    // Reuse the original logical frame; if safe geometry has changed,
+    // remeasure using the normal submenu layout rather than the root.
+    target.size.height = panel.actualHeight;
+    target.origin.y = [self submenuYForHeight:panel.actualHeight menu:menu];
+    target.origin.x = CGRectGetMinX(self.origin);
+    panel.frame = target;
+    [panel layoutIfNeeded];
+    panel.frame = from;
+    panel.scroll.frame = (CGRect){CGPointZero,target.size};
+    CGFloat limit = MAX(0,panel.scroll.contentSize.height-panel.scroll.bounds.size.height);
+    panel.scroll.contentOffset = CGPointMake(offset.x,MIN(MAX(0,offset.y),limit));
+    panel.scroll.alpha = 0;
+    self.hostedReturning = YES;
+    [self beginHostedTransitionForPanel:panel from:from target:target content:panel.scroll];
+    [panel.resolution begin];
+    [self restoreStackAppearance];
+    SGLog(@"system menu: DJ voice picker returning to More panel");
     return YES;
 }
 - (void)refreshLiveRows {
@@ -3909,7 +3986,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     [self clearSourceTouch];
     self.reverseSelection = nil;
     if (self.liveRowsObserver) [NSNotificationCenter.defaultCenter removeObserver:self.liveRowsObserver];
-    self.liveRowsObserver = nil; self.liveRowsBuilder = nil; self.liveRowsPending = NO;
+    self.liveRowsObserver = nil; self.liveRowsBuilder = nil; self.liveRowsPending = NO; self.liveRowsSourceMenu = nil;
     // Atomically hand the last compact lens back to the real button.
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -4077,6 +4154,10 @@ BOOL SGRDropdownMorphToRows(UIView *anchor, UIMenu *(^builder)(void), NSNotifica
     SGRDropdownPresentation *live = sg_currentDropdown;
     return anchor.window && live.anchor == anchor && live.waitingForOwnedRows &&
         [live transitionToLiveRows:builder notification:name object:object];
+}
+BOOL SGRDropdownReturnHostedRows(UIView *anchor) {
+    SGRDropdownPresentation *live = sg_currentDropdown;
+    return anchor.window && live.anchor == anchor && [live returnHostedRows];
 }
 BOOL SGRDropdownPresentAdaptiveContent(UIView *anchor, UIViewController *content, CGSize preferredSize) {
     return sgrDropdownPresentHostedContent(anchor, content, preferredSize, YES);
