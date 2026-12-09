@@ -854,6 +854,7 @@ static void formatChanged(void *refCon, AudioUnit unit, AudioUnitPropertyID prop
     dispatch_async(sg_outputsQueue, ^{
         pthread_mutex_lock(&sg_outputsLock);
         if (atomic_load(&output->unit) == unit) {
+            stopTailLocked(output, @"format listener");
             AudioStreamBasicDescription client, hardware;
             settle(output, &client, &hardware);
             SGLog(@"audio: output %p's format changed: Spotify's side %@, the hardware's %@", unit, formatText(&client), formatText(&hardware));
@@ -878,6 +879,7 @@ static void sourceChanged(AudioUnit unit) {
             pthread_mutex_lock(&sg_outputsLock);
             AudioStreamBasicDescription client, hardware;
             if (atomic_load(&output->unit) == outputUnit && atomic_load(&output->source) == unit) {
+                stopTailLocked(output, @"source listener");
                 settle(output, &client, &hardware);
                 if (output == music()) applyToFormat();
             }

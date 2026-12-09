@@ -7,6 +7,7 @@ This tests output lifetime, not the acoustic amplitude of the tail.
 import argparse
 import datetime as dt
 import json
+import re
 from pathlib import Path
 import time
 import urllib.parse
@@ -18,10 +19,14 @@ def main():
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--hold', type=float, default=4.0)
     p.add_argument('--compare-next', action='store_true')
+    p.add_argument('--verify-tail', action='store_true', help='Require completed tail with nonzero DSP and wet frames; hold >= 8')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
     if not 1 <= a.port <= 65535 or not 1 <= a.hold <= 10:
         p.error('port must be 1..65535; hold must be 1..10 seconds')
+    if a.verify_tail and a.hold < 8:
+        p.error('--verify-tail requires --hold >= 8')
+    lines = []
     root = a.output.expanduser() / ('vitrine-reverb-pause-' + dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
     root.mkdir(parents=True)
     events = []
@@ -99,6 +104,16 @@ def main():
                 events.append({'log_error': str(error)})
         (root / 'timeline.json').write_text(json.dumps(events, indent=2, ensure_ascii=False) + '\n')
         print(f'Saved: {root}')
+    if a.verify_tail:
+        texts = [line.get('text', '') for line in lines]
+        begin = next((i for i, t in enumerate(texts) if 'reverb tail began' in t), None)
+        if begin is None:
+            raise RuntimeError('No logical tail start; inspect lifecycle availability and Reverb settings')
+        end = next((t for t in texts[begin+1:] if 'reverb tail ended' in t), '')
+        m = re.search(r'decay complete.*status=0 input_frames=(\d+) dsp_frames=(\d+) wet_frames=(\d+)', end)
+        if not m or not all(int(n) > 0 for n in m.groups()):
+            raise RuntimeError(f'Tail render proof failed: {end or "no completed tail"}')
+        print('Tail render proof passed (nonzero DSP blocks, not an acoustic recording)')
 
 
 if __name__ == '__main__':
