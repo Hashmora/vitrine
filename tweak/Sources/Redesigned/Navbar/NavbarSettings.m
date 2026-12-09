@@ -490,18 +490,6 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     NSMutableArray<NSDictionary *> *main = [NSMutableArray array], *apart = [NSMutableArray array];
     for (NSDictionary *entry in shown) if (![splitStock containsObject:entry[SGRNavbarID]]) [main addObject:entry];
     [apart addObjectsFromArray:splitList];
-    // With no explicit split, mirror the automatic stock Search button.
-    if (SGRLegacyTabBarOn() && !apart.count && main.count >= 2 &&
-        (!SGEnabled(SGRKeyNavbarGroupShortTabs) || main.count > SGRLegacyFoldLimit)) {
-        for (NSDictionary *entry in [main copy]) {
-            NSString *title = [entry[SGRNavbarTitle] lowercaseString];
-            if (!entry[SGRNavbarURI] && title && [@[@"search", @"поиск", @"suche", @"recherche", @"buscar", @"cerca"] containsObject:title]) {
-                [apart addObject:entry];
-                [main removeObjectIdenticalTo:entry];
-                break;
-            }
-        }
-    }
     // The fallback bar folds the split tab into the capsule when the bar is this short (TabBarLegacy.x).
     // The split tab stands where the tab list puts it, as on the bar.
     if (SGRLegacyTabBarOn() && SGEnabled(SGRKeyNavbarGroupShortTabs) && main.count && apart.count && main.count + apart.count <= SGRLegacyFoldLimit) {

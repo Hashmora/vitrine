@@ -745,12 +745,11 @@ static UIView *trailingSource(NSArray<UIView *> *items) {
         trail = item;
         apartCount++;
     }
-    // An explicitly configured non-Search split wins; do not silently
-    // discard a user's layout. Otherwise pin the stock Search as Music does.
+    // Only the explicit Split Tabs assignment creates a permanent trailing
+    // circle. Search presentation is independent (placeCompact) and still
+    // creates its temporary field when the Search page is selected.
     if (apartCount >= items.count) return nil;
-    if (trail) return trail;
-    if (items.count >= 2) for (UIView *item in items) if (isSearchSource(item)) return item;
-    return nil;
+    return trail;
 }
 
 // Create pushes no screen, it only pops a menu open, so it is never the bar's real selected tab. The row's items are
