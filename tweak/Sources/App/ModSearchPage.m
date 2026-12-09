@@ -758,10 +758,10 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
 }
 
 - (void)updateSettingsInsets {
-    [super updateSettingsInsets];
-    if (!_filtering) return;
+    if (!_filtering) { [super updateSettingsInsets]; return; }
     UITableView *table = self.tableView;
     UIEdgeInsets inset = table.contentInset;
+    inset.bottom = SGBarBottomInsetForView(table);
     CGFloat headerRoom = _searchDock ? 0 : kSearchHeaderHeight;
     inset.top = _baseSearchTop + headerRoom;
     if (_searchDock) {
