@@ -6,7 +6,8 @@
 
 static const CGFloat kSearchHeight = 38, kSearchHeaderHeight = 48, kRevealPull = 36;
 static char kSearchPane, kSearchDim, kCancelPane, kPullHintPane, kPullHintDim;
-static NSString *const kSettingsSearchHistory = @"vitrine.settings.search.history";
+static NSString *const kSettingsSearchHistory = @"vitrine.settings.search.visitedSettings";
+static NSString *const kOldQueryHistory = @"vitrine.settings.search.history";
 static const CGFloat kSettingsPullLead = 50, kSettingsPullDistance = 42;
 
 // Compact field with Search's glass material. Like playlist Find, the inactive field
@@ -116,7 +117,8 @@ static const CGFloat kSettingsPullLead = 50, kSettingsPullDistance = 42;
 @interface SGModSearchEntry : NSObject
 @property (nonatomic, copy) NSString *title, *breadcrumb, *text, *normalizedTitle, *normalizedEnglish;
 @property (nonatomic, copy) NSArray<SGModSearchStep *> *steps;
-@property (nonatomic, copy) NSString *symbol;
+@property (nonatomic, copy) NSString *symbol, *sectionSymbol;
+@property (nonatomic, strong) UIColor *sectionTint;
 @property (nonatomic, strong) UIColor *tint;
 @property (nonatomic) BOOL openPage;
 @property (nonatomic) NSInteger rank;
@@ -170,6 +172,8 @@ static void appendEntry(NSMutableArray<SGModSearchEntry *> *entries, SGModRow *r
     entry.steps = steps;
     entry.symbol = row.symbol ?: symbol;
     entry.tint = row.tint ?: tint;
+    entry.sectionSymbol = symbol ?: row.symbol;
+    entry.sectionTint = tint ?: row.tint;
     // A choice (unlike a page link) is a setting in its own right; show the original row first.
     entry.openPage = row.page != nil && (alias || !row.searchTerms.count);
     [entries addObject:entry];
@@ -270,7 +274,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     UIViewPropertyAnimator *_pullBlurAnimator;
     BOOL _pullExpanded;
     CGFloat _pullOrigin;
-    NSArray<NSString *> *_historyRows;
+    NSArray<SGModSearchEntry *> *_historyRows;
 }
 
 - (void)viewDidLoad {
@@ -373,23 +377,58 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:layout completion:nil];
 }
 
-- (void)rememberQuery {
-    NSString *query = [_searchHeader.field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!query.length || query.length > 200) return;
-    NSMutableArray *history = [[NSUserDefaults.standardUserDefaults stringArrayForKey:kSettingsSearchHistory] mutableCopy] ?: [NSMutableArray new];
-    NSIndexSet *duplicates = [history indexesOfObjectsPassingTest:^BOOL(NSString *value, NSUInteger index, BOOL *stop) { return [value caseInsensitiveCompare:query] == NSOrderedSame; }];
-    [history removeObjectsAtIndexes:duplicates]; [history insertObject:query atIndex:0];
+// Save identities, not search strings or localized titles. Prefer the actual
+// preference key; for pages/actions without keys use the descriptor path.
+static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
+    SGModSearchStep *last = entry.steps.lastObject;
+    if (last.key.length) return @[@"key", last.key];
+    NSMutableArray *parts = [NSMutableArray arrayWithObject:@"path"];
+    for (SGModSearchStep *step in entry.steps) {
+        [parts addObject:step.sectionTitle ?: @""];
+        [parts addObject:step.key.length ? step.key : step.title ?: @""];
+    }
+    return parts;
+}
+
+- (void)ensureSearchCatalog {
+    if (_catalog) return;
+    NSMutableArray *catalog = [NSMutableArray array];
+    collectEntries(_original, @[@"Vitrine"], @[], nil, nil, catalog);
+    _catalog = [catalog copy];
+}
+
+- (void)rememberSetting:(SGModSearchEntry *)entry {
+    if (!entry.steps.count) return;
+    NSArray *identity = historyIdentity(entry);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableArray *history = [[defaults arrayForKey:kSettingsSearchHistory] mutableCopy] ?: [NSMutableArray new];
+    [history removeObject:identity];
+    [history insertObject:identity atIndex:0];
     if (history.count > 12) [history removeObjectsInRange:NSMakeRange(12, history.count-12)];
-    [NSUserDefaults.standardUserDefaults setObject:history forKey:kSettingsSearchHistory];
+    [defaults setObject:history forKey:kSettingsSearchHistory];
 }
 
 - (void)showSearchHistory {
-    _historyRows = [NSUserDefaults.standardUserDefaults stringArrayForKey:kSettingsSearchHistory] ?: @[];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    // The old format held raw queries and cannot identify a selected row.
+    [defaults removeObjectForKey:kOldQueryHistory];
+    [self ensureSearchCatalog];
+    NSMutableArray<SGModSearchEntry *> *entries = [NSMutableArray new];
     NSMutableArray *rows = [NSMutableArray new];
-    for (NSString *query in _historyRows) {
-        SGModRow *row = SGActionRow(query, nil, ^{}); row.symbol = @"clock.arrow.circlepath";
-        [rows addObject:row];
+    for (id identity in [defaults arrayForKey:kSettingsSearchHistory]) {
+        if (![identity isKindOfClass:NSArray.class]) continue;
+        for (SGModSearchEntry *entry in _catalog) {
+            // Prefer the actual setting title, not a search alias.
+            if (![entry.title isEqualToString:entry.steps.lastObject.title] || ![historyIdentity(entry) isEqual:identity]) continue;
+            [entries addObject:entry];
+            SGModRow *row = SGActionRow(entry.title, entry.breadcrumb, ^{});
+            row.symbol = entry.sectionSymbol ?: @"gearshape";
+            row.tint = entry.sectionTint;
+            [rows addObject:row];
+            break;
+        }
     }
+    _historyRows = [entries copy];
     if (rows.count) [rows addObject:SGActionRow(@"Clear recent searches", nil, ^{})];
     [self replaceSettingsSections:rows.count ? @[SGSection(@"Recent searches", rows)] : @[]];
 }
@@ -626,7 +665,6 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 - (void)closeSearch {
     if (!_searchOpen) return;
     [self discardPullAnimated:NO];
-    [self rememberQuery];
     [_searchHeader.field resignFirstResponder];
     [_searchDock restoreField];
     _searchDock = nil;
@@ -731,7 +769,6 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
-    [self rememberQuery];
     [field resignFirstResponder];
     return YES;
 }
@@ -747,11 +784,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
         return;
     }
     _historyRows = nil;
-    if (!_catalog) {
-        NSMutableArray *catalog = [NSMutableArray array];
-        collectEntries(_original, @[@"Vitrine"], @[], nil, nil, catalog);
-        _catalog = [catalog copy];
-    }
+    [self ensureSearchCatalog];
     NSString *phrase = normalized(query);
     NSMutableArray<SGModSearchEntry *> *matches = [NSMutableArray array];
     for (SGModSearchEntry *entry in _catalog) {
@@ -780,25 +813,22 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [super tableView:table cellForRowAtIndexPath:path];
-    if (_filtering && path.section == 0 && path.row < (NSInteger)_results.count) cell.accessoryView = SGChevronView();
+    if (_filtering && path.section == 0 && path.row < (NSInteger)(_historyRows ?: _results).count) cell.accessoryView = SGChevronView();
     return cell;
 }
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     if (!_filtering) { [super tableView:table didSelectRowAtIndexPath:path]; return; }
     [table deselectRowAtIndexPath:path animated:YES];
-    if (path.section == 0 && _historyRows) {
-        if (path.row < (NSInteger)_historyRows.count) {
-            _searchHeader.field.text = _historyRows[(NSUInteger)path.row];
-            [self queryChanged];
-        } else if (path.row == (NSInteger)_historyRows.count) {
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:kSettingsSearchHistory];
-            [self showSearchHistory];
-        }
+    if (path.section != 0) return;
+    if (_historyRows && path.row == (NSInteger)_historyRows.count) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:kSettingsSearchHistory];
+        [self showSearchHistory];
         return;
     }
-    if (path.section != 0 || path.row >= (NSInteger)_results.count) return;
-    SGModSearchEntry *entry = _results[(NSUInteger)path.row];
+    NSArray<SGModSearchEntry *> *entries = _historyRows ?: _results;
+    if (path.row >= (NSInteger)entries.count) return;
+    SGModSearchEntry *entry = entries[(NSUInteger)path.row];
     SGModPage *owner = self;
     SGModRow *row = nil;
     BOOL waiting = NO;
@@ -816,7 +846,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
         owner = (SGModPage *)child;
     }
     if (!row) { _catalog = nil; [self queryChanged]; return; }
-    [self rememberQuery];
+    if (!waiting) [self rememberSetting:entry];
     [_searchHeader.field resignFirstResponder];
     if (entered) entered();
     if (!waiting && entry.openPage && row.page) {
