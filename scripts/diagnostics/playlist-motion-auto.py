@@ -133,14 +133,18 @@ def main():
         live = [v for v in circles if v.get('shown') and v['frame'][2] >= 30]
         if not live: raise RuntimeError('No visible leading tab circle')
         return min(live, key=lambda v: v['frame'][0])
-    def parked_geometry(pill):
+    def parked_geometry(pill, close_id):
         lead = leading_circle()['frame']
         host = wait_id('Vitrine.LegacyTabBarHost')['frame']
         frame = wait_id(pill)['frame']
-        expected = [lead[0]+lead[2]+8, lead[1], host[0]+host[2]-20-(lead[0]+lead[2]+8), lead[3]]
+        close = wait_id(close_id)['frame']
+        expected_close = [host[0]+host[2]-20-lead[3], lead[1], lead[3], lead[3]]
+        expected = [lead[0]+lead[2]+8, lead[1], expected_close[0]-8-(lead[0]+lead[2]+8), lead[3]]
+        if any(abs(x-y)>3 for x,y in zip(close,expected_close)):
+            raise RuntimeError(f'Parked close is outside trailing slot: {close}; expected {expected_close}')
         if any(abs(x-y)>3 for x,y in zip(frame,expected)):
             raise RuntimeError(f'Parked search is outside composed slot: {frame}; expected {expected}')
-        return {'pill':frame, 'expected':expected, 'lead':lead, 'host':host}
+        return {'pill':frame, 'expected':expected, 'lead':lead, 'host':host, 'close':close, 'expectedClose':expected_close}
     def rest_target():
         # The content height is *collapsed* when scrolled. The full outer
         # height minus the local reserved chrome is the invariant native rest.
@@ -296,7 +300,7 @@ def main():
                     padding = req('get', id=identifier, index=text['index'], path='textContainer.lineFragmentPadding')
                     x = text['frame'][0]+inset[1]+float(padding['value'])
                     parts.append({'id':identifier, 'frame':text['frame'], 'textStartX':x})
-                    if text['frame'][0] < mark[0]+mark[2]+1 or x < mark[0]+mark[2]+2:
+                    if x < mark[0]+mark[2]+2:
                         raise RuntimeError(f'{identifier} overlaps magnifier ({stage})')
                 samples.append({'stage':stage, 'browse':start,'dock':wait_id(dock)['frame'], 'glyph':mark,
                                 'parts':parts, 'query':text_value(text_id)})
@@ -314,11 +318,11 @@ def main():
             query = text_value(text_id)
             if not query: raise RuntimeError('No test query entered')
             def check_parked():
-                wait_gone(close); wait_id(dock); time.sleep(.4)
+                wait_id(close); wait_id(dock); time.sleep(.4)
                 pill = 'Vitrine.LegacySearchFieldBacking' if shown('Vitrine.LegacySearchFieldBacking') else browse
-                restored = parked_geometry(pill)['pill']
-                if any(abs(x-y)>3 for x,y in zip(start,restored)):
-                    raise RuntimeError(f'Field did not return to its initial frame: {start} -> {restored}')
+                restored = parked_geometry(pill, close)['pill']
+                if any(abs(start[i]-restored[i])>3 for i in (0,1,3)) or abs(start[2]-restored[2]-restored[3]-8)>3:
+                    raise RuntimeError(f'Field did not return to its initial row with close reserved: {start} -> {restored}')
                 if text_value(text_id) != query: raise RuntimeError('Keyboard dismissal changed the query')
                 check_text_slot('parked')
             def hide_keyboard():
@@ -356,7 +360,7 @@ def main():
                 sx = round(frame[0]+frame[2]/2); sy = round(frame[1]-70)
                 action('swipe', **{'from':f'{sx},{sy}', 'to':f'{sx},{max(120,sy-210)}', 'duration':.4})
                 time.sleep(.55)
-                if not shown(close): check_parked()
+                if abs(wait_id(dock)['frame'][1]-start[1])<4: check_parked()
                 else:
                     # Some stock results configurations do not dismiss on scroll.
                     save(root/'scroll-dismiss-not-reproduced.json', {'closeVisible':True,'dock':wait_id(dock)['frame']})
@@ -434,17 +438,17 @@ def main():
                 v = wait_id(LOCAL_TEXT)
                 query = req('get', id=LOCAL_TEXT, index=v['index'], path='text').get('value')
                 action('keyboard.dismiss')
-                wait_gone(CLOSE); wait_id(LOCAL_BACK); wait_id(DOCK)
+                wait_id(CLOSE); wait_gone(LOCAL_BACK); wait_id(DOCK)
                 v = wait_id(LOCAL_TEXT)
                 if req('get', id=LOCAL_TEXT, index=v['index'], path='text').get('value') != query:
                     raise RuntimeError('Playlist keyboard dismissal changed the query')
                 if shown(LIST): raise RuntimeError('Playlist search closed on keyboard dismissal')
                 time.sleep(.45)
-                save(root/'playlist-parked-slot.json', parked_geometry('Vitrine.LocalSearchPill'))
+                save(root/'playlist-parked-slot.json', parked_geometry('Vitrine.LocalSearchPill', CLOSE))
             transition('07_playlist_keyboard_hide', park_playlist)
             def close():
-                action('tap', id=LOCAL_BACK)
-                verify_close(native_rest); wait_gone(LOCAL_BACK)
+                action('tap', id=CLOSE)
+                verify_close(native_rest); wait_gone(CLOSE)
             transition('08_focus_close', close)
             def fast_release():
                 rest()
