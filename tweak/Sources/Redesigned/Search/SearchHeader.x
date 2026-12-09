@@ -116,6 +116,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, weak) UITextView *insetText;
 @property(nonatomic, strong) NSMapTable<UITextView *, NSValue *> *nativeTextFrames, *appliedTextFrames;
 @property(nonatomic) BOOL aligningText;
+@property(nonatomic, strong) CADisplayLink *textGeometryLink;
 @property(nonatomic) CGFloat normalFillLeading, normalFillWidth;
 @property(nonatomic, strong) UIImageView *standaloneMagnifier;
 @property(nonatomic) BOOL softwareKeyboardSeen, closeRequested;
@@ -135,6 +136,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic) NSUInteger entryEpoch;
 @property(nonatomic) CGRect fieldTarget, cancelTarget;
 - (void)closeTapped;
+- (void)verifyTextGeometry:(CADisplayLink *)link;
 @end
 
 static SGRLegacySearchDock *sg_dock;
@@ -361,6 +363,7 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
     if (!selected) {
         if (dock.tabSuspended) return;
         dock.tabSuspended = YES;
+        dock.textGeometryLink.paused = YES;
         [UIView performWithoutAnimation:^{
             if (dock.floatingEntry) finishFloatingEntry(dock);
             dock.hidden = YES;
@@ -377,6 +380,7 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
     BOOL returning = dock.tabSuspended;
     if (returning) {
         dock.tabSuspended = NO;
+        dock.textGeometryLink.paused = NO;
         dock.keyboardParked = YES;
     }
     if (!dock.keyboardParked) return;
@@ -699,6 +703,17 @@ static void adjustDockList(SGRLegacySearchDock *dock) {
 static void undockSearch(UIViewController *header, BOOL animate);
 
 @implementation SGRLegacySearchDock
+// Swift's text component is also positioned by its parent through center /
+// bounds. Validate only the live input, without walking the page every frame.
+// A stable frame is a no-op; repair a late native write before the next render.
+- (void)verifyTextGeometry:(CADisplayLink *)link {
+    if (!self.ready || self.hidden || self.tabSuspended || self.floatingEntry || self.layingOut || self.aligningText || !self.window) return;
+    UITextView *text = self.insetText;
+    NSValue *applied = text ? [self.appliedTextFrames objectForKey:text] : nil;
+    if (!text || ![text isDescendantOfView:self.nativeRow] || !applied || !CGRectEqualToRect(text.frame, applied.CGRectValue)) {
+        [UIView performWithoutAnimation:^{ alignSearchText(self, fieldFill(self.nativeRow)); }];
+    }
+}
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window && sg_dock == self) {
@@ -890,6 +905,8 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     // Switching tabs is not Cancel. Do not leave a window-level pill or a
     // pending reverse animation over the destination tab.
     if (leaving && !dock.closeRequested) animate = NO;
+    [dock.textGeometryLink invalidate];
+    dock.textGeometryLink = nil;
     sg_dock = nil;
     ++dock.entryEpoch;
     dock.floatingEntry = NO;
@@ -1008,7 +1025,8 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         [dock addSubview:dock.closeButton];
         dock.clearButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [dock.clearButton setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:
-            [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+            [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+        dock.clearButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
         dock.clearButton.tintColor = [UIColor colorWithWhite:1 alpha:0.60];
         dock.clearButton.accessibilityIdentifier = @"Vitrine.LegacySearchClear";
         [dock.clearButton addTarget:dock action:@selector(clearTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -1070,6 +1088,8 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
             }];
         }
         dock.ready = YES;
+        dock.textGeometryLink = [CADisplayLink displayLinkWithTarget:dock selector:@selector(verifyTextGeometry:)];
+        [dock.textGeometryLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         if (!resumeParked && hadFocus && !text.isFirstResponder) {
             __weak UIView *weakText = text;
             dispatch_async(dispatch_get_main_queue(), ^{ if (sg_dock == dock && weakText.window == dock.window) [weakText becomeFirstResponder]; });
@@ -1230,6 +1250,16 @@ static BOOL inSearchPage(UIView *container) {
 // Reconcile after its own setters and layout, scoped to the current dock.
 %group SGRLegacySearchTextSlot
 %hook _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView
+- (void)setCenter:(CGPoint)center {
+    %orig;
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock.ready && !dock.aligningText && !dock.layingOut && (id)self == dock.insetText) [dock setNeedsLayout];
+}
+- (void)setBounds:(CGRect)bounds {
+    %orig;
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock.ready && !dock.aligningText && !dock.layingOut && (id)self == dock.insetText) [dock setNeedsLayout];
+}
 - (void)setFrame:(CGRect)frame {
     %orig;
     reconcileSearchTextPart((UIView *)self);

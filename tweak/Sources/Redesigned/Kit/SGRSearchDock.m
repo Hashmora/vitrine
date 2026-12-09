@@ -439,14 +439,14 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     if (!clear) return;
     if (!_clearGlyph) {
         _clearGlyph = [[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:
-            [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]]
+            [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium]]
             imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     }
     if (![clear imageForState:UIControlStateNormal] || [clear imageForState:UIControlStateNormal] != _clearGlyph)
         [clear setImage:_clearGlyph forState:UIControlStateNormal];
     UIColor *tint = [UIColor colorWithWhite:1 alpha:0.60];
     if (![clear.tintColor isEqual:tint]) clear.tintColor = tint;
-    CGAffineTransform transform = CGAffineTransformScale(_nativeClearTransform, 1.12, 1.12);
+    CGAffineTransform transform = _nativeClearTransform;
     if (!CGAffineTransformEqualToTransform(clear.imageView.transform, transform)) clear.imageView.transform = transform;
     if (![clear.accessibilityIdentifier isEqualToString:@"Vitrine.LocalSearchClear"])
         clear.accessibilityIdentifier = @"Vitrine.LocalSearchClear";
