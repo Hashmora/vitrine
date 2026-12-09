@@ -21,7 +21,7 @@ LIST = "vitrine.settings.root"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--port", type=int, default=8087)
 parser.add_argument("--expect", choices=("legacy", "native", "blur"))
-parser.add_argument("--bottom", action="store_true", help="Expect the redesigned iOS 18 search above the keyboard")
+parser.add_argument("--bottom", action="store_true", help="Expect redesigned bottom search (Legacy or iOS 26)")
 args = parser.parse_args()
 if args.bottom:
     CLOSE = "Vitrine.LocalSearchClose"
@@ -120,6 +120,17 @@ check("focus shows history instead of root settings", not any(v.get("shown") for
 phone("type", "zzqqzzqqnoresult")
 phone("wait", "--text", "No settings found", "--timeout", "5")
 check("no-results state", True)
+if args.bottom:
+    focused = wait_id(FIELD)["view"]["frame"]
+    phone("keyboard.dismiss")
+    time.sleep(0.65)
+    parked = wait_id(FIELD)["view"]["frame"]
+    check("keyboard hides into compact search slot", parked[1] > focused[1] + 30 and parked[2] < focused[2] - 15, {"focused": focused, "parked": parked})
+    check("close stays visible and query results survive parking", bool(shown(CLOSE)) and any(v.get("shown") for v in phone("find", "--text", "No settings found")["views"]))
+    phone("tap", "--id", FIELD)
+    time.sleep(0.65)
+    expanded = wait_id(FIELD)["view"]["frame"]
+    check("tap parked field restores expanded keyboard layout", abs(expanded[1] - focused[1]) <= 8 and abs(expanded[2] - focused[2]) <= 8, expanded)
 phone("tap", "--id", CLOSE)
 wait_id(FIELD, gone=True)
 check("close restores root", bool(shown(LIST)) and not shown(FIELD))

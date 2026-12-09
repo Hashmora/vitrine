@@ -611,7 +611,7 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
         self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact;
 }
 
-- (void)showBottomSearch {
+- (void)showBottomSearchRestoring:(BOOL)restoring {
     if (_searchDock || ![self usesBottomSearch]) return;
     __weak typeof(self) weakSelf = self;
     UIView *hint = _pullHint;
@@ -619,7 +619,7 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
         SGModSearchPage *page = weakSelf;
         if (page && page->_pullHint == hint) [page discardPullAnimated:YES];
     }];
-    if (_searchDock) [_searchDock enableSettingsKeyboardParkingForPage:self.view];
+    if (_searchDock) [_searchDock enableSettingsKeyboardParkingForPage:self.view restoring:restoring];
     else [self discardPullAnimated:YES];
 }
 
@@ -644,7 +644,7 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
     // A pull has a live window preview. Let UIKit finish its current
     // shouldBeginEditing call before the dock reparents/activates the field.
     BOOL deferredPull = _pullHint != nil && [self usesBottomSearch];
-    if (!deferredPull) [self showBottomSearch];
+    if (!deferredPull) [self showBottomSearchRestoring:NO];
     table.tableHeaderView = nil;
     _searchHeader.backgroundColor = _searchDock ? UIColor.clearColor : UIColor.blackColor;
     if (!_searchDock) [table addSubview:_searchHeader];
@@ -660,7 +660,7 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
             if (!page || !page->_filtering || !page->_searchHeader.field.isFirstResponder) {
                 [page discardPullAnimated:YES]; return;
             }
-            [page showBottomSearch];
+            [page showBottomSearchRestoring:NO];
             if (page->_searchDock) [page->_searchHeader removeFromSuperview];
             [page updateSettingsInsets];
         });
@@ -728,7 +728,7 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
     [super viewDidAppear:animated];
     if (_filtering && [self usesBottomSearch] && !_searchDock) {
         [self.tableView addSubview:_searchHeader];
-        [self showBottomSearch];
+        [self showBottomSearchRestoring:YES];
         if (_searchDock) [_searchHeader removeFromSuperview];
         [self updateSettingsInsets];
     }
@@ -764,7 +764,10 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
     UIEdgeInsets inset = table.contentInset;
     CGFloat headerRoom = _searchDock ? 0 : kSearchHeaderHeight;
     inset.top = _baseSearchTop + headerRoom;
-    if (_searchDock) inset.bottom = MAX(inset.bottom, MAX(0, [_searchDock bottomClearanceForView:table] - table.safeAreaInsets.bottom));
+    if (_searchDock) {
+        CGFloat clearance = MAX(0, [_searchDock bottomClearanceForView:table] - table.safeAreaInsets.bottom);
+        inset.bottom = MAX(inset.bottom, MAX(clearance, _keyboardBottom > 0 ? _keyboardBottom + 56 : 0));
+    }
     else if (_keyboardBottom > 0) inset.bottom = _keyboardBottom;
     if (!UIEdgeInsetsEqualToEdgeInsets(table.contentInset, inset)) table.contentInset = inset;
     UIEdgeInsets indicator = table.verticalScrollIndicatorInsets;
