@@ -114,7 +114,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, strong) UIButton *closeButton, *clearButton;
 @property(nonatomic, weak) UIControl *nativeClear;
 @property(nonatomic, weak) UITextView *insetText;
-@property(nonatomic) CGRect nativeTextFrame, appliedTextFrame;
+@property(nonatomic, strong) NSMapTable<UITextView *, NSValue *> *nativeTextFrames, *appliedTextFrames;
 @property(nonatomic) BOOL aligningText;
 @property(nonatomic) CGFloat normalFillLeading, normalFillWidth;
 @property(nonatomic, strong) UIImageView *standaloneMagnifier;
@@ -567,40 +567,74 @@ static UIView *namedIn(UIView *root, NSString *identifier) {
 // Keep the native input object and its delegate. Reserve a physical leading
 // slot, not a mutable UITextView textContainerInset (Spotify rewrites that
 // during its own text layout and after focus changes).
+static BOOL isSearchTextPart(UIView *view) {
+    NSString *identifier = view.accessibilityIdentifier;
+    return [identifier isEqualToString:@"SearchBarSearch.TextField"] ||
+        [identifier isEqualToString:@"SearchBarSearch.Placeholder"] ||
+        [identifier isEqualToString:@"SearchBarSearch.Suffix"];
+}
+
 static void restoreSearchTextFrame(SGRLegacySearchDock *dock) {
-    UITextView *text = dock.insetText;
     dock.aligningText = YES;
-    if (text && CGRectEqualToRect(text.frame, dock.appliedTextFrame)) text.frame = dock.nativeTextFrame;
+    for (UITextView *text in dock.appliedTextFrames.keyEnumerator) {
+        NSValue *original = [dock.nativeTextFrames objectForKey:text];
+        NSValue *applied = [dock.appliedTextFrames objectForKey:text];
+        if (original && applied && CGRectEqualToRect(text.frame, applied.CGRectValue)) text.frame = original.CGRectValue;
+    }
+    [dock.nativeTextFrames removeAllObjects];
+    [dock.appliedTextFrames removeAllObjects];
     dock.insetText = nil;
     dock.aligningText = NO;
 }
 static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
-    if (!dock || !fill || dock.aligningText) return;
-    UIView *candidate = namedIn(dock.nativeRow, @"SearchBarSearch.TextField");
-    if (![candidate isKindOfClass:UITextView.class]) { restoreSearchTextFrame(dock); return; }
-    UITextView *text = (UITextView *)candidate;
-    UIView *parent = text.superview;
-    if (!parent || ![text isDescendantOfView:fill]) return;
-    if (dock.insetText != text) {
-        restoreSearchTextFrame(dock);
-        dock.insetText = text;
-        dock.nativeTextFrame = text.frame;
-    } else if (!CGRectEqualToRect(text.frame, dock.appliedTextFrame)) {
-        dock.nativeTextFrame = text.frame;
+    if (!dock || !fill || dock.aligningText || CGRectGetWidth(dock.fieldTarget) < 80) return;
+    if (!dock.nativeTextFrames) {
+        dock.nativeTextFrames = [NSMapTable weakToStrongObjectsMapTable];
+        dock.appliedTextFrames = [NSMapTable weakToStrongObjectsMapTable];
     }
-    CGRect base = dock.nativeTextFrame;
-    // The glyph ends at 34pt and the Browse text starts at 42pt. Keep
-    // the native view physically to its right, preserving its trailing edge.
-    CGFloat leading = MAX(36, 42 - text.textContainerInset.left - text.textContainer.lineFragmentPadding);
-    CGFloat targetX = [fill convertPoint:CGPointMake(leading, 0) toView:parent].x;
-    CGFloat shift = MAX(0, targetX - CGRectGetMinX(base));
-    CGRect target = base;
-    target.origin.x += shift;
-    target.size.width = MAX(1, target.size.width - shift);
-    dock.appliedTextFrame = target;
     dock.aligningText = YES;
-    if (!CGRectEqualToRect(text.frame, target)) text.frame = target;
+    // The real input is nested inside SearchField. The placeholder and
+    // suffix are separate UITextViews attached directly to the native row.
+    // All three share the same visual leading slot in dock coordinates.
+    NSMutableArray<UITextView *> *live = [NSMutableArray new];
+    for (NSString *identifier in @[@"SearchBarSearch.TextField", @"SearchBarSearch.Placeholder", @"SearchBarSearch.Suffix"]) {
+        UIView *candidate = namedIn(dock.nativeRow, identifier);
+        if (![candidate isKindOfClass:UITextView.class] || !candidate.superview) continue;
+        UITextView *text = (UITextView *)candidate;
+        [live addObject:text];
+        if ([identifier isEqualToString:@"SearchBarSearch.TextField"]) dock.insetText = text;
+        NSValue *applied = [dock.appliedTextFrames objectForKey:text];
+        NSValue *original = [dock.nativeTextFrames objectForKey:text];
+        CGRect base = original && applied && CGRectEqualToRect(text.frame, applied.CGRectValue) ? original.CGRectValue : text.frame;
+        [dock.nativeTextFrames setObject:[NSValue valueWithCGRect:base] forKey:text];
+        CGFloat leading = MAX(36, 42 - text.textContainerInset.left - text.textContainer.lineFragmentPadding);
+        CGFloat x = [dock convertPoint:CGPointMake(CGRectGetMinX(dock.fieldTarget)+leading, 0) toView:text.superview].x;
+        CGFloat right = CGRectGetMaxX(base);
+        CGFloat fieldRight = [dock convertPoint:CGPointMake(CGRectGetMaxX(dock.fieldTarget)-8, 0) toView:text.superview].x;
+        CGRect target = base;
+        target.origin.x = MAX(CGRectGetMinX(base), x);
+        target.size.width = MAX(1, MIN(right, fieldRight)-target.origin.x);
+        [dock.appliedTextFrames setObject:[NSValue valueWithCGRect:target] forKey:text];
+        if (!CGRectEqualToRect(text.frame, target)) text.frame = target;
+    }
+    // If Spotify rebuilt an input while docked, restore the discarded view
+    // before relinquishing ownership. Never carry its old frame to the new one.
+    for (UITextView *old in dock.appliedTextFrames.keyEnumerator.allObjects) {
+        if ([live containsObject:old]) continue;
+        NSValue *original = [dock.nativeTextFrames objectForKey:old];
+        NSValue *applied = [dock.appliedTextFrames objectForKey:old];
+        if (original && applied && CGRectEqualToRect(old.frame, applied.CGRectValue)) old.frame = original.CGRectValue;
+        [dock.appliedTextFrames removeObjectForKey:old];
+        [dock.nativeTextFrames removeObjectForKey:old];
+    }
+    if (![live containsObject:dock.insetText]) dock.insetText = nil;
     dock.aligningText = NO;
+}
+
+static void reconcileSearchTextPart(UIView *view) {
+    SGRLegacySearchDock *dock = sg_dock;
+    if (dock.ready && !dock.aligningText && !dock.layingOut && isSearchTextPart(view) &&
+        [view isDescendantOfView:dock.nativeRow]) alignSearchText(dock, fieldFill(dock.nativeRow));
 }
 
 // Restore only the insets we own. If Spotify replaced its inset while the
@@ -1189,21 +1223,34 @@ static BOOL inSearchPage(UIView *container) {
 %hook _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView
 - (void)setFrame:(CGRect)frame {
     %orig;
-    SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && !dock.layingOut && [(UIView *)self isDescendantOfView:dock.nativeRow])
-        alignSearchText(dock, fieldFill(dock.nativeRow));
+    reconcileSearchTextPart((UIView *)self);
 }
 - (void)setTextContainerInset:(UIEdgeInsets)inset {
     %orig;
-    SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && !dock.layingOut && [(UIView *)self isDescendantOfView:dock.nativeRow])
-        alignSearchText(dock, fieldFill(dock.nativeRow));
+    reconcileSearchTextPart((UIView *)self);
 }
 - (void)layoutSubviews {
     %orig;
-    SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && !dock.layingOut && [(UIView *)self isDescendantOfView:dock.nativeRow])
-        alignSearchText(dock, fieldFill(dock.nativeRow));
+    reconcileSearchTextPart((UIView *)self);
+}
+%end
+%end
+
+// Placeholder and suffix are plain UITextView, not the Swift subclass.
+// Restrict the base hooks to our live row and three exact identifiers.
+%group SGRLegacySearchTextParts
+%hook UITextView
+- (void)setFrame:(CGRect)frame {
+    %orig;
+    reconcileSearchTextPart((UIView *)self);
+}
+- (void)setTextContainerInset:(UIEdgeInsets)inset {
+    %orig;
+    reconcileSearchTextPart((UIView *)self);
+}
+- (void)layoutSubviews {
+    %orig;
+    reconcileSearchTextPart((UIView *)self);
 }
 %end
 %end
@@ -1217,6 +1264,7 @@ static BOOL inSearchPage(UIView *container) {
             else dispatch_async(dispatch_get_main_queue(), ^{ keyboardChanged(note); });
         }];
     }
+    %init(SGRLegacySearchTextParts);
     Class textView = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView");
     if (textView) { %init(SGRLegacySearchTextSlot, _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView = textView); }
     // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
@@ -1228,7 +1276,12 @@ static BOOL inSearchPage(UIView *container) {
     Class container = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C084527MultilineSearchBarContainer");
     if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");
     SGRPassView(container, ^(UIView *v) {
-        if (v == sg_dock.nativeRow) { if (!sg_dock.layingOut) [sg_dock setNeedsLayout]; }
+        if (v == sg_dock.nativeRow) {
+            if (!sg_dock.layingOut) {
+                alignSearchText(sg_dock, fieldFill(v));
+                [sg_dock setNeedsLayout];
+            }
+        }
         else if (v.window && inSearchPage(v)) {
             UIViewController *header = headerForNativeRow(v);
             if (header && !sg_dock && !sg_docking &&
