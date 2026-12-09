@@ -7,6 +7,8 @@ static inline CGFloat SGRSearchPullHintAlpha(CGFloat progress) {
     return t*t*(3-2*t);
 }
 
+void SGRStyleSearchPullHint(UIView *hint, const void *paneKey, const void *dimKey);
+
 @interface SGRSearchDock : UIView
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close;
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview;

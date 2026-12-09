@@ -665,8 +665,7 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
         [preview addSubview:self.label];
         [window addSubview:preview];
         [preview prepareBackdrop];
-        UIView *glass = SGRGlassFillBox(preview, &kPullGlassKey, YES);
-        SGRDarkenGlass(glass, &kPullDimKey, height / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+        SGRStyleSearchPullHint(preview, &kPullGlassKey, &kPullDimKey);
     }
     self.progress = progress;
     BOOL full = progress >= 1;
@@ -686,8 +685,7 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
     UILabel *label = self.label;
     void (^layout)(void) = ^{
         preview.frame = CGRectMake(centre - width / 2, bottom - height, width, height);
-        UIView *glass = SGRGlassFillBox(preview, &kPullGlassKey, YES);
-        SGRDarkenGlass(glass, &kPullDimKey, height / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+        SGRStyleSearchPullHint(preview, &kPullGlassKey, &kPullDimKey);
         CGFloat glyphX = full ? 0 : (width - 48) / 2;
         icon.frame = CGRectMake(glyphX, 0, 48, height);
         label.frame = CGRectMake(42, 0, MAX(0, width - 54), height);
@@ -849,11 +847,11 @@ static void applyToolbar(UIView *headerRoot) {
     if (!field && toolbar) field = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.SearchField", NULL);
     UIView *sort = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey);
     static char kAccessoryKey;
-    UIView *accessory = SGBelowiOS26() ? SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey) : nil;
+    UIView *accessory = SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey);
     // Some playlist headers have a wrapper around the text field, or no accessory identifier at all.
     // Only retire the old search UI after the replacement has a real native field and list to act on.
     UIView *input = [field isKindOfClass:UITextField.class] ? field : firstOfClass(field, UITextField.class);
-    if (SGBelowiOS26() && installFindPull(page, input, accessory ?: toolbar ?: field)) {
+    if (installFindPull(page, input, accessory ?: toolbar ?: field)) {
         UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
         UIView *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
         SGRPlaylistPlaceSort(page, nativeSort, more);

@@ -332,7 +332,7 @@ static void layoutHeader(UIStackView *row) {
 %hook _TtC21Browse_BrowsePageImpl24BrowsePageViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    if (SGRLegacyTabBarOn()) SGRLegacyRefreshSearchPresentation();
+    SGRRefreshSearchPresentation();
 }
 - (void)viewDidLayoutSubviews {
     %orig;
@@ -353,7 +353,7 @@ static void layoutHeader(UIStackView *row) {
     // The invisible native Browse button retains a 48pt slot and 12pt
     // inter-row spacing in the measured header. Derive both from layout
     // without waiting for the compact tab bar to install its proxy.
-    UIView *field = SGRLegacyTabBarOn() ? findOutsideList(view, @"SearchHeaderFind.SearchBar") : nil;
+    UIView *field = findOutsideList(view, @"SearchHeaderFind.SearchBar");
     CGFloat hostedGap = 0;
     // Browse's reserved slot belongs to this page even before the tab
     // proxy has synced, and survives the focused controller's transition.

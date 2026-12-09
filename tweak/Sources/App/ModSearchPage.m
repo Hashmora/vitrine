@@ -364,8 +364,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     UIView *hint = _pullHint; UIImageView *glyph = _pullGlyph; UILabel *label = _pullLabel;
     void (^layout)(void) = ^{
         hint.frame = CGRectMake(center-width/2,y,width,height);
-        UIView *glass = SGRGlassFillBox(hint, &kPullHintPane, YES);
-        SGRDarkenGlass(glass, &kPullHintDim, height/2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+        SGRStyleSearchPullHint(hint, &kPullHintPane, &kPullHintDim);
         glyph.frame = CGRectMake(full ? 0 : (width-48)/2,0,48,height);
         label.frame = CGRectMake(42,0,MAX(0,width-54),height); label.alpha = full ? 1 : 0;
     };
@@ -564,7 +563,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 }
 
 - (BOOL)usesBottomSearch {
-    return SGRedesignedUI() && SGBelowiOS26() &&
+    return SGRedesignedUI() &&
         self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact;
 }
 

@@ -75,6 +75,7 @@ void SGRLegacyApplyTabBarMinimized(BOOL minimized, BOOL animated);
 CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height);
 CGRect SGRLegacyTabBarGlassRow(UIView *host);
 CGRect SGRLegacyTabBarExpandedGlassRow(UIView *host);
+BOOL SGRTabBarSearchMode(void);
 BOOL SGRLegacyTabBarSearchMode(void);
 // SearchField.x owns the original Browse button. The navbar may present a
 // bottom proxy only while that exact button is live; taps still go to Spotify.
@@ -82,9 +83,19 @@ UIView *SGRLegacyBrowseSearchField(void);
 void SGRLegacySetBrowseSearchHosted(UIView *field);
 BOOL SGRLegacyBrowseSearchIsHosted(UIView *field);
 // Browse visibility can change without changing its UIView or the selected tab.
+void SGRRefreshSearchPresentation(void);
 void SGRLegacyRefreshSearchPresentation(void);
+BOOL SGRIsSearchTab(UIView *source);
+@interface SGRBrowseSearchPill : UIControl
+@property (nonatomic, weak) UIView *source;
+- (void)updateSource:(UIView *)source frame:(CGRect)frame from:(CGRect)collapsed;
+- (void)showPrompt:(BOOL)show;
+- (void)showGlyph:(BOOL)show;
+@end
+
 BOOL SGRLegacySearchInputActive(void);
 // The real trailing search slot, in the requested view coordinate space.
+CGRect SGRSearchTabBarSlot(UIView *view);
 CGRect SGRLegacySearchTabBarSlot(UIView *view);
 void SGRLegacyMainSearchTabBarDidLayout(BOOL selected);
 BOOL SGRLegacySearchTransitionBlocksMinimize(void);

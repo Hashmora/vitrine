@@ -604,14 +604,14 @@ static void placeInline(UIViewController *container) {
         // Search has a compact lower row; anchor the card to its actual top,
         // not Spotify's reserved expanded-bar room. Keep its controls intact.
         CGRect row = bar && bar.superview == view ? SGRTabBarGlassRow(view.superview) : CGRectNull;
-        BOOL search = SGRLegacyTabBarOn() && SGRLegacyTabBarSearchMode() && !CGRectIsNull(row) && !CGRectIsNull(track);
+        BOOL search = SGRTabBarSearchMode() && !CGRectIsNull(row) && !CGRectIsNull(track);
         // Only the lower search row is compact. Keep the player at its
         // regular height and width above it, including its 8pt clearance.
         CGFloat dy = search ? SGRTabSearchPlayerShift(CGRectGetMinY(row), SGRLegacySearchGap, track.size.height, origin.y, CGRectGetMidY(track)) : 0;
         CGAffineTransform move = CGAffineTransformMakeTranslation(0, dy);
         if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
         sg_searchShift = search ? view : nil;
-        CGRect playerRow = search ? SGRLegacyTabBarExpandedGlassRow(view.superview) : row;
+        CGRect playerRow = search && SGRLegacyTabBarOn() ? SGRLegacyTabBarExpandedGlassRow(view.superview) : row;
         if (!edgesTo(bar, playerRow, origin)) restoreEdges(bar);
         if (bar) placeTexts(bar);
         return;

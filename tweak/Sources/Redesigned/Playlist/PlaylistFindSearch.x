@@ -325,7 +325,6 @@ static void fadeFindPage(UIViewController *page, SGRSearchDock *dock) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    if (!SGBelowiOS26()) return;
     %init;
     Class search = SGRSwiftClass(@"ListUXPlatform_FreeTierPlaylistImpl", @"FTPSearchViewController");
     if (search) {

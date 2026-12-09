@@ -124,8 +124,8 @@ static BOOL dockLibraryField(UIView *page, UIView *header, UIView *field, UIView
     }
     UIView *field = SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
     UIView *cancel = SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.ButtonContainer", &kCancelKey);
+    if (dockLibraryField((UIView *)self, header, field, cancel)) return;
     if (SGBelowiOS26()) {
-        if (dockLibraryField((UIView *)self, header, field, cancel)) return;
         glassSearch((UIView *)self, field, cancel);
     } else {
         capsule(field);

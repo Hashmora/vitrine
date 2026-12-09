@@ -41,7 +41,7 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 
 BOOL SGRPlaylistSearchTabBarActive(void) {
     SGRSearchDock *dock = sg_visibleDock;
-    if (!SGRLegacyTabBarOn() || !dock.playlistKeyboardParking || !dock.window || dock.playlistPage.window != dock.window) return NO;
+    if (!dock.playlistKeyboardParking || !dock.window || dock.playlistPage.window != dock.window) return NO;
     for (UIView *v = dock.playlistPage; v; v = v.superview) {
         if (v.hidden || v.alpha < 0.01) return NO;
     }
@@ -224,6 +224,15 @@ BOOL SGRSendSearchAction(UIControl *control) {
     return dock;
 }
 
+void SGRStyleSearchPullHint(UIView *hint, const void *paneKey, const void *dimKey) {
+    if (SGBelowiOS26()) {
+        UIView *glass = SGRGlassFillBox(hint, paneKey, YES);
+        SGRDarkenGlass(glass, dimKey, CGRectGetHeight(hint.bounds) / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
+    } else {
+        SGRGlassCapsuleInside(hint, paneKey, hint.bounds.size, NO);
+    }
+}
+
 static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     UIView *glass = SGGlassFor(host, paneKey);
     glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -242,7 +251,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     CGFloat capsuleWidth = self.pullEntering && self.pullStartWidth > 0 ? MIN(width, self.pullStartWidth) : MAX(0, width - (_closeSeparated ? kHeight + kGap : 0));
     CGRect capsuleFrame = CGRectMake(self.pullEntering ? (width-capsuleWidth)/2 : 0, 0, capsuleWidth, kHeight);
     CGRect parkedClose = CGRectNull;
-    if (self.keyboardParked && SGRLegacyTabBarOn() && self.window) {
+    if (self.keyboardParked && self.window) {
         CGRect slot = [self convertRect:[self playlistParkedSlot] fromView:self.window];
         if (!CGRectIsNull(slot) && CGRectGetWidth(slot) > kHeight+kGap+80) {
             capsuleFrame = CGRectMake(CGRectGetMinX(slot), 0, CGRectGetWidth(slot)-kHeight-kGap, kHeight);
@@ -306,10 +315,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     _field.accessibilityIdentifier = @"Vitrine.LocalSearchTextField";
     // Search results and the bar now share the same presentation state.
     // Invalidate queued minimize requests before asking for the search row.
-    if (SGRLegacyTabBarOn()) {
-        SGRSetTabBarMinimized(NO, NO);
-        SGRLegacyRefreshSearchPresentation();
-    }
+    SGRSetTabBarMinimized(NO, NO);
+    SGRRefreshSearchPresentation();
     if (!self.pullEntering && !_field.isFirstResponder && keyboardOverlap(self.window) <= 1) {
         self.softwareKeyboardSeen = YES;
         [self moveKeyboardTo:-kGap overlap:0 duration:0 curve:UIViewAnimationOptionCurveEaseInOut];
@@ -320,7 +327,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 - (CGRect)playlistParkedSlot {
     UIWindow *window = self.window;
     if (!window) return CGRectNull;
-    CGRect slot = SGRLegacySearchTabBarSlot(window);
+    CGRect slot = SGRSearchTabBarSlot(window);
     if (!CGRectIsNull(slot)) return slot;
     if (!CGRectIsEmpty(self.parkedSlot) && CGRectIntersectsRect(self.parkedSlot, window.bounds)) return self.parkedSlot;
     CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
@@ -344,7 +351,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 - (void)reconcilePlaylistTabBarSlot {
     UIWindow *window = self.window;
     if (!window) return;
-    CGRect slot = SGRLegacySearchTabBarSlot(window);
+    CGRect slot = SGRSearchTabBarSlot(window);
     if (CGRectIsNull(slot)) return;
     BOOL changed = !CGRectEqualToRect(slot, self.parkedSlot);
     self.parkedSlot = slot;
@@ -356,7 +363,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     // The parked input occupies the trailing search slot, not the leading
     // tab's touch target. Do not intercept taps outside its actual capsule.
-    if (self.keyboardParked && SGRLegacyTabBarOn() && !CGRectContainsPoint(_capsule.frame, point) && !CGRectContainsPoint(_close.frame, point)) return nil;
+    if (self.keyboardParked && !CGRectContainsPoint(_capsule.frame, point) && !CGRectContainsPoint(_close.frame, point)) return nil;
     return [super hitTest:point withEvent:event];
 }
 
@@ -369,8 +376,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
         return;
     }
     BOOL park = self.playlistKeyboardParking && self.softwareKeyboardSeen && overlap <= 1;
-    BOOL tabPark = park && SGRLegacyTabBarOn();
-    if (self.keyboardParked == park && (tabPark ? self.parkedTop.active :
+    if (self.keyboardParked == park && (park ? self.parkedTop.active :
         (self.bottom.active && fabs(self.bottom.constant-constant) < 0.1))) return;
     [window layoutIfNeeded];
     _close.userInteractionEnabled = YES;
@@ -378,7 +384,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     [UIView animateWithDuration:SGRReduceMotion() ? 0 : duration delay:0
         options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         self.keyboardParked = park;
-        if (tabPark) [self applyParkedSlot:[self playlistParkedSlot]];
+        if (park) [self applyParkedSlot:[self playlistParkedSlot]];
         else {
             self.parkedTop.active = NO;
             self.bottom.constant = constant;
@@ -480,12 +486,11 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     [field removeTarget:self action:@selector(searchTextChanged:) forControlEvents:UIControlEventEditingChanged];
     _field = nil;
     BOOL wasPlaylist = self.playlistKeyboardParking;
-    BOOL ownedTabBar = wasPlaylist && SGRLegacyTabBarOn();
     self.playlistKeyboardParking = NO;
     if (sg_visibleDock == self) sg_visibleDock = nil;
-    if (ownedTabBar) {
+    if (wasPlaylist) {
         SGRSetTabBarMinimized(NO, NO);
-        SGRLegacyRefreshSearchPresentation();
+        SGRRefreshSearchPresentation();
     }
     field.clearButtonMode = _originClearMode;
     if (wasPlaylist) field.accessibilityIdentifier = _originInputIdentifier;
@@ -538,7 +543,7 @@ static void updateKeyboard(NSNotification *note) {
 
 __attribute__((constructor))
 static void observeSearchKeyboard(void) {
-    if (!SGRedesignedUI() || !SGBelowiOS26()) return;
+    if (!SGRedesignedUI()) return;
     for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             if (NSThread.isMainThread) updateKeyboard(note);

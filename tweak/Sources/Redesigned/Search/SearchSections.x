@@ -95,7 +95,7 @@ static void restoreHeadingTransform(UIView *view) {
 }
 
 static void shiftHeading(UIView *view) {
-    CGFloat gap = (SGRLegacyTabBarOn() && sg_list && view.superview == sg_list &&
+    CGFloat gap = (sg_list && view.superview == sg_list &&
                    [sg_list.accessibilityIdentifier isEqualToString:SGRSearchListIdentifier]) ? browseShift() : 0;
     if (gap == 0) {
         restoreHeadingTransform(view);
@@ -284,7 +284,7 @@ static void measureSoon(void) {
     if (!SGRedesignedUI()) return;
     %init;
     SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell"]);
-    if (SGRLegacyTabBarOn() && NSClassFromString(@"_TtC12Element_List21SupplementaryItemView")) {
+    if (NSClassFromString(@"_TtC12Element_List21SupplementaryItemView")) {
         %init(SGRLegacyBrowseHeadings);
     }
 }

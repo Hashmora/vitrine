@@ -40,6 +40,11 @@ static const CGFloat kCancelPadding = 12;
 // again once it is ours (its corners stay, its paint is gone).
 static UIView *fieldFill(UIView *container) {
     if (!container) return nil;
+    UIView *named = SGFirstView(container, ^BOOL(UIView *view) {
+        return [view.accessibilityIdentifier isEqualToString:@"SearchBarSearch.SearchField"] &&
+            view.bounds.size.width >= 100 && view.bounds.size.height >= 20;
+    });
+    if (named) return named;
     for (UIView *wrapper in container.subviews) {
         for (UIView *sub in wrapper.subviews) {
             if (![sub isMemberOfClass:UIView.class]) continue;
@@ -86,8 +91,10 @@ static UIView *dressField(UIView *container) {
     UIView *fill = fieldFill(container);
     if (!fill) return nil;
     if (sgr_searchFieldFill != fill) sgr_searchFieldFill = fill;
-    SGRGlassFlatBox(fill, &kFieldGlassKey, YES);
-    glassCancel(container, fill);
+    if (SGBelowiOS26()) {
+        SGRGlassFlatBox(fill, &kFieldGlassKey, YES);
+        glassCancel(container, fill);
+    }
     return fill;
 }
 
@@ -105,6 +112,7 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, weak) UIView *originalParent;
 @property(nonatomic, strong) UIView *nativeRow;
 @property(nonatomic, strong) NSArray<NSLayoutConstraint *> *originalConstraints, *dockConstraints;
+@property(nonatomic, strong) NSMapTable<UIVisualEffectView *, UIVisualEffect *> *nativeEffects;
 @property(nonatomic, strong) NSLayoutConstraint *bottomConstraint, *parkedTopConstraint;
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) NSUInteger originalIndex;
@@ -184,7 +192,7 @@ static void releaseStagedRow(UIViewController *header) {
 }
 
 static void stageNativeRow(UIViewController *header, UIView *row) {
-    if (!row || row == sg_dock.nativeRow || !SGRLegacyTabBarOn() ||
+    if (!row || row == sg_dock.nativeRow ||
         header.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact ||
         [objc_getAssociatedObject(header, &kHeaderLeaving) boolValue] ||
         [objc_getAssociatedObject(header, &kDockFailedKey) boolValue] ||
@@ -323,7 +331,7 @@ static void moveFloatingEntry(SGRLegacySearchDock *dock, CGFloat constant,
 static CGRect parkedSlotForDock(SGRLegacySearchDock *dock) {
     UIWindow *window = dock.window;
     if (!window) return CGRectNull;
-    CGRect slot = SGRLegacySearchTabBarSlot(window);
+    CGRect slot = SGRSearchTabBarSlot(window);
     if (!CGRectIsNull(slot)) return slot;
     if (!CGRectIsEmpty(dock.parkedSlot) && CGRectContainsRect(window.bounds, dock.parkedSlot)) return dock.parkedSlot;
     CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
@@ -385,7 +393,7 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
         dock.keyboardParked = YES;
     }
     if (!dock.keyboardParked) return;
-    CGRect slot = SGRLegacySearchTabBarSlot(dock.window);
+    CGRect slot = SGRSearchTabBarSlot(dock.window);
     BOOL changed = !CGRectIsNull(slot) && !CGRectEqualToRect(slot, dock.parkedSlot);
     if (!CGRectIsNull(slot)) dock.parkedSlot = slot;
     changed = applyDockVertical(dock, YES, 0) || changed;
@@ -493,7 +501,7 @@ static void restoreBrowsePill(BOOL animated) {
     sg_originPending = NO;
     CGRect from = presentationFrameInWindow(pill);
     CGRect to = sg_originFrame;
-    CGRect expanded = SGRLegacySearchTabBarSlot(window);
+    CGRect expanded = SGRSearchTabBarSlot(window);
     if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) to = expanded;
     NSUInteger index = sg_originIndex;
     NSUInteger epoch = ++sg_originEpoch;
@@ -516,7 +524,7 @@ static void restoreBrowsePill(BOOL animated) {
         } else {
             [pill removeFromSuperview];
         }
-        SGRLegacyRefreshSearchPresentation();
+        SGRRefreshSearchPresentation();
     };
     if (!animated || !window || SGRReduceMotion()) {
         restore();
@@ -565,6 +573,7 @@ static void dockMaterial(UIView *backing, const void *glassKey, const void *dimK
     glass.frame = backing.bounds;
     SGShapeGlass(glass, kDockHeight / 2, YES);
     glass.layer.cornerCurve = kCACornerCurveCircular;
+    if (!SGBelowiOS26()) return;
     SGRDarkenGlass(glass, dimKey, kDockHeight / 2, SGUseLegacyGlass() ? 0.63 : SGRBarDim);
     UIView *film = SGRGlassFilm(backing, filmKey, glass, kDockHeight / 2);
     film.layer.cornerCurve = kCACornerCurveCircular;
@@ -760,6 +769,14 @@ static void adjustDockList(SGRLegacySearchDock *dock) {
     if (!dock.hasInset || !UIEdgeInsetsEqualToEdgeInsets(current, dock.appliedInset)) dock.baseInset = current;
     UIEdgeInsets target = dock.baseInset;
     target.top -= dock.topRoom;
+    if (!SGBelowiOS26()) {
+        // The system search list starts at the window's top. Removing the old
+        // header must still leave the first result below the status bar.
+        CGFloat viewportTop = [list convertPoint:list.bounds.origin toView:dock.window].y;
+        CGFloat safeTop = CGRectGetMinY(dock.window.safeAreaLayoutGuide.layoutFrame);
+        CGFloat automaticTop = list.adjustedContentInset.top - current.top;
+        target.top = MAX(target.top, safeTop - viewportTop - automaticTop);
+    }
     // The safe area may already include Spotify's tab bar or keyboard room.
     // Replace that reservation with the actual dock's top, never add it twice.
     CGRect row = [dock convertRect:dock.bounds toView:list];
@@ -842,6 +859,18 @@ static void undockSearch(UIViewController *header, BOOL animate);
     }
     sgr_searchFieldFill = fill;
     fill.backgroundColor = UIColor.clearColor;
+    // On iOS 26 Spotify puts a glass field inside a glass container.
+    // Keep both content views and use the traveling capsule for the material.
+    if (!SGBelowiOS26()) {
+        for (UIView *part = fill; part && part != row; part = part.superview) {
+            if (![part isKindOfClass:UIVisualEffectView.class]) continue;
+            UIVisualEffectView *pane = (UIVisualEffectView *)part;
+            if (!pane.effect) continue;
+            if (!self.nativeEffects) self.nativeEffects = [NSMapTable weakToStrongObjectsMapTable];
+            [self.nativeEffects setObject:pane.effect forKey:pane];
+            pane.effect = nil;
+        }
+    }
     UIView *oldField = objc_getAssociatedObject(fill, &kFieldGlassKey);
     UIView *oldCancel = objc_getAssociatedObject(cancel, &kCancelGlassKey);
     oldField.hidden = YES;
@@ -930,7 +959,7 @@ static void undockSearch(UIViewController *header, BOOL animate);
     // Cancel is a return to Browse, not a return to the last compact
     // circle. Expand before sending Spotify's native Cancel action.
     SGRSetTabBarMinimized(NO, YES);
-    CGRect expanded = SGRLegacySearchTabBarSlot(self.window);
+    CGRect expanded = SGRSearchTabBarSlot(self.window);
     if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) sg_originFrame = expanded;
     objc_setAssociatedObject(self.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self.header, &kHeaderParkedSlotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1004,6 +1033,9 @@ static void undockSearch(UIViewController *header, BOOL animate) {
         [close.layer removeAllAnimations]; [close removeFromSuperview];
     }
     restoreSearchTextFrame(dock);
+    for (UIVisualEffectView *pane in dock.nativeEffects.keyEnumerator) {
+        if (!pane.effect) pane.effect = [dock.nativeEffects objectForKey:pane];
+    }
     if (dock.parkedNativeCancel) dock.parkedNativeCancel.layer.opacity = dock.parkedNativeCancelOpacity;
     UIView *row = dock.nativeRow;
     row.alpha = dock.originalAlpha;
@@ -1034,12 +1066,12 @@ static void undockSearch(UIViewController *header, BOOL animate) {
         [parent setNeedsLayout];
     }
     [dock removeFromSuperview];
-    SGRLegacyRefreshSearchPresentation();
+    SGRRefreshSearchPresentation();
     SGLog(@"legacy search: native input restored to header");
 }
 
 static BOOL dockSearch(UIViewController *header, UIView *row) {
-    if (!SGRLegacyTabBarOn() || !header.viewIfLoaded.window || [objc_getAssociatedObject(header, &kDockFailedKey) boolValue]) return NO;
+    if (!header.viewIfLoaded.window || [objc_getAssociatedObject(header, &kDockFailedKey) boolValue]) return NO;
     UIView *root = header.viewIfLoaded;
     UIViewController *owner = header.parentViewController;
     while (owner && ![NSStringFromClass(owner.class) containsString:@"SearchUIContainerViewControllerImpl"]) owner = owner.parentViewController;
@@ -1191,7 +1223,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
                 });
             }
         } else if (pill) { SGRLegacySearchPillShowsPrompt(pill, NO); SGRLegacySearchPillShowsGlyph(pill, NO); }
-        SGRLegacyRefreshSearchPresentation();
+        SGRRefreshSearchPresentation();
         SGLog(@"legacy search: native input docked, reserved header %.1f", dock.topRoom);
     }
     // The filter wrapper is an arranged sibling of the old field row. Slide
@@ -1319,7 +1351,7 @@ static BOOL inSearchPage(UIView *container) {
 // The native row pass below and UITextView's edit notification own
 // reconciliation. Do not hook inherited geometry or text setters.
 %ctor {
-    if (!SGRedesignedUI() || !SGBelowiOS26()) return;
+    if (!SGRedesignedUI()) return;
     for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
                                                    usingBlock:^(NSNotification *note) {
