@@ -493,6 +493,8 @@ static void restoreBrowsePill(BOOL animated) {
     sg_originPending = NO;
     CGRect from = presentationFrameInWindow(pill);
     CGRect to = sg_originFrame;
+    CGRect expanded = SGRLegacySearchTabBarSlot(window);
+    if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) to = expanded;
     NSUInteger index = sg_originIndex;
     NSUInteger epoch = ++sg_originEpoch;
     [UIView performWithoutAnimation:^{
@@ -651,14 +653,14 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
         CGFloat right = CGRectGetMaxX(base);
         CGFloat fieldRight = [dock convertPoint:CGPointMake(CGRectGetMaxX(dock.fieldTarget)-8, 0) toView:text.superview].x;
         CGRect target = base;
-        // The editable Swift TextView owns its frame. Fighting its layout
-        // with a second frame assignment causes repeated native layout.
-        if (!input) {
-            target.origin.x = MAX(CGRectGetMinX(base), x);
-            target.size.width = MAX(1, MIN(right, fieldRight)-target.origin.x);
-        }
+        // Reserve actual view space for the editable input as well as the
+        // placeholder. TextKit can invalidate its internal padding when
+        // the bar changes width; a physical origin survives that relayout.
+        // This runs outside native setters, and never lays out the text here.
+        target.origin.x = MAX(CGRectGetMinX(base), x);
+        target.size.width = MAX(1, MIN(right, fieldRight)-target.origin.x);
         [dock.appliedTextFrames setObject:[NSValue valueWithCGRect:target] forKey:text];
-        if (!input && !CGRectEqualToRect(text.frame, target)) text.frame = target;
+        if (!CGRectEqualToRect(text.frame, target)) text.frame = target;
         if ([identifier isEqualToString:@"SearchBarSearch.Placeholder"]) {
             CGRect actual = [text.superview convertRect:text.frame toView:dock];
             CGFloat start = CGRectGetMinX(actual)+text.textContainerInset.left+text.textContainer.lineFragmentPadding;
@@ -925,6 +927,11 @@ static void undockSearch(UIViewController *header, BOOL animate);
 - (void)closeTapped {
     if (self.closeRequested) return;
     self.closeRequested = YES;
+    // Cancel is a return to Browse, not a return to the last compact
+    // circle. Expand before sending Spotify's native Cancel action.
+    SGRSetTabBarMinimized(NO, YES);
+    CGRect expanded = SGRLegacySearchTabBarSlot(self.window);
+    if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) sg_originFrame = expanded;
     objc_setAssociatedObject(self.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self.header, &kHeaderParkedSlotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *native = namedIn(self.nativeRow, @"SearchBarSearch.CancelButton");
@@ -1309,35 +1316,8 @@ static BOOL inSearchPage(UIView *container) {
 %end
 %end
 
-// One scoped layout observation. Hooking both the Swift subclass and
-// UITextView's inherited setters can recurse and fight native layout.
-%group SGRLegacySearchTextParts
-%hook UITextView
-- (void)layoutSubviews {
-    %orig;
-    reconcileSearchTextPart((UIView *)self);
-}
-%end
-%end
-
-// A single leaf setter is allowed to enforce the owned text inset. It
-// never calls alignSearchText or layoutIfNeeded, and the superclass setter
-// is not hooked. This prevents a native reset from scheduling an endless
-// correction/layout/reset cycle.
-%group SGRLegacySearchInputInset
-%hook _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView
-- (void)setTextContainerInset:(UIEdgeInsets)inset {
-    SGRLegacySearchDock *dock = sg_dock;
-    if (dock.ready && !dock.aligningText && dock.ownsInputInset && (id)self == dock.insetOwner) {
-        if (!UIEdgeInsetsEqualToEdgeInsets(inset, dock.appliedInputInset)) dock.nativeInputInset = inset;
-        inset.left = MAX(inset.left, dock.requiredInputLeading);
-        dock.appliedInputInset = inset;
-    }
-    %orig(inset);
-}
-%end
-%end
-
+// The native row pass below and UITextView's edit notification own
+// reconciliation. Do not hook inherited geometry or text setters.
 %ctor {
     if (!SGRedesignedUI() || !SGBelowiOS26()) return;
     for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
@@ -1347,9 +1327,9 @@ static BOOL inSearchPage(UIView *container) {
             else dispatch_async(dispatch_get_main_queue(), ^{ keyboardChanged(note); });
         }];
     }
-    %init(SGRLegacySearchTextParts);
-    Class inputClass = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView");
-    if (inputClass) { %init(SGRLegacySearchInputInset, _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView = inputClass); }
+    [NSNotificationCenter.defaultCenter addObserverForName:UITextViewTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        if ([note.object isKindOfClass:UITextView.class]) reconcileSearchTextPart(note.object);
+    }];
     // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
     Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     if (header) {
@@ -1360,7 +1340,10 @@ static BOOL inSearchPage(UIView *container) {
     if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");
     SGRPassView(container, ^(UIView *v) {
         if (v == sg_dock.nativeRow) {
-            scheduleSearchTextReconcile(sg_dock);
+            SGRLegacySearchDock *dock = sg_dock;
+            if (dock.ready && !dock.layingOut && !dock.aligningText && !dock.tabSuspended)
+                alignSearchText(dock, fieldFill(v));
+            scheduleSearchTextReconcile(dock);
         }
         else if (v.window && inSearchPage(v)) {
             UIViewController *header = headerForNativeRow(v);
