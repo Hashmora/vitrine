@@ -619,7 +619,8 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
         SGModSearchPage *page = weakSelf;
         if (page && page->_pullHint == hint) [page discardPullAnimated:YES];
     }];
-    if (!_searchDock) [self discardPullAnimated:YES];
+    if (_searchDock) [_searchDock enableSettingsKeyboardParkingForPage:self.view];
+    else [self discardPullAnimated:YES];
 }
 
 - (void)placeActiveSearch {
@@ -670,8 +671,8 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
 - (void)closeSearch {
     if (!_searchOpen) return;
     [self discardPullAnimated:NO];
+    [_searchDock restoreFieldVertically];
     [_searchHeader.field resignFirstResponder];
-    [_searchDock restoreField];
     _searchDock = nil;
     _searchHeader.field.text = @"";
     BOOL wasActive = _filtering;
@@ -757,13 +758,13 @@ static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
 }
 
 - (void)updateSettingsInsets {
-    if (_keyboardBottom <= 0) [super updateSettingsInsets];
+    [super updateSettingsInsets];
     if (!_filtering) return;
     UITableView *table = self.tableView;
     UIEdgeInsets inset = table.contentInset;
     CGFloat headerRoom = _searchDock ? 0 : kSearchHeaderHeight;
     inset.top = _baseSearchTop + headerRoom;
-    if (_searchDock) inset.bottom = _keyboardBottom + 64;
+    if (_searchDock) inset.bottom = MAX(inset.bottom, MAX(0, [_searchDock bottomClearanceForView:table] - table.safeAreaInsets.bottom));
     else if (_keyboardBottom > 0) inset.bottom = _keyboardBottom;
     if (!UIEdgeInsetsEqualToEdgeInsets(table.contentInset, inset)) table.contentInset = inset;
     UIEdgeInsets indicator = table.verticalScrollIndicatorInsets;

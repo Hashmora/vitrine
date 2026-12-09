@@ -27,6 +27,7 @@ static CGFloat keyboardOverlap(UIWindow *window) {
 @property (nonatomic) CGRect parkedSlot;
 @property (nonatomic, readwrite, getter=isKeyboardParked) BOOL keyboardParked;
 - (void)moveKeyboardTo:(CGFloat)constant overlap:(CGFloat)overlap duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve;
+- (void)enableKeyboardParkingForPage:(UIView *)page preserveInputIdentifier:(BOOL)preserve;
 - (CGRect)playlistParkedSlot;
 - (void)reconcilePlaylistTabBarSlot;
 - (BOOL)applyParkedSlot:(CGRect)slot;
@@ -308,11 +309,19 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 }
 
 - (void)enablePlaylistKeyboardParkingForPage:(UIView *)page {
+    [self enableKeyboardParkingForPage:page preserveInputIdentifier:NO];
+}
+
+- (void)enableSettingsKeyboardParkingForPage:(UIView *)page {
+    [self enableKeyboardParkingForPage:page preserveInputIdentifier:YES];
+}
+
+- (void)enableKeyboardParkingForPage:(UIView *)page preserveInputIdentifier:(BOOL)preserve {
     if (self.playlistKeyboardParking || !self.window) return;
     self.playlistKeyboardParking = YES;
     self.playlistPage = page;
     _originInputIdentifier = _field.accessibilityIdentifier;
-    _field.accessibilityIdentifier = @"Vitrine.LocalSearchTextField";
+    if (!preserve) _field.accessibilityIdentifier = @"Vitrine.LocalSearchTextField";
     // Search results and the bar now share the same presentation state.
     // Invalidate queued minimize requests before asking for the search row.
     SGRSetTabBarMinimized(NO, NO);

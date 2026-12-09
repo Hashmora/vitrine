@@ -14,8 +14,9 @@ void SGRStyleSearchPullHint(UIView *hint, const void *paneKey, const void *dimKe
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview;
 + (instancetype)showField:(UITextField *)field close:(void (^)(void))close fromPreview:(UIView *)preview
                   handoff:(void (^)(void))handoff;
-// Only playlist Find has a persistent results page with a top Back button.
+// Persistent local results pages share the tab bar search parking geometry.
 - (void)enablePlaylistKeyboardParkingForPage:(UIView *)page;
+- (void)enableSettingsKeyboardParkingForPage:(UIView *)page;
 @property(nonatomic, readonly, getter=isKeyboardParked) BOOL keyboardParked;
 - (void)restoreField;
 - (void)restoreFieldVertically;
