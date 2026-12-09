@@ -117,6 +117,9 @@ static const CGFloat kDockHeight = 48, kDockGap = 8, kDockMargin = 8;
 @property(nonatomic, strong) NSMapTable<UITextView *, NSValue *> *nativeTextFrames, *appliedTextFrames;
 @property(nonatomic) BOOL aligningText;
 @property(nonatomic, strong) CADisplayLink *textGeometryLink;
+@property(nonatomic, weak) UITextView *insetOwner;
+@property(nonatomic) UIEdgeInsets nativeInputInset, appliedInputInset;
+@property(nonatomic) BOOL ownsInputInset;
 @property(nonatomic) CGFloat normalFillLeading, normalFillWidth;
 @property(nonatomic, strong) UIImageView *standaloneMagnifier;
 @property(nonatomic) BOOL softwareKeyboardSeen, closeRequested;
@@ -581,8 +584,17 @@ static BOOL isSearchTextPart(UIView *view) {
         [identifier isEqualToString:@"SearchBarSearch.Suffix"];
 }
 
+static void restoreInputInset(SGRLegacySearchDock *dock) {
+    UITextView *text = dock.insetOwner;
+    if (text && dock.ownsInputInset && UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, dock.appliedInputInset))
+        text.textContainerInset = dock.nativeInputInset;
+    dock.insetOwner = nil;
+    dock.ownsInputInset = NO;
+}
+
 static void restoreSearchTextFrame(SGRLegacySearchDock *dock) {
     dock.aligningText = YES;
+    restoreInputInset(dock);
     for (UITextView *text in dock.appliedTextFrames.keyEnumerator) {
         NSValue *original = [dock.nativeTextFrames objectForKey:text];
         NSValue *applied = [dock.appliedTextFrames objectForKey:text];
@@ -609,12 +621,23 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
         if (![candidate isKindOfClass:UITextView.class] || !candidate.superview) continue;
         UITextView *text = (UITextView *)candidate;
         [live addObject:text];
-        if ([identifier isEqualToString:@"SearchBarSearch.TextField"]) dock.insetText = text;
+        BOOL input = [identifier isEqualToString:@"SearchBarSearch.TextField"];
+        if (input) {
+            dock.insetText = text;
+            if (dock.insetOwner != text) {
+                restoreInputInset(dock);
+                dock.insetOwner = text;
+                dock.nativeInputInset = text.textContainerInset;
+            } else if (!dock.ownsInputInset || !UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, dock.appliedInputInset)) {
+                dock.nativeInputInset = text.textContainerInset;
+            }
+        }
         NSValue *applied = [dock.appliedTextFrames objectForKey:text];
         NSValue *original = [dock.nativeTextFrames objectForKey:text];
         CGRect base = original && applied && CGRectEqualToRect(text.frame, applied.CGRectValue) ? original.CGRectValue : text.frame;
         [dock.nativeTextFrames setObject:[NSValue valueWithCGRect:base] forKey:text];
-        CGFloat leading = MAX(36, 42 - text.textContainerInset.left - text.textContainer.lineFragmentPadding);
+        UIEdgeInsets nativeInset = input ? dock.nativeInputInset : text.textContainerInset;
+        CGFloat leading = MAX(36, 42 - nativeInset.left - text.textContainer.lineFragmentPadding);
         CGFloat x = [dock convertPoint:CGPointMake(CGRectGetMinX(dock.fieldTarget)+leading, 0) toView:text.superview].x;
         CGFloat right = CGRectGetMaxX(base);
         CGFloat fieldRight = [dock convertPoint:CGPointMake(CGRectGetMaxX(dock.fieldTarget)-8, 0) toView:text.superview].x;
@@ -623,6 +646,17 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
         target.size.width = MAX(1, MIN(right, fieldRight)-target.origin.x);
         [dock.appliedTextFrames setObject:[NSValue valueWithCGRect:target] forKey:text];
         if (!CGRectEqualToRect(text.frame, target)) text.frame = target;
+        if (input) {
+            // Some native layout paths restore the frame to x=8 after the
+            // setters. Reserve the missing distance in the real text layout
+            // as well, but never add it twice when the physical frame sticks.
+            CGRect actual = [text.superview convertRect:text.frame toView:dock];
+            UIEdgeInsets inset = nativeInset;
+            inset.left = MAX(nativeInset.left, CGRectGetMinX(dock.fieldTarget)+42-CGRectGetMinX(actual)-text.textContainer.lineFragmentPadding);
+            dock.appliedInputInset = inset;
+            dock.ownsInputInset = YES;
+            if (!UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, inset)) text.textContainerInset = inset;
+        }
     }
     // If Spotify rebuilt an input while docked, restore the discarded view
     // before relinquishing ownership. Never carry its old frame to the new one.
@@ -634,7 +668,7 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
         [dock.appliedTextFrames removeObjectForKey:old];
         [dock.nativeTextFrames removeObjectForKey:old];
     }
-    if (dock.insetText && ![live containsObject:dock.insetText]) dock.insetText = nil;
+    if (dock.insetText && ![live containsObject:dock.insetText]) { restoreInputInset(dock); dock.insetText = nil; }
     dock.aligningText = NO;
 }
 
@@ -713,7 +747,8 @@ static void undockSearch(UIViewController *header, BOOL animate);
     if (!self.ready || self.hidden || self.tabSuspended || self.floatingEntry || self.layingOut || self.aligningText || !self.window) return;
     UITextView *text = self.insetText;
     NSValue *applied = text ? [self.appliedTextFrames objectForKey:text] : nil;
-    if (!text || ![text isDescendantOfView:self.nativeRow] || !applied || !CGRectEqualToRect(text.frame, applied.CGRectValue)) {
+    BOOL insetDrift = text && self.ownsInputInset && !UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, self.appliedInputInset);
+    if (!text || ![text isDescendantOfView:self.nativeRow] || !applied || insetDrift || !CGRectEqualToRect(text.frame, applied.CGRectValue)) {
         [UIView performWithoutAnimation:^{ alignSearchText(self, fieldFill(self.nativeRow)); }];
     }
 }
