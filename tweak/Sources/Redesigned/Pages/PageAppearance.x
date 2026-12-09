@@ -10,6 +10,7 @@
 // A navigation stack owns the visible toolbar. The page supplies its actions
 // and keeps the original anchors for menus.
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
+#import "SGRHeaderMotion.h"
 static char kHeaderMorphKey, kHostGlassKey, kHostDimKey, kHostSortMorphGlassKey, kHeaderControlsKey, kHeaderAvatarKey;
 enum { kHeaderSlotCount = 5 };
 
@@ -174,6 +175,53 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
 @implementation SGRHeaderAvatar
 @end
 
+// Only the navigation host owns this clock. Scroll-driven Sort retains its
+// existing morph and interactive pops stay on UIKit's coordinator.
+@interface SGRHeaderNavigationMotion : NSObject {
+@public
+    CGRect fromGroup, toGroup;
+    CGFloat fromGroupAlpha, toGroupAlpha;
+    CGRect fromFrame[kHeaderSlotCount], toFrame[kHeaderSlotCount];
+    CGFloat fromAlpha[kHeaderSlotCount], toAlpha[kHeaderSlotCount];
+    CGFloat fromPane[kHeaderSlotCount], toPane[kHeaderSlotCount];
+    BOOL swapGlyph[kHeaderSlotCount];
+}
+@property(nonatomic) CFTimeInterval start, duration;
+@property(nonatomic, strong) SGRHeaderHostState *destination;
+@property(nonatomic, strong) SGLegacyGlassView *glass;
+@end
+@implementation SGRHeaderNavigationMotion
+@end
+
+// Gaussian blur belongs to the two glyphs, not the live backdrop. The
+// filter is optional on old runtimes and removed entirely at rest.
+static void headerGlyphBlur(UIImageView *view, CGFloat radius) {
+    if (!view) return;
+    @try {
+        if (radius < 0.1 || SGRReduceTransparency()) {
+            if (view.layer.filters.count) view.layer.filters = nil;
+            return;
+        }
+        id filter = view.layer.filters.firstObject;
+        if (!filter) {
+            filter = SGFilterOfType(@"gaussianBlur");
+            if (!filter) return;
+            [filter setValue:@(radius) forKey:@"inputRadius"];
+            view.layer.filters = @[filter];
+        } else {
+            [view.layer setValue:@(radius) forKeyPath:@"filters.gaussianBlur.inputRadius"];
+        }
+    } @catch (__unused NSException *exception) {}
+}
+
+static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
+    CGFloat w = MAX(1, SGRHeaderMotionMix(a.size.width,b.size.width,t));
+    CGFloat h = MAX(1, SGRHeaderMotionMix(a.size.height,b.size.height,t));
+    CGFloat right = SGRHeaderMotionMix(CGRectGetMaxX(a),CGRectGetMaxX(b),t);
+    CGFloat midY = SGRHeaderMotionMix(CGRectGetMidY(a),CGRectGetMidY(b),t);
+    return CGRectMake(right-w,midY-h/2,w,h);
+}
+
 @interface SGRHeaderMorphCoordinator : NSObject
 @property(nonatomic, weak) UINavigationController *navigation;
 @property(nonatomic, strong) NSHashTable<UIView *> *pages;
@@ -192,6 +240,11 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
 @property(nonatomic, weak) UIViewController *pushedPage;
 @property(nonatomic, strong) SGRHeaderHostState *pushSource;
 @property(nonatomic) BOOL lastPlaylistGroup, lastGrouped;
+@property(nonatomic, strong) SGRHeaderNavigationMotion *motion;
+@property(nonatomic, strong) CADisplayLink *motionLink;
+- (void)beginNavigationMorphTo:(SGRHeaderHostState *)state;
+- (void)stopNavigationMorph;
+- (void)applyState:(SGRHeaderHostState *)state animated:(BOOL)animated;
 - (void)refresh;
 - (void)schedule;
 - (void)preparePushTo:(UIViewController *)destination;
@@ -238,6 +291,7 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
     }
 }
 - (void)clear {
+    [self stopNavigationMorph];
     [self restoreOriginalsExcept:@[]];
     self.host.hidden = YES;
     self.host.alpha = 1;
@@ -294,7 +348,7 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
 }
 - (void)tapped:(SGRHeaderHostSlot *)slot {
     UIView *source = slot.original;
-    if (!source.window || self.running || !source.userInteractionEnabled || source.hidden) return;
+    if (!source.window || self.running || self.motion || !source.userInteractionEnabled || source.hidden) return;
     BOOL pinned = [source isKindOfClass:SGRMirrorButton.class];
     NSString *identifier = source.accessibilityIdentifier;
     BOOL usesMenu = (pinned && slot != self.slots.firstObject) ||
@@ -475,6 +529,132 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:layout completion:nil];
     else if (!animated || changed) layout();
 }
+- (void)stopNavigationMorph {
+    [self.motionLink invalidate];
+    self.motionLink = nil;
+    self.motion.glass.geometryTransitionActive = NO;
+    self.motion = nil;
+    for (SGRHeaderHostSlot *slot in self.slots) {
+        headerGlyphBlur(slot.glyph, 0);
+        headerGlyphBlur(slot.previousGlyph, 0);
+        slot.glyph.alpha = 1;
+        slot.previousGlyph.alpha = 0;
+        slot.previousGlyph.image = nil;
+    }
+}
+- (void)tickNavigationMorph:(CADisplayLink *)link {
+    SGRHeaderNavigationMotion *m = self.motion;
+    if (!m || !self.navigation || !self.host.window || !headerHostOn()) { [self clear]; return; }
+    CGFloat t = SGRHeaderMotionClamp((link.timestamp-m.start)/m.duration);
+    CGFloat spring = SGRHeaderMotionSpring(t);
+    CGFloat swell = SGRHeaderMotionSwell(t);
+    CGFloat outgoing = SGRHeaderMotionOutgoing(t), incoming = SGRHeaderMotionIncoming(t);
+    [UIView performWithoutAnimation:^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        CGRect frame = headerMotionFrame(m->fromGroup,m->toGroup,spring);
+        // The reference briefly inflates the capsule. Keep our established
+        // right anchor even at peak expansion (no movement towards the edge).
+        if (m->fromGroupAlpha > 0 && m->toGroupAlpha > 0) {
+            CGFloat extraW = MIN(12, MAX(m->fromGroup.size.width,m->toGroup.size.width)*0.07)*swell;
+            CGFloat extraH = 7*swell;
+            frame.origin.x -= extraW; frame.size.width += extraW;
+            frame.origin.y -= extraH/2; frame.size.height += extraH;
+        }
+        self.trailingPane.frame = frame;
+        self.trailingPane.alpha = SGRHeaderMotionMix(m->fromGroupAlpha,m->toGroupAlpha,SGRHeaderMotionEase(t));
+        UIView *glass = SGRGlassFillBox(self.trailingPane, &kHostGlassKey, NO);
+        SGRDarkenGlass(glass, &kHostDimKey, frame.size.height/2, SGRBarDim);
+        [glass layoutIfNeeded];
+        for (NSUInteger i=0; i<kHeaderSlotCount; i++) {
+            SGRHeaderHostSlot *slot = self.slots[i];
+            UIView *pane = self.panes[i];
+            if (!m->fromAlpha[i] && !m->toAlpha[i]) continue;
+            slot.frame = headerMotionFrame(m->fromFrame[i],m->toFrame[i],spring);
+            pane.frame = slot.frame;
+            pane.alpha = SGRHeaderMotionMix(m->fromPane[i],m->toPane[i],SGRHeaderMotionEase(t));
+            if (pane.alpha > 0) {
+                UIView *g = SGRGlassFillBox(pane, &kHostGlassKey, NO);
+                SGRDarkenGlass(g, &kHostDimKey, pane.bounds.size.height/2, SGRBarDim);
+            }
+            if (m->swapGlyph[i]) {
+                slot.alpha = 1;
+                slot.previousGlyph.alpha = m->fromAlpha[i]*outgoing;
+                slot.glyph.alpha = m->toAlpha[i]*incoming;
+                headerGlyphBlur(slot.previousGlyph, SGRHeaderMotionOldBlur(t));
+                headerGlyphBlur(slot.glyph, SGRHeaderMotionNewBlur(t));
+            } else {
+                slot.alpha = SGRHeaderMotionMix(m->fromAlpha[i],m->toAlpha[i],SGRHeaderMotionEase(t));
+            }
+        }
+        [CATransaction commit];
+    }];
+    if (t >= 1 || SGRReduceMotion()) {
+        SGRHeaderHostState *end = m.destination;
+        [self stopNavigationMorph];
+        [UIView performWithoutAnimation:^{ [self applyState:end animated:NO]; }];
+        [self schedule];
+    }
+}
+- (void)beginNavigationMorphTo:(SGRHeaderHostState *)state {
+    if (!state || self.host.hidden || SGRReduceMotion()) { [self applyState:state animated:NO]; return; }
+    SGRHeaderNavigationMotion *previous = self.motion;
+    SGRHeaderNavigationMotion *m = [SGRHeaderNavigationMotion new];
+    m.duration = previous ? MAX(0.26, previous.duration-(CACurrentMediaTime()-previous.start)) : SGRHeaderMotionDuration;
+    m.destination = state;
+    m->fromGroup = self.trailingPane.frame; m->fromGroupAlpha = self.trailingPane.alpha;
+    NSMutableArray<UIImageView *> *old = [NSMutableArray arrayWithCapacity:kHeaderSlotCount];
+    for (NSUInteger i=0; i<kHeaderSlotCount; i++) {
+        SGRHeaderHostSlot *slot = self.slots[i];
+        m->fromFrame[i] = slot.frame; m->fromPane[i] = self.panes[i].alpha;
+        UIImageView *visible = previous && slot.previousGlyph.alpha > slot.glyph.alpha ? slot.previousGlyph : slot.glyph;
+        m->fromAlpha[i] = slot.alpha * visible.alpha;
+        UIImageView *copy = [[UIImageView alloc] initWithImage:visible.image];
+        copy.tintColor = visible.tintColor; copy.frame = visible.frame;
+        [old addObject:copy];
+    }
+    [self stopNavigationMorph];
+    // Resolve destination actions once. Then move the existing glass and
+    // glyphs through real intermediate frames instead of scaling a bitmap.
+    [UIView performWithoutAnimation:^{ [self applyState:state animated:NO]; }];
+    m->toGroup = self.trailingPane.frame; m->toGroupAlpha = self.trailingPane.alpha;
+    if (!m->fromGroupAlpha) m->fromGroup = m->toGroup;
+    if (!m->toGroupAlpha) m->toGroup = m->fromGroup;
+    for (NSUInteger i=0; i<kHeaderSlotCount; i++) {
+        SGRHeaderHostSlot *slot = self.slots[i];
+        m->toFrame[i] = slot.frame; m->toAlpha[i] = slot.alpha; m->toPane[i] = self.panes[i].alpha;
+        if (!m->fromAlpha[i]) {
+            m->fromFrame[i] = m->toFrame[i];
+            if (i && m->fromGroupAlpha) {
+                m->fromFrame[i].origin.x = CGRectGetMaxX(m->fromGroup)-m->fromFrame[i].size.width;
+            }
+        }
+        if (!m->toAlpha[i] && !i) m->toFrame[i] = m->fromFrame[i];
+        UIImageView *copy = old[i];
+        m->swapGlyph[i] = !m->fromAlpha[i] || !m->toAlpha[i] ||
+            (copy.image != slot.glyph.image && ![copy.image isEqual:slot.glyph.image]) ||
+            (copy.tintColor != slot.glyph.tintColor && ![copy.tintColor isEqual:slot.glyph.tintColor]);
+        if (m->swapGlyph[i]) {
+            slot.previousGlyph.image = copy.image; slot.previousGlyph.tintColor = copy.tintColor;
+            slot.previousGlyph.frame = copy.frame;
+        }
+        slot.enabled = NO; slot.isAccessibilityElement = NO;
+        [slot.layer removeAllAnimations]; [self.panes[i].layer removeAllAnimations];
+    }
+    [self.trailingPane.layer removeAllAnimations];
+    UIView *glass = SGRGlassFillBox(self.trailingPane, &kHostGlassKey, NO);
+    if ([glass isKindOfClass:SGLegacyGlassView.class]) {
+        m.glass = (SGLegacyGlassView *)glass;
+        [glass layoutIfNeeded];
+        m.glass.geometryTransitionActive = YES;
+    }
+    self.motion = m;
+    m.start = CACurrentMediaTime();
+    self.motionLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tickNavigationMorph:)];
+    [self.motionLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    // Render the initial state immediately, before the next compositor frame.
+    [self tickNavigationMorph:self.motionLink];
+}
 - (void)preparePushTo:(UIViewController *)destination {
     UINavigationController *navigation = self.navigation;
     if (!self.host || self.host.hidden || !navigation.viewIfLoaded.window) return;
@@ -519,7 +699,18 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         [self clear]; [self checkMenuLater]; return;
     }
     self.menuSource = nil;
-    if (self.running) return;
+    if (self.motion && !self.motion.destination.page && self.loadingPage) {
+        // A lazy playlist may publish its controls before the compact
+        // loading morph ends. Continue from the visible geometry, not from
+        // the start or an empty second full-length animation.
+        SGRHeaderHostState *ready = [self stateFor:self.loadingPage root:root];
+        if (ready) {
+            [self suppress:[(self.suppressed ?: @[]) arrayByAddingObjectsFromArray:ready.originals]];
+            self.loadingPage = nil;
+            [self beginNavigationMorphTo:ready];
+        }
+    }
+    if (self.running || self.motion) return;
     id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
     if (transition && transition.isAnimated && self.handled != transition) {
         UIViewController *from = [transition viewControllerForKey:UITransitionContextFromViewControllerKey];
@@ -538,32 +729,47 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
             if (!a) self.host.alpha = 0;
             [self suppress:[(a.originals ?: @[]) arrayByAddingObjectsFromArray:b.originals ?: @[]]];
             self.host.userInteractionEnabled = NO;
+            BOOL independent = a && (b || loading) && !transition.isInteractive && !SGRReduceMotion();
             BOOL registered = [transition animateAlongsideTransition:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
-                if (b || loading) [self applyState:b ?: loading animated:NO];
+                if (!independent && (b || loading)) [self applyState:b ?: loading animated:NO];
                 self.host.alpha = (b || loading) ? 1 : 0;
             } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
                 self.running = NO; self.host.userInteractionEnabled = YES; self.host.alpha = 1;
                 SGRHeaderHostState *end = context.isCancelled ? a : b;
+                if (context.isCancelled) [self stopNavigationMorph];
                 if (!context.isCancelled && loading) {
-                    [self waitForToolbarOn:to timeout:0.65];
-                    [self suppress:@[]];
+                    SGRHeaderHostState *ready = [self stateFor:to root:root];
+                    if (ready) {
+                        self.loadingPage = nil;
+                        [self suppress:ready.originals];
+                        if (self.motion && !self.motion.destination.page) [self beginNavigationMorphTo:ready];
+                        else if (!self.motion) [self applyState:ready animated:NO];
+                    } else {
+                        [self waitForToolbarOn:to timeout:0.65];
+                        [self suppress:@[]];
+                    }
                 } else {
-                    [self applyState:end animated:NO];
+                    self.loadingPage = nil;
+                    if (!self.motion) [self applyState:end animated:NO];
                     [self suppress:end.originals];
                 }
                 [self schedule];
             }];
+            if (independent) {
+                if (loading) self.loadingPage = to;
+                [self beginNavigationMorphTo:b ?: loading];
+            }
             if (registered) return;
             self.running = NO; self.host.userInteractionEnabled = YES; self.host.alpha = 1;
             // Spotify may already be running its animator when it publishes
             // this coordinator. Continue the toolbar transition independently.
             if (b) {
-                [self applyState:b animated:YES];
+                if (!independent) [self beginNavigationMorphTo:b];
                 [self suppress:b.originals];
                 return;
             }
             if (loading) {
-                [self applyState:loading animated:YES];
+                if (!independent) [self beginNavigationMorphTo:loading];
                 [self waitForToolbarOn:to timeout:MAX(0.4, transition.transitionDuration) + 0.65];
                 return;
             }
@@ -576,7 +782,7 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         self.pushedPage = nil;
         self.pushSource = nil;
         if (loading) {
-            [self applyState:loading animated:YES];
+            [self beginNavigationMorphTo:loading];
             [self restoreOriginalsExcept:@[]];
             [self waitForToolbarOn:top timeout:1.05];
             return;
@@ -588,7 +794,8 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
     BOOL animate = self.host && !self.host.hidden;
     [self ensureHost:root];
     [self suppress:state.originals];
-    [self applyState:state animated:animate];
+    if (animate && self.lastPage != state.page) [self beginNavigationMorphTo:state];
+    else [self applyState:state animated:animate];
 }
 - (void)schedule {
     if (self.scheduled) return;
@@ -601,6 +808,7 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
     });
 }
 - (void)dealloc {
+    [self.motionLink invalidate];
     [self restoreOriginalsExcept:@[]];
     [self.host removeFromSuperview];
 }
