@@ -66,6 +66,35 @@ UIImage *SGRContextMenuGlyph(UIView *root, NSString *title) {
     return [picture imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
+// Only mirror a real, visible native playback button, never invent a Play
+// action from a DJ title or a cover. The sheet may be intentionally hidden
+// by the dropdown; visibility is measured relative to its live content.
+BOOL SGRContextMenuIsPlayTitle(NSString *title) {
+    NSString *name = [[title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+    return [@[@"play", @"play preview", @"play dj", @"play dj preview", @"preview dj"] containsObject:name ?: @""];
+}
+
+UIControl *SGRContextMenuPlayControl(UIView *root) {
+    if (!root || !SGRContextMenuShows(root)) return nil;
+    __block UIControl *found = nil;
+    SGForEachView(root, ^(UIView *view) {
+        if (found || ![view isKindOfClass:UIControl.class] || !SGRContextMenuShowsIn(view, root) ||
+            !SGRContextMenuIsPlayTitle(view.accessibilityLabel) || CGRectIsEmpty(view.bounds)) return;
+        found = (UIControl *)view;
+    });
+    return found;
+}
+
+BOOL SGRContextMenuPlayEnabled(UIControl *control, UIView *root) {
+    if (!control || !root || !control.enabled || (control.accessibilityTraits & UIAccessibilityTraitNotEnabled) ||
+        !SGRContextMenuShows(root) || !SGRContextMenuShowsIn(control, root)) return NO;
+    for (UIView *view = control; view; view = view.superview) {
+        if (!view.userInteractionEnabled) return NO;
+        if (view == root) return YES;
+    }
+    return NO;
+}
+
 static BOOL rowEnabled(UITableView *table, NSIndexPath *path, UITableViewCell *cell, UILabel *title) {
     if (!cell.userInteractionEnabled) return NO;
     id<UITableViewDelegate> delegate = table.delegate;
@@ -136,6 +165,19 @@ SGRSheetRow *SGRContextMenuReadRow(UITableView *table, NSIndexPath *path) {
         [cell layoutIfNeeded];
     }
     NSArray<UILabel *> *labels = SGRContextMenuLabels(cell);
+    // Some preview rows are icon-only; their native control has a label
+    // but no UILabel, and a table delegate is not their tap target.
+    UIControl *play = SGUseLegacyGlass() ? SGRContextMenuPlayControl(cell) : nil;
+    if (play && (!labels.count || SGRContextMenuIsPlayTitle(labels.firstObject.text))) {
+        SGRSheetRow *row = [SGRSheetRow new];
+        row.path = path;
+        row.title = play.accessibilityLabel;
+        row.identifier = play.accessibilityIdentifier;
+        row.image = SGRContextMenuGlyph(play, row.title) ?: [UIImage systemImageNamed:@"play.fill"];
+        row.enabled = SGRContextMenuPlayEnabled(play, cell);
+        row.nativePlay = YES;
+        return row;
+    }
     if (!labels.count) return nil;
     SGRSheetRow *row = [SGRSheetRow new];
     row.path = path;
