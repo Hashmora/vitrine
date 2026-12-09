@@ -26,7 +26,7 @@ BOOL SGNativeUI(void) { return YES; }
 // App/Pages.m and App/About/Signing.m, which bring the rest of the tweak with them.
 void SGSetRedesignedUI(BOOL on) { NSLog(@"harness: redesign %@", on ? @"on" : @"off"); }
 NSString *SGRedesignUntestedWarning(void) {
-    return [NSString stringWithFormat:@"The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", @"17.5"];
+    return [NSString stringWithFormat:@"The redesign is built on iOS 26's Liquid Glass. On iOS %@ Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", @"17.5"];
 }
 void SGShowSigningFixIfPending(void) {}
 void SGSponsorBlockPreferencesDidChange(void) {}

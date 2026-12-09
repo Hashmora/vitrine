@@ -63,7 +63,7 @@ void SGSetRedesignedUI(BOOL on) {
 }
 
 NSString *SGRedesignUntestedWarning(void) {
-    return [NSString stringWithFormat:SGL(@"The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead."),
+    return [NSString stringWithFormat:SGL(@"The redesign is built on iOS 26's Liquid Glass. On iOS %@ Vitrine uses its own Legacy Liquid Glass or a plain blur instead."),
             UIDevice.currentDevice.systemVersion];
 }
 

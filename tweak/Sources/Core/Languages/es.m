@@ -1024,7 +1024,7 @@ const char *const SGLanguage_es[] = {
     "the output playing now", "la salida que suena ahora",
     "The plain blur comes back when Spotify starts again. Spotify closes now; open it again to see it.", "El desenfoque liso vuelve cuando Spotify se inicia de nuevo. Spotify se cierra ahora; ábrelo otra vez para verlo.",
     "The pre-save of an upcoming release", "El pre-guardado de un próximo lanzamiento",
-    "The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", "El rediseño se basa en Liquid Glass de iOS 26. En iOS (%@), Vitrine usa su propio Legacy Liquid Glass o un desenfoque simple.",
+    "The redesign is built on iOS 26's Liquid Glass. On iOS %@ Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", "El rediseño se basa en Liquid Glass de iOS 26. En iOS %@, Vitrine usa su propio Legacy Liquid Glass o un desenfoque simple.",
     "The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.", "El rediseño se aplica cuando Spotify se inicia de nuevo. Spotify se cierra ahora; ábrelo otra vez para verlo.",
     "The release on GitHub, where its .deb is", "La versión en GitHub, donde está su .deb",
     "The shelf's own heading over its cards", "El título propio de la sección sobre sus tarjetas",
