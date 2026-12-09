@@ -329,11 +329,9 @@ void SGRShrinkTabTitles(UIView *bar) {
 }
 
 static UIImageView *glyphView(UIView *button) {
-    __block UIImageView *glyph = nil;
-    SGForEachView(button, ^(UIView *v) {
-        if (!glyph && [v isKindOfClass:UIImageView.class] && !v.hidden && ((UIImageView *)v).image) glyph = (UIImageView *)v;
+    return (UIImageView *)SGFirstView(button, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIImageView.class] && !v.hidden && ((UIImageView *)v).image;
     });
-    return glyph;
 }
 
 static BOOL isTabButton(UIView *view) {
@@ -343,22 +341,16 @@ static BOOL isTabButton(UIView *view) {
 // UIKit draws every tab twice, the second time in the accent under the selection's bubble only.
 static BOOL isLitCopy(UIView *view, UIView *host) {
     for (UIView *up = view.superview; up && up != host; up = up.superview) {
-        const char *name = class_getName(up.class);
-        if (strstr(name, "SelectedContent")) return YES;
+        if (SGClassNamed(up.class, @"SelectedContent")) return YES;
     }
     return NO;
 }
 
 static UIView *platterIn(UIView *bar) {
     if (!bar) return nil;
-    __block UIView *platter = nil;
-    SGForEachView(bar, ^(UIView *v) {
-        if (!platter && !v.hidden && v.alpha >= 0.01) {
-            const char *name = class_getName(v.class);
-            if (strstr(name, "PlatterView")) platter = v;
-        }
+    return SGFirstView(bar, ^BOOL(UIView *v) {
+        return !v.hidden && v.alpha >= 0.01 && SGClassNamed(v.class, @"PlatterView");
     });
-    return platter;
 }
 
 @implementation SGRSystemTabBar
