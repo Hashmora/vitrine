@@ -22,6 +22,7 @@ PREVIEW = 'Vitrine.PlaylistFindPullPreview'
 BLUR = 'Vitrine.PlaylistFindPullBlur'
 SORT = 'Vitrine.PlaylistSort'
 HOST = 'Vitrine.SharedNavigationHeader'
+TRAILING_GLASS = 'Vitrine.SharedNavigationTrailingGlass'
 DROPDOWN = 'Vitrine.Dropdown.Panel'
 LIBRARY_SEARCH = 'Components.Header.UI.Toolbar.SearchField'
 LIBRARY_LIST = 'YourLibraryContent.collectionView'
@@ -36,8 +37,9 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview', 'library-search'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview', 'library-search', 'shared-header'), default='all')
     p.add_argument('--library-tab-title', default='Your Library', help='Localized library tab title for the library-search check.')
+    p.add_argument('--library-playlists-title', default='Playlists', help='Localized Library Playlists filter for shared-header capture.')
     p.add_argument('--no-video', action='store_true')
     p.add_argument('--output', type=Path, default=Path.home() / 'Downloads')
     a = p.parse_args()
@@ -49,7 +51,7 @@ def main():
     def save(path, data): path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
     def sim(*args): return subprocess.run(['xcrun', 'simctl', *args], check=True, capture_output=True, text=True, timeout=20)
     def req(cmd, **params):
-        url = f'http://127.0.0.1:{a.port}/{cmd}?' + urllib.parse.urlencode(params)
+        url = f'http://127.0.0.1:{a.port}/{cmd}?' + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
         with urllib.request.urlopen(urllib.request.Request(url, headers={'X-Phone-Driver':'1'}), timeout=12) as r:
             raw = r.read().decode('utf-8', 'replace')
         return raw if cmd == 'tree' else json.loads(raw)
@@ -81,7 +83,7 @@ def main():
         (folder/'tree.txt').write_text(req('tree'))
         geometry = {}
         ids = (LIST, 'SPTFreeTierPlaylistSearchTableView', '_contentViewContainer', 'PL.Header', SORT,
-               HOST, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, LOCAL_BACK, LOCAL_TEXT, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
+               HOST, TRAILING_GLASS, 'Vitrine.PlaylistTrailingGroup', DOCK, CLOSE, CLEAR, LOCAL_BACK, LOCAL_TEXT, PREVIEW, BLUR, EDIT, EDIT_CLOSE,
                DROPDOWN, 'Vitrine.Dropdown.DeferredStatus', 'Vitrine.PlaylistMenu.Sort', 'YourLibraryHeader.plus', DURATION, 'Components.UI.ProgressBarUnitNowPlaying', 'SPTNowPlayingSliderV2',
                '_backgroundViewContainer', 'Components.Header.UI.ArtworkImage',
                'Vitrine.LegacyBrowseSearchPill', 'Vitrine.LegacySearchInputDock',
@@ -533,6 +535,66 @@ def main():
                     raise RuntimeError(f'Cancel did not restore expanded Browse: {start} -> {restored}')
                 save(root/'main-search-close-geometry.json', {'initial':start,'restored':restored})
             transition('main_search_close_tap', close_main)
+        if a.section == 'shared-header':
+            action('tab', title=a.library_tab_title)
+            wait_id(HOST, 10)
+            wait_id('YourLibraryHeader.search', 10)
+            def header_state():
+                pane = wait_id(TRAILING_GLASS)
+                desc = req('get', id=TRAILING_GLASS, index=pane['index'], path='description')
+                address = re.search(r'0x[0-9a-fA-F]+', str(desc.get('value')))
+                if not address: raise RuntimeError(f'Cannot identify shared pane: {desc}')
+                slots = req('find', **{'class':'SGRHeaderHostSlot'}).get('views', [])
+                slots = [v for v in slots if v.get('shown') and v.get('enabled')]
+                return {'pane':pane['frame'], 'identity':address.group(0), 'slots':slots}
+            def sample_motion(name):
+                samples = []
+                until = time.monotonic()+.85
+                while time.monotonic()<until:
+                    pview = shown(TRAILING_GLASS)
+                    if pview: samples.append({'t':stamp(), 'frame':pview['frame']})
+                    time.sleep(.025)
+                save(root/(name+'-frames.json'), samples)
+            def playlist_rows():
+                rows = req('find', id='Playlist.Row.Library').get('views', [])
+                return [v for v in rows if v.get('shown') and v['frame'][1]>120 and v['frame'][1]+v['frame'][3]<650]
+            time.sleep(.8)
+            if not playlist_rows():
+                chip_query = {'class':'EncoreConsumerMobile_BaseKit.FilterChipView', 'label':a.library_playlists_title}
+                chips = req('find', **chip_query).get('views', [])
+                chip = next((v for v in chips if v.get('shown')), None)
+                if chip:
+                    action('tap', **chip_query, index=chip['index'])
+                    time.sleep(.8)
+            initial_header = header_state()
+            if len(initial_header['slots']) < 3:
+                raise RuntimeError(f'Expected the three Library actions: {initial_header}')
+            def open_library_playlist():
+                rows = playlist_rows()
+                if not rows: raise RuntimeError('No visible playlist in the Library after checking the Playlists filter')
+                action('tap', id='Playlist.Row.Library', index=rows[0]['index'])
+                sample_motion('push')
+                wait_id(LIST, 15)
+            transition('shared_header_library_push', open_library_playlist)
+            playlist_header = header_state()
+            if playlist_header['identity'] != initial_header['identity']:
+                raise RuntimeError('Push replaced the shared glass')
+            def pop_to_library():
+                slots = header_state()['slots']
+                back = min(slots, key=lambda v:v['frame'][0])
+                if back['frame'][0]>60: raise RuntimeError('No leading Back slot')
+                action('tap', **{'class':'SGRHeaderHostSlot','index':back['index']})
+                sample_motion('pop')
+                wait_id('YourLibraryHeader.search', 10)
+            transition('shared_header_library_pop', pop_to_library)
+            restored = header_state()
+            save(root/'shared-header-roundtrip.json', {'initial':initial_header,'playlist':playlist_header,'restored':restored})
+            if restored['identity'] != initial_header['identity'] or len(restored['slots']) != len(initial_header['slots']):
+                raise RuntimeError('Back failed to restore the Library toolbar')
+            if any(abs(x-y)>3 for x,y in zip(initial_header['pane'],restored['pane'])):
+                raise RuntimeError('Back did not restore Library geometry')
+            a_right = sum(initial_header['pane'][::2]); b_right = sum(playlist_header['pane'][::2])
+            if abs(a_right-b_right)>3: raise RuntimeError(f'Trailing anchor moved: {a_right} -> {b_right}')
         if a.section == 'sort-more':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
