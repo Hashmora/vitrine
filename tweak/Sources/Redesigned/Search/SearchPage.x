@@ -201,7 +201,7 @@ static void followScroll(UIScrollView *list) {
     UIView *camera = sg_camera;
     UIView *glass = sg_headerPane;
     BOOL solo = glass && [glass isDescendantOfView:face];
-    if (camera) glass.superview.transform = up;
+    UIView *holder = camera && glass.superview != row ? glass.superview : nil;
     CGAffineTransform position = camera.transform;
     position.ty = up.ty;
     if (![glass isKindOfClass:UIVisualEffectView.class]) {
@@ -212,6 +212,7 @@ static void followScroll(UIScrollView *list) {
         [UIView performWithoutAnimation:^{
             rise(face, up, alpha);
             rise(camera, position, alpha);
+            if (holder && !CGAffineTransformEqualToTransform(holder.transform, up)) holder.transform = up;
             CGFloat paneAlpha = solo ? 1 : alpha;
             if (glass && glass.alpha != paneAlpha) glass.alpha = paneAlpha;
         }];
@@ -222,6 +223,7 @@ static void followScroll(UIScrollView *list) {
     if (!solo) restoreFaceContent();
     rise(face, up, face.alpha);
     rise(camera, position, camera.alpha);
+    if (holder && !CGAffineTransformEqualToTransform(holder.transform, up)) holder.transform = up;
     void (^apply)(void) = ^{
         if (solo) {
             face.alpha = 1;
@@ -262,6 +264,8 @@ static void layoutHeader(UIStackView *row) {
     }
 
     UILabel *title = titleIn(row);
+    // Measure the resting title, not a frame already translated by followScroll.
+    if (SGBelowiOS26()) title.transform = CGAffineTransformIdentity;
     if (![title.text isEqualToString:text]) {
         title.text = text;
         title.accessibilityLabel = text;
@@ -292,11 +296,15 @@ static void layoutHeader(UIStackView *row) {
         }
     }
     sg_camera = grouped ? camera : nil;
+    // The group helper measures in row coordinates. Clear its previous
+    // scroll transform BEFORE assigning its resting frame, not afterwards.
+    UIView *oldHolder = objc_getAssociatedObject(row, &kHeaderGroupKey);
+    if (SGBelowiOS26()) oldHolder.transform = CGAffineTransformIdentity;
     UIView *pane = SGRGlassGroupPill(row, grouped ? @[camera, face] : @[], &kHeaderGroupKey, 44, 4);
     UIView *facePane = objc_getAssociatedObject(face, &kFaceGlassKey);
     if (pane) {
         facePane.hidden = YES;
-        pane.superview.transform = CGAffineTransformIdentity;
+        if (pane.superview != row) pane.superview.transform = CGAffineTransformIdentity;
     } else if (face && SGBelowiOS26()) {
         pane = SGRGlassInside(face, &kFaceGlassKey, 44);
     }
