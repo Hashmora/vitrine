@@ -140,11 +140,44 @@ static void clearStatusPlate(UIView *page) {
 
 // The title and the avatar scroll away with the page, as Home's do (HomeHeader.x, followScroll): they rise with what is
 // under them and fade over the row's height. Spotify slid and faded the row itself on earlier builds; on this one it
-// stays, and with the black plate gone (clearStatusPlate) the two stood over the cards scrolling under them. The avatar's
-// glass takes no alpha (SGRGlass.h): it goes once the row is half faded and comes back with it.
+// stays, and with the black plate gone (clearStatusPlate) the two stood over the cards scrolling under them.
+// Legacy glass and the foreground use the same scroll phase. A native blur
+// fallback uses a single visibility transition for both, without fading its ancestor.
 static __weak UIView *sg_face;
 static BOOL sg_faceGlassShown = YES;
 static __weak UIView *sg_camera, *sg_headerPane;
+static NSMapTable<UIView *, NSNumber *> *sg_faceContentBase, *sg_faceContentApplied;
+
+// UIVisualEffectView must not be faded through an ancestor. For the solo
+// avatar's native fallback, fade only its foreground siblings, preserving
+// each child's original opacity and restoring it when the material changes.
+static void restoreFaceContent(void) {
+    for (UIView *part in sg_faceContentApplied.keyEnumerator) {
+        NSNumber *applied = [sg_faceContentApplied objectForKey:part];
+        NSNumber *base = [sg_faceContentBase objectForKey:part];
+        if (base && applied && fabs(part.alpha-applied.doubleValue) < 0.001) part.alpha = base.doubleValue;
+    }
+    [sg_faceContentBase removeAllObjects];
+    [sg_faceContentApplied removeAllObjects];
+}
+static void fadeFaceContent(UIView *face, UIView *glass, CGFloat alpha) {
+    if (!sg_faceContentBase) {
+        sg_faceContentBase = [NSMapTable weakToStrongObjectsMapTable];
+        sg_faceContentApplied = [NSMapTable weakToStrongObjectsMapTable];
+    }
+    for (UIView *part in face.subviews) {
+        if (part == glass || [glass isDescendantOfView:part]) continue;
+        NSNumber *base = [sg_faceContentBase objectForKey:part];
+        NSNumber *applied = [sg_faceContentApplied objectForKey:part];
+        if (!base || !applied || fabs(part.alpha-applied.doubleValue) > 0.001) {
+            base = @(part.alpha);
+            [sg_faceContentBase setObject:base forKey:part];
+        }
+        CGFloat target = base.doubleValue * alpha;
+        [sg_faceContentApplied setObject:@(target) forKey:part];
+        if (part.alpha != target) part.alpha = target;
+    }
+}
 
 static void rise(UIView *view, CGAffineTransform transform, CGFloat alpha) {
     if (!view) return;
@@ -162,20 +195,40 @@ static void followScroll(UIScrollView *list) {
     rise(objc_getAssociatedObject(row, &kTitleKey), up, alpha);
     UIView *face = sg_face;
     if (!face) return;
-    rise(face, up, alpha);
     UIView *camera = sg_camera;
-    if (camera) {
-        CGAffineTransform position = camera.transform;
-        position.ty = up.ty;
+    UIView *glass = sg_headerPane;
+    BOOL solo = glass && [glass isDescendantOfView:face];
+    if (camera) glass.superview.transform = up;
+    CGAffineTransform position = camera.transform;
+    position.ty = up.ty;
+    if (![glass isKindOfClass:UIVisualEffectView.class]) {
+        restoreFaceContent();
+        // A solo pane is a child of the avatar: it already inherits the
+        // opacity of the button. A grouped pane is a sibling, so apply the
+        // same alpha explicitly, once, to all three visual components.
+        rise(face, up, alpha);
         rise(camera, position, alpha);
+        CGFloat paneAlpha = solo ? 1 : alpha;
+        if (glass && glass.alpha != paneAlpha) glass.alpha = paneAlpha;
+        return;
     }
     BOOL shown = alpha > 0.5;
-    UIView *glass = sg_headerPane;
-    if (camera) glass.superview.transform = up;
-    if (glass && shown != sg_faceGlassShown) {
+    CGFloat visible = shown ? 1 : 0;
+    if (!solo) restoreFaceContent();
+    rise(face, up, face.alpha);
+    rise(camera, position, camera.alpha);
+    void (^apply)(void) = ^{
+        if (solo) {
+            face.alpha = 1;
+            fadeFaceContent(face, glass, visible);
+        } else face.alpha = visible;
+        if (camera) camera.alpha = visible;
+        SGRShowGlass(glass, shown);
+    };
+    if (shown != sg_faceGlassShown) {
         sg_faceGlassShown = shown;
-        [UIView animateWithDuration:0.15 animations:^{ SGRShowGlass(glass, shown); }];
-    }
+        [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:nil];
+    } else apply();
 }
 
 static void layoutHeader(UIStackView *row) {
@@ -243,6 +296,7 @@ static void layoutHeader(UIStackView *row) {
         pane = SGRGlassInside(face, &kFaceGlassKey, 44);
     }
     if (pane != sg_headerPane) {
+        restoreFaceContent();
         sg_headerPane = pane;
         sg_faceGlassShown = YES;
         SGRShowGlass(pane, YES);
