@@ -157,7 +157,7 @@ static __weak UIView *sg_originPill, *sg_originHost;
 static NSUInteger sg_originIndex;
 static BOOL sg_originPending;
 static NSUInteger sg_originEpoch;
-static CGRect sg_originFrame;
+static CGRect sg_originFrame, sg_originSlot;
 static NSTimeInterval sg_originTime;
 static CGRect sg_keyboardScreenFrame;
 static BOOL sg_keyboardFrameKnown;
@@ -500,7 +500,7 @@ static void restoreBrowsePill(BOOL animated) {
     if (!pill) return;
     sg_originPending = NO;
     CGRect from = presentationFrameInWindow(pill);
-    CGRect to = sg_originFrame;
+    CGRect to = sg_originSlot;
     CGRect expanded = SGRSearchTabBarSlot(window);
     if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) to = expanded;
     NSUInteger index = sg_originIndex;
@@ -550,6 +550,10 @@ void SGRLegacyBeginSearchInputTransition(UIView *source) {
     sg_originPending = YES;
     sg_originHost = host;
     sg_originIndex = [host.subviews indexOfObjectIdenticalTo:source];
+    // The touch can land while Browse is still expanding. Keep its rendered
+    // pose for the lift, and cache the actual slot for the keyboard's return.
+    sg_originSlot = SGRSearchTabBarSlot(window);
+    if (CGRectIsNull(sg_originSlot)) sg_originSlot = [source convertRect:source.bounds toView:window];
     sg_originFrame = presentationFrameInWindow(source);
     if (CGRectIsEmpty(sg_originFrame) || CGRectGetMidY(sg_originFrame) < CGRectGetMidY(window.bounds))
         sg_originFrame = [source convertRect:source.bounds toView:window];
@@ -960,7 +964,7 @@ static void undockSearch(UIViewController *header, BOOL animate);
     // circle. Expand before sending Spotify's native Cancel action.
     SGRSetTabBarMinimized(NO, YES);
     CGRect expanded = SGRSearchTabBarSlot(self.window);
-    if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) sg_originFrame = expanded;
+    if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) sg_originSlot = expanded;
     objc_setAssociatedObject(self.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(self.header, &kHeaderParkedSlotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *native = namedIn(self.nativeRow, @"SearchBarSearch.CancelButton");
@@ -1024,7 +1028,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
             [close addSubview:dock.closeButton]; dock.closeButton.frame = close.bounds;
             dock.closeButton.userInteractionEnabled = NO;
         }];
-        CGRect to = CGRectMake(CGRectGetMidX(window.bounds)-kDockHeight/2, CGRectGetMidY(sg_originFrame)-kDockHeight/2, kDockHeight, kDockHeight);
+        CGRect to = CGRectMake(CGRectGetMidX(window.bounds)-kDockHeight/2, CGRectGetMidY(sg_originSlot)-kDockHeight/2, kDockHeight, kDockHeight);
         NSTimeInterval duration = CACurrentMediaTime()-sg_keyboardBegan < 0.4 && sg_keyboardDuration > 0 ? sg_keyboardDuration : 0.27;
         [UIView animateWithDuration:duration delay:0 options:sg_keyboardCurve | UIViewAnimationOptionBeginFromCurrentState animations:^{
             close.frame = to; close.alpha = 0;
@@ -1113,7 +1117,7 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
         dock.translatesAutoresizingMaskIntoConstraints = NO;
         UIView *pill = sg_originPending && sg_originPill.superview == window ? sg_originPill : nil;
         if (pill) sg_originPending = NO;
-        if (pill) dock.parkedSlot = sg_originFrame;
+        if (pill) dock.parkedSlot = sg_originSlot;
         dock.floatingEntry = pill != nil && !SGRReduceMotion();
         dock.fieldBacking = pill ?: [UIView new];
         if (!pill) dock.fieldBacking.accessibilityIdentifier = @"Vitrine.LegacySearchFieldBacking";

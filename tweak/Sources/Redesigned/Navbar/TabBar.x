@@ -539,10 +539,14 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
 static const CGFloat kPlatterInset = 21, kApartItemWidth = 62, kPlatterGap = 12;
 static const CGFloat kSearchHeight = 48;
 
+static CGRect systemSearchLead(void) {
+    return CGRectMake(kPlatterInset, (kApartItemWidth - kSearchHeight) / 2, kSearchHeight, kSearchHeight);
+}
+
 static CGRect systemSearchSlot(UIView *host) {
-    CGFloat width = CGRectGetWidth(host.bounds);
-    return CGRectMake(kPlatterInset + kApartItemWidth + SGRLegacySearchGap, (kApartItemWidth - kSearchHeight) / 2,
-        SGRTabSearchFieldWidth(width, kPlatterInset, kApartItemWidth, SGRLegacySearchGap), kSearchHeight);
+    CGRect lead = systemSearchLead();
+    return CGRectMake(CGRectGetMaxX(lead) + SGRLegacySearchGap, CGRectGetMinY(lead),
+        SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), kPlatterInset, kSearchHeight, SGRLegacySearchGap), kSearchHeight);
 }
 
 static UIView *activeSource(UIView *stockBar, NSArray<UIView *> *sources) {
@@ -659,7 +663,19 @@ static void syncBarCore(UIView *stockBar, NSArray<UIView *> *sources, UIView *ac
     if (browse && pill.superview == host) SGRLegacySetBrowseSearchHosted(browse);
     else if (!input && !SGRIsSearchTab(active)) SGRLegacySetBrowseSearchHosted(nil);
 
-    if (!CGRectEqualToRect(bar.frame, mainFrame)) bar.frame = mainFrame;
+    // Keep UIKit's one-item platter square and scale it with its glass.
+    // The logical 62pt platter becomes the same 48pt as the search controls.
+    CGFloat scale = search ? kSearchHeight / kApartItemWidth : 1;
+    CGPoint center = CGPointMake(CGRectGetMidX(mainFrame), CGRectGetMidY(mainFrame));
+    if (search) {
+        CGRect lead = systemSearchLead();
+        center = CGPointMake(CGRectGetMidX(lead), CGRectGetMinY(lead) + mainFrame.size.height * scale / 2);
+    }
+    CGRect barBounds = (CGRect){bar.bounds.origin, mainFrame.size};
+    if (!CGRectEqualToRect(bar.bounds, barBounds)) bar.bounds = barBounds;
+    if (!CGPointEqualToPoint(bar.center, center)) bar.center = center;
+    CGAffineTransform transform = CGAffineTransformMakeScale(scale, scale);
+    if (!CGAffineTransformEqualToTransform(bar.transform, transform)) bar.transform = transform;
     if (apart.count && !CGRectEqualToRect(apartBar.frame, apartFrame)) apartBar.frame = apartFrame;
 
     // The items go in once the bars are laid out at their frames. UIKit sizes an item's title by the platter it
@@ -993,16 +1009,19 @@ CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height) {
     // card runs to where the trailing circle's glass would end.
     CGRect lead = [bar.superview convertRect:bar.frame toView:host];
     CGFloat left = CGRectGetMinX(lead) + kPlatterInset + kApartItemWidth + SGRGrid;
+    CGFloat middle = CGRectGetMinY(lead) + kApartItemWidth / 2;
     CGFloat right;
     if (sg_searchMode) {
-        right = CGRectGetMaxX(platterEdges(stockBar, host)) - kApartItemWidth - SGRLegacySearchGap;
+        CGRect search = [bar.superview convertRect:systemSearchSlot(bar.superview) toView:host];
+        left = CGRectGetMinX(search);
+        middle = CGRectGetMidY(search);
+        right = CGRectGetMaxX(search) - kSearchHeight - SGRLegacySearchGap;
     } else if (apartBar && !apartBar.hidden) {
         CGRect trail = [apartBar.superview convertRect:apartBar.frame toView:host];
         right = CGRectGetMaxX(trail) - kPlatterInset - kApartItemWidth - SGRGrid;
     } else {
         right = CGRectGetMaxX(platterEdges(stockBar, host));
     }
-    CGFloat middle = CGRectGetMinY(lead) + kApartItemWidth / 2;
     CGRect slot = CGRectMake(left, middle - height / 2, right - left, height);
     // A bar Spotify has slid away for a page takes the slot off the screen with it.
     CGRect inWindow = [host convertRect:slot toView:nil];
@@ -1018,8 +1037,7 @@ CGRect SGRTabBarGlassRow(UIView *host) {
     if (!host || !bar.window || stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact) return CGRectNull;
     if (SGRTabBarSearchMode()) {
         CGRect slot = SGRSearchTabBarSlot(host);
-        if (!CGRectIsNull(slot)) return CGRectUnion(slot, CGRectMake(CGRectGetMinX(slot) - kApartItemWidth - SGRLegacySearchGap,
-            CGRectGetMidY(slot) - kApartItemWidth / 2, kApartItemWidth, kApartItemWidth));
+        if (!CGRectIsNull(slot)) return CGRectUnion(slot, [bar.superview convertRect:systemSearchLead() toView:host]);
     }
     return platterEdges(stockBar, host);
 }
