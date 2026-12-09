@@ -26,7 +26,7 @@ BOOL SGNativeUI(void) { return YES; }
 // App/Pages.m and App/About/Signing.m, which bring the rest of the tweak with them.
 void SGSetRedesignedUI(BOOL on) { NSLog(@"harness: redesign %@", on ? @"on" : @"off"); }
 NSString *SGRedesignUntestedWarning(void) {
-    return [NSString stringWithFormat:@"The redesign is built on iOS 26's Liquid Glass. iOS %@ draws a blur in its place, and nobody has tested the redesign there: pages can be laid out wrongly, and Spotify can freeze as it starts. If Spotify does not start with it, the next launch goes back to Legacy.", @"17.5"];
+    return [NSString stringWithFormat:@"The redesign is built on iOS 26's Liquid Glass. On iOS (%@) Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", @"17.5"];
 }
 void SGShowSigningFixIfPending(void) {}
 void SGSponsorBlockPreferencesDidChange(void) {}

@@ -100,6 +100,7 @@ static UIView *tipsCard(NSArray<UIView *> *rows) {
 // One of the two looks, as a glass card: symbol, name, a line on what it brings, and a check
 // when it is the one picked. With an accessory instead, the card is a row for it (the ads switch).
 @interface SGLookCard : UIControl
+- (void)useSharedGlass;
 - (instancetype)initWithSymbol:(NSString *)symbol title:(NSString *)title subtitle:(NSString *)subtitle;
 - (instancetype)initWithSymbol:(NSString *)symbol title:(NSString *)title subtitle:(NSString *)subtitle accessory:(UIView *)accessory;
 @end
@@ -107,6 +108,7 @@ static UIView *tipsCard(NSArray<UIView *> *rows) {
 @implementation SGLookCard {
     SGGlassView *_glass;
     UIImageView *_check;
+    BOOL _sharedGlass;
 }
 
 - (instancetype)initWithSymbol:(NSString *)symbol title:(NSString *)title subtitle:(NSString *)subtitle {
@@ -143,12 +145,20 @@ static UIView *tipsCard(NSArray<UIView *> *rows) {
     return self;
 }
 
+- (void)useSharedGlass {
+    _sharedGlass = YES;
+    _glass.hidden = YES;
+    self.layer.cornerRadius = 0;
+    self.layer.borderWidth = 0;
+    self.clipsToBounds = NO;
+}
+
 - (void)setSelected:(BOOL)selected {
     [super setSelected:selected];
     _check.image = [UIImage systemImageNamed:selected ? @"checkmark.circle.fill" : @"circle"
                            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular]];
     _check.tintColor = selected ? SGGreen() : SGGrey();
-    self.layer.borderWidth = selected ? 2 : 0;
+    self.layer.borderWidth = selected && !_sharedGlass ? 2 : 0;
 }
 
 - (void)setHighlighted:(BOOL)highlighted {
@@ -345,6 +355,7 @@ static BOOL adFree(void) {
     SGLookCard *_redesigned, *_legacy, *_adsCard, *_sponsorBlockCard, *_legacyGlassCard;
     UISwitch *_ads, *_sponsorBlock, *_legacyGlass;
     UIView *_legacyGlassRow;
+    SGGlassView *_redesignGroupGlass;
     UIStackView *_column;
     UIView *_splitTip;   // the redesign's; the lyrics tip's line changes with the look too
     UILabel *_lyricsTip;
@@ -397,7 +408,7 @@ static BOOL adFree(void) {
     if (untested) {
         _noteIcon.image = [UIImage systemImageNamed:@"exclamationmark.triangle.fill"];
         _noteIcon.tintColor = UIColor.systemYellowColor;
-        _noteText.text = [NSString stringWithFormat:@"The redesign is built on iOS 26's Liquid Glass. On iOS %@ Vitrine uses its own Legacy Liquid Glass or a plain blur instead.", UIDevice.currentDevice.systemVersion];
+        _noteText.text = SGRedesignUntestedWarning();
     } else {
         _noteIcon.image = [UIImage systemImageNamed:@"info.circle.fill"];
         _noteIcon.tintColor = SGGrey();
@@ -469,10 +480,10 @@ static BOOL adFree(void) {
         _legacyGlass.on = supported && SGFlag(SGKeyLegacyGlass, YES);
         _legacyGlass.enabled = supported;
         NSString *subtitle = supported ? @"Liquid Glass styling on older iOS versions." : @"Unavailable on this device. Plain blur will be used.";
-        _legacyGlassCard = [[SGLookCard alloc] initWithSymbol:@"sparkles" title:@"Legacy Liquid Glass" subtitle:subtitle accessory:_legacyGlass];
+        _legacyGlassCard = [[SGLookCard alloc] initWithSymbol:@"drop.fill" title:@"Liquid Glass" subtitle:subtitle accessory:_legacyGlass];
         _legacyGlassCard.accessibilityIdentifier = @"Vitrine.Onboarding.LegacyGlass";
         _legacyGlassCard.isAccessibilityElement = YES;
-        _legacyGlassCard.accessibilityLabel = @"Legacy Liquid Glass";
+        _legacyGlassCard.accessibilityLabel = @"Liquid Glass";
         _legacyGlassCard.accessibilityHint = subtitle;
         _legacyGlassCard.accessibilityValue = _legacyGlass.on ? @"On" : @"Off";
         _legacyGlassCard.enabled = supported;
@@ -552,7 +563,26 @@ static BOOL adFree(void) {
         UIStackView *group = [[UIStackView alloc] initWithArrangedSubviews:@[_redesigned, _legacyGlassRow]];
         group.axis = UILayoutConstraintAxisVertical;
         group.spacing = 0;
-        redesignGroup = group;
+        // One outer glass pane and border; neither of its interactive rows
+        // draws a second rounded rectangle at the shared seam.
+        [_redesigned useSharedGlass];
+        [_legacyGlassCard useSharedGlass];
+        _redesignGroupGlass = [SGGlassView new];
+        _redesignGroupGlass.radius = kCardRadius;
+        _redesignGroupGlass.clipsToBounds = YES;
+        _redesignGroupGlass.layer.cornerRadius = kCardRadius;
+        _redesignGroupGlass.layer.cornerCurve = kCACornerCurveContinuous;
+        _redesignGroupGlass.layer.borderColor = SGGreen().CGColor;
+        _redesignGroupGlass.layer.borderWidth = redesigned ? 2 : 0;
+        group.translatesAutoresizingMaskIntoConstraints = NO;
+        [_redesignGroupGlass addSubview:group];
+        [NSLayoutConstraint activateConstraints:@[
+            [group.leadingAnchor constraintEqualToAnchor:_redesignGroupGlass.leadingAnchor],
+            [group.trailingAnchor constraintEqualToAnchor:_redesignGroupGlass.trailingAnchor],
+            [group.topAnchor constraintEqualToAnchor:_redesignGroupGlass.topAnchor],
+            [group.bottomAnchor constraintEqualToAnchor:_redesignGroupGlass.bottomAnchor]
+        ]];
+        redesignGroup = _redesignGroupGlass;
     }
     _column = [[UIStackView alloc] initWithArrangedSubviews:@[strip, heading, redesignGroup, _legacy, _note, _adsCard, adsNote, _sponsorBlockCard, sponsorBlockNote, tipsHeading, tips]];
     UIStackView *column = _column;
@@ -644,6 +674,7 @@ static BOOL adFree(void) {
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.25 delay:0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self->_redesignGroupGlass.layer.borderWidth = self->_redesigned.selected ? 2 : 0;
         self->_legacyGlassRow.hidden = !self->_redesigned.selected;
         self->_legacyGlassRow.alpha = self->_redesigned.selected ? 1 : 0;
         [self updateNote];
