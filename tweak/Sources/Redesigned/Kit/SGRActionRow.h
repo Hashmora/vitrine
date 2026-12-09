@@ -74,8 +74,12 @@
 
 // Shared navigation header; page mirrors retain their source actions.
 void SGRHeaderHostRefreshForPage(UIView *page);
-// Register the existing controls and their glass after laying out a Library header.
+// Register the existing controls and their glass after laying out a page header.
 void SGRHeaderHostSetControls(UIView *page, UIView *back, NSArray<UIView *> *trailing, UIView *group);
+// Modal player header uses the same renderer but lives inside its own row.
+void SGRHeaderHostSetLocalControls(UIView *page, UIView *back, NSArray<UIView *> *trailing);
+void SGRHeaderHostCaptureLocalControls(UIView *page);
+void SGRHeaderHostEndLocalControls(UIView *page);
 BOOL SGRHeaderHostOwnsPage(UIView *page);
 BOOL SGRPinnedHeaderTrailing(UIView *view);
 UIImageView *SGRPinnedHeaderGlyph(SGRMirrorButton *button);

@@ -114,12 +114,25 @@ static void glassInside(UIViewController *unit, NSArray<NSArray<NSString *> *> *
 static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
     static const void *keys[] = {&kCloseKey, &kMoreKey};
     glassInside(unit, @[@[@"now-playing-minimize-button", @"mobile-nowplaying-close-button"], @[@"Context menu"]], keys, watchMenu);
+    if (!SGUseLegacyGlass() || !SGBelowiOS26()) return;
+    UIView *row = unit.viewIfLoaded;
+    UIView *back = SGRFindByIdentifier(row, @"now-playing-minimize-button", &kCloseKey) ?: SGRFindByIdentifier(row, @"mobile-nowplaying-close-button", &kCloseKey);
+    UIView *more = SGRFindByIdentifier(row, @"Context menu", &kMoreKey);
+    SGRHeaderHostSetLocalControls(row, back, more ? @[more] : @[]);
 }
 
 %hook _TtC20NowPlaying_ModesImpl18HeaderElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
     glassHeader((UIViewController *)self, SGRPlayerMenuWatch);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    SGRHeaderHostCaptureLocalControls(((UIViewController *)self).viewIfLoaded);
+    %orig;
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostEndLocalControls(((UIViewController *)self).viewIfLoaded);
 }
 %end
 
@@ -130,6 +143,14 @@ static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
 - (void)viewDidLayoutSubviews {
     %orig;
     glassHeader((UIViewController *)self, SGRDJPlayerMenuWatch);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    SGRHeaderHostCaptureLocalControls(((UIViewController *)self).viewIfLoaded);
+    %orig;
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostEndLocalControls(((UIViewController *)self).viewIfLoaded);
 }
 %end
 %end

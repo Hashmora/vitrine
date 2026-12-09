@@ -216,6 +216,7 @@ static void followScroll(UIScrollView *list) {
             CGFloat paneAlpha = solo ? 1 : alpha;
             if (glass && glass.alpha != paneAlpha) glass.alpha = paneAlpha;
         }];
+        if (SGUseLegacyGlass()) SGRHeaderHostRefreshForPage(row);
         return;
     }
     BOOL shown = alpha > 0.5;
@@ -236,6 +237,7 @@ static void followScroll(UIScrollView *list) {
         sg_faceGlassShown = shown;
         [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:nil];
     } else apply();
+    if (SGUseLegacyGlass()) SGRHeaderHostRefreshForPage(row);
 }
 
 static void layoutHeader(UIStackView *row) {
@@ -309,6 +311,10 @@ static void layoutHeader(UIStackView *row) {
         pane = SGRGlassInside(face, &kFaceGlassKey, 44);
     }
     pane.accessibilityIdentifier = @"Vitrine.SearchToolbarGlass";
+    if (SGUseLegacyGlass() && SGBelowiOS26()) {
+        NSArray<UIView *> *trailing = grouped ? @[camera,face] : (face ? @[face] : @[]);
+        SGRHeaderHostSetControls(row,nil,trailing,grouped ? pane.superview : nil);
+    }
     if (pane != sg_headerPane) {
         restoreFaceContent();
         sg_headerPane = pane;

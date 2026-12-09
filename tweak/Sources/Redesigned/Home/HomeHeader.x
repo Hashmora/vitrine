@@ -302,6 +302,7 @@ static SGRHomePillButtons *buttonsIn(UIView *header) {
     if (!buttons) {
         buttons = [SGRHomePillButtons new];
         buttons.filter = pillButton(@"line.3.horizontal.decrease", @"Filter Home");
+        buttons.filter.accessibilityIdentifier = @"Vitrine.HomeFilter";
         buttons.filter.menu = [UIMenu menuWithChildren:@[[UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
             completion(menuElements());
         }]]];
@@ -529,6 +530,11 @@ static CGFloat layoutPill(UIView *header, UIStackView *stack, UIView *face) {
     if (legacyFridayEvidence() && pillGlass)
         SGRDarkenGlass(pillGlass, &kPillDimKey, kPillHeight / 2, SGRBarDim);
     layoutFriday(glass, pill.size);
+    // The Friday ring is artwork with its own continuous animation. Leave
+    // that exceptional appearance page-owned, otherwise use the shared host.
+    if (SGUseLegacyGlass() && !showFridayRing())
+        SGRHeaderHostSetControls(header, nil, face ? @[buttons.filter, face] : @[buttons.filter], glass);
+    else if (SGUseLegacyGlass()) SGRHeaderHostSetControls(header, nil, @[], nil);
     return CGRectGetMinX(pill);
 }
 
@@ -1075,6 +1081,7 @@ static void followScroll(UIScrollView *scroll) {
     }
     rise(buttons, up, alpha);
     if (!menuOpen && [sg_face isDescendantOfView:sg_header]) rise(sg_face, up, alpha);
+    if (SGUseLegacyGlass()) SGRHeaderHostRefreshForPage(sg_header);
 }
 
 // The feed: the page's outermost scroll view taller than the pills, found once. Not the tallest: a shelf can grow taller

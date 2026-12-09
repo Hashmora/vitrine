@@ -11,7 +11,8 @@
 // and keeps the original anchors for menus.
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
 #import "SGRHeaderMotion.h"
-static char kHeaderMorphKey, kHostGlassKey, kHostDimKey, kHostSortMorphGlassKey, kHeaderControlsKey, kHeaderAvatarKey;
+#import "Redesigned/ContextMenu/ContextMenu.h"
+static char kHeaderMorphKey, kHostGlassKey, kHostDimKey, kHostSortMorphGlassKey, kHeaderControlsKey, kHeaderAvatarKey, kLocalHeaderKey;
 enum { kHeaderSlotCount = 5 };
 
 @interface SGRHeaderControls : NSObject
@@ -72,11 +73,21 @@ enum { kHeaderSlotCount = 5 };
 @end
 
 static BOOL headerHostOn(void) { return SGBelowiOS26() && SGUseLegacyGlass(); }
+static CGFloat headerVisibleAlpha(UIView *view, UIView *page) {
+    if (!view) return 0;
+    CGFloat alpha = 1;
+    for (UIView *v = view; v && v != page; v = v.superview) {
+        if (v.hidden) return 0;
+        alpha *= v.alpha;
+    }
+    return alpha;
+}
 static BOOL liveHeaderButton(SGRMirrorButton *button) {
     return button && button.source && !button.hidden && button.alpha > 0.01 && button.bounds.size.width > 1;
 }
 static UIImageView *headerGlyph(UIView *source) {
     if ([source isKindOfClass:SGRMirrorButton.class]) return SGRPinnedHeaderGlyph((SGRMirrorButton *)source);
+    if ([source isKindOfClass:UIButton.class] && ((UIButton *)source).imageView.image) return ((UIButton *)source).imageView;
     return (UIImageView *)SGFirstView(source, ^BOOL(UIView *view) {
         return [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image && !view.hidden
             && view.alpha > 0.01 && CGRectGetWidth(view.bounds) > 1;
@@ -86,24 +97,28 @@ static UIImageView *headerGlyph(UIView *source) {
 static CGRect hostedFrame(UIView *source, UIView *page, UIView *host, BOOL liveY) {
     // The page can be halfway through a horizontal push. The toolbar's
     // model positions stay in the navigation controller's coordinates.
-    CGRect local = SGFrameIn(source, page);
+    // Use the full-width page coordinate system, not an inset header row.
+    UIView *viewport = page;
+    while (viewport.superview && viewport.superview != host &&
+           viewport.bounds.size.width < host.bounds.size.width - 2) viewport = viewport.superview;
+    CGRect local = SGFrameIn(source, viewport);
     local.origin.y = liveY ? CGRectGetMinY(SGFrameIn(source, host)) :
         [host convertPoint:CGPointMake(0, host.window.safeAreaInsets.top) fromView:host.window].y;
     return local;
 }
 
 static SGRHeaderHostState *headerHostState(UIView *page, UIView *host) {
-    if (!page.window || page.window != host.window || fabs(page.bounds.size.width - host.bounds.size.width) > 2) return nil;
+    if (!page.window || page.window != host.window || page.bounds.size.width < host.bounds.size.width * 0.5) return nil;
     SGRHeaderControls *controls = objc_getAssociatedObject(page, &kHeaderControlsKey);
     UIView *back = controls.back;
     UIView *holder = controls.group;
     NSMutableArray<UIView *> *right = [NSMutableArray array];
     if (controls) {
-        if (back.hidden || back.alpha < 0.01) back = nil;
+        if (headerVisibleAlpha(back,page) < 0.01 || CGRectIsEmpty(back.bounds) || (back && ![back isDescendantOfView:page])) back = nil;
         for (UIView *view in controls.trailing.allObjects)
-            if (view.window == page.window && !view.hidden && view.alpha > 0.01 && [view isDescendantOfView:page])
+            if (view.window == page.window && !CGRectIsEmpty(view.bounds) && headerVisibleAlpha(view,page) > 0.01 && [view isDescendantOfView:page])
                 [right addObject:view];
-        if (holder.hidden) holder = nil;
+        if (headerVisibleAlpha(holder,page) < 0.01 || CGRectIsEmpty(holder.bounds) || (holder && ![holder isDescendantOfView:page])) holder = nil;
     } else {
         SGRMirrorButton *pinnedBack = SGRPinnedBackIn(page);
         if (pinnedBack.superview == page && liveHeaderButton(pinnedBack)) back = pinnedBack;
@@ -129,7 +144,8 @@ static SGRHeaderHostState *headerHostState(UIView *page, UIView *host) {
         id source = buttons[i];
         if (source == NSNull.null) { [frames addObject:[NSValue valueWithCGRect:CGRectZero]]; continue; }
         UIView *button = source;
-        if (!SGRIsAvatar(button) && !headerGlyph(button)) return nil;
+        // Some Encore controls draw their symbol in a custom layer; snapshot
+        // that control at rest rather than rejecting the entire folder/header.
         CGRect frame = hostedFrame(button, page, host, controls != nil);
         if (CGRectIsEmpty(frame)) return nil;
         [originals addObject:button];
@@ -171,59 +187,37 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
 @interface SGRHeaderAvatar : NSObject
 @property(nonatomic, strong) UIImage *image;
 @property(nonatomic, strong) NSData *pixels;
+@property(nonatomic) CFTimeInterval capturedAt;
+@property(nonatomic) CGSize size;
 @end
 @implementation SGRHeaderAvatar
 @end
 
-// Only the navigation host owns this clock. Scroll-driven Sort retains its
-// existing morph and interactive pops stay on UIKit's coordinator.
-@interface SGRHeaderNavigationMotion : NSObject {
-@public
-    CGRect fromGroup, toGroup;
-    CGFloat fromGroupAlpha, toGroupAlpha;
-    CGRect fromFrame[kHeaderSlotCount], toFrame[kHeaderSlotCount];
-    CGFloat fromAlpha[kHeaderSlotCount], toAlpha[kHeaderSlotCount];
-    CGFloat fromPane[kHeaderSlotCount], toPane[kHeaderSlotCount];
-    BOOL swapGlyph[kHeaderSlotCount];
-}
-@property(nonatomic) CFTimeInterval start, duration;
+// Two rigid toolbars. The old surface remains under the incoming page;
+// only compositor translation/opacity animate, never backdrop bounds.
+@interface SGRHeaderNavigationMotion : NSObject
 @property(nonatomic, strong) SGRHeaderHostState *destination;
-@property(nonatomic, strong) SGLegacyGlassView *glass;
+@property(nonatomic, strong) UIView *outgoing;
 @end
 @implementation SGRHeaderNavigationMotion
 @end
 
-// Gaussian blur belongs to the two glyphs, not the live backdrop. The
-// filter is optional on old runtimes and removed entirely at rest.
 static void headerGlyphBlur(UIImageView *view, CGFloat radius) {
     if (!view) return;
     @try {
-        if (radius < 0.1 || SGRReduceTransparency()) {
-            if (view.layer.filters.count) view.layer.filters = nil;
-            return;
-        }
-        id filter = view.layer.filters.firstObject;
-        if (!filter) {
-            filter = SGFilterOfType(@"gaussianBlur");
-            if (!filter) return;
+        if (radius < 0.1 || SGRReduceTransparency()) { view.layer.filters = nil; return; }
+        id filter = SGFilterOfType(@"gaussianBlur");
+        if (filter) {
             [filter setValue:@(radius) forKey:@"inputRadius"];
             view.layer.filters = @[filter];
-        } else {
-            [view.layer setValue:@(radius) forKeyPath:@"filters.gaussianBlur.inputRadius"];
         }
     } @catch (__unused NSException *exception) {}
 }
 
-static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
-    CGFloat w = MAX(1, SGRHeaderMotionMix(a.size.width,b.size.width,t));
-    CGFloat h = MAX(1, SGRHeaderMotionMix(a.size.height,b.size.height,t));
-    CGFloat right = SGRHeaderMotionMix(CGRectGetMaxX(a),CGRectGetMaxX(b),t);
-    CGFloat midY = SGRHeaderMotionMix(CGRectGetMidY(a),CGRectGetMidY(b),t);
-    return CGRectMake(right-w,midY-h/2,w,h);
-}
-
 @interface SGRHeaderMorphCoordinator : NSObject
 @property(nonatomic, weak) UINavigationController *navigation;
+@property(nonatomic, weak) UIView *localRoot;
+@property(nonatomic, strong) UIView *trailingClip, *trailingContent;
 @property(nonatomic, strong) NSHashTable<UIView *> *pages;
 @property(nonatomic, strong) SGRHeaderHostView *host;
 @property(nonatomic, strong) NSArray<SGRHeaderHostSlot *> *slots;
@@ -241,8 +235,12 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
 @property(nonatomic, strong) SGRHeaderHostState *pushSource;
 @property(nonatomic) BOOL lastPlaylistGroup, lastGrouped;
 @property(nonatomic, strong) SGRHeaderNavigationMotion *motion;
-@property(nonatomic, strong) CADisplayLink *motionLink;
+
 - (void)beginNavigationMorphTo:(SGRHeaderHostState *)state;
+- (void)beginNavigationMorphTo:(SGRHeaderHostState *)state outgoing:(UIView *)outgoing;
+- (UIView *)outgoingToolbar;
+- (void)captureTransfer;
+- (UIView *)takeTransfer;
 - (void)stopNavigationMorph;
 - (void)applyState:(SGRHeaderHostState *)state animated:(BOOL)animated;
 - (void)refresh;
@@ -250,6 +248,20 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
 - (void)preparePushTo:(UIViewController *)destination;
 - (void)clear;
 @end
+// Short-lived visual handoff between separate navigation stacks and modal
+// player rows. It never retains source actions or the former controller.
+@interface SGRHeaderTransfer : NSObject
+@property(nonatomic, weak) SGRHeaderMorphCoordinator *owner;
+@property(nonatomic, weak) UIWindow *window;
+@property(nonatomic, strong) UIView *toolbar;
+@property(nonatomic) CGRect windowFrame;
+@property(nonatomic) CFTimeInterval time;
+@end
+@implementation SGRHeaderTransfer
+@end
+static SGRHeaderTransfer *sg_headerTransfer;
+static __weak SGRHeaderMorphCoordinator *sg_lastNavigationHeader;
+
 @implementation SGRHeaderMorphCoordinator
 - (instancetype)init {
     if (!(self = [super init])) return nil;
@@ -295,6 +307,7 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     [self restoreOriginalsExcept:@[]];
     self.host.hidden = YES;
     self.host.alpha = 1;
+    self.host.userInteractionEnabled = YES;
     self.loadingPage = nil;
     self.pushedPage = nil;
     self.pushSource = nil;
@@ -307,25 +320,31 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
         self.host.accessibilityIdentifier = @"Vitrine.SharedNavigationHeader";
         self.host.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         self.host.backgroundColor = UIColor.clearColor;
+        self.host.hidden = YES;
+        // A pass-through container prevents the full-size overlay from swallowing page touches.
+        self.trailingClip = [SGRHeaderHostView new];
+        self.trailingContent = [SGRHeaderHostView new];
+        [self.host addSubview:self.trailingClip];
+        [self.trailingClip addSubview:self.trailingContent];
         NSMutableArray *panes = [NSMutableArray array], *slots = [NSMutableArray array];
         for (NSUInteger i = 0; i < kHeaderSlotCount; i++) {
             UIView *pane = [UIView new]; pane.userInteractionEnabled = NO; pane.accessibilityElementsHidden = YES;
-            [self.host addSubview:pane]; [panes addObject:pane];
+            [(i ? self.trailingContent : self.host) addSubview:pane]; [panes addObject:pane];
         }
         self.trailingPane = [UIView new];
         self.trailingPane.accessibilityIdentifier = @"Vitrine.SharedNavigationTrailingGlass";
         self.trailingPane.userInteractionEnabled = NO;
         self.trailingPane.accessibilityElementsHidden = YES;
-        [self.host addSubview:self.trailingPane];
+        [self.trailingContent addSubview:self.trailingPane];
         for (NSUInteger i = 0; i < kHeaderSlotCount; i++) {
             SGRHeaderHostSlot *slot = [SGRHeaderHostSlot new];
             [slot addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
-            [self.host addSubview:slot]; [slots addObject:slot];
+            [(i ? self.trailingContent : self.host) addSubview:slot]; [slots addObject:slot];
         }
         self.panes = panes; self.slots = slots;
     }
     // Keep the toolbar above the stack's transition view.
-    UIView *container = root.superview;
+    UIView *container = self.localRoot ? nil : root.superview;
     if (container) {
         NSUInteger index = [container.subviews indexOfObjectIdenticalTo:root];
         if (index + 1 >= container.subviews.count || container.subviews[index+1] != self.host)
@@ -335,6 +354,10 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     }
     CGRect frame = container ? [root convertRect:root.bounds toView:container] : root.bounds;
     if (!CGRectEqualToRect(self.host.frame, frame)) self.host.frame = frame;
+    if (!CGRectEqualToRect(self.trailingClip.frame, self.host.bounds)) self.trailingClip.frame = self.host.bounds;
+    if (!self.motion && !CGRectEqualToRect(self.trailingContent.frame, self.host.bounds)) self.trailingContent.frame = self.host.bounds;
+    if (self.localRoot && self.host.superview == root && root.subviews.lastObject != self.host)
+        [root bringSubviewToFront:self.host];
 }
 - (void)checkMenuLater {
     if (self.menuCheckScheduled) return;
@@ -351,7 +374,10 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     if (!source.window || self.running || self.motion || !source.userInteractionEnabled || source.hidden) return;
     BOOL pinned = [source isKindOfClass:SGRMirrorButton.class];
     NSString *identifier = source.accessibilityIdentifier;
-    BOOL usesMenu = (pinned && slot != self.slots.firstObject) ||
+    UIButton *button = [source isKindOfClass:UIButton.class] ? (UIButton *)source : nil;
+    BOOL primaryMenu = button.menu && button.showsMenuAsPrimaryAction;
+    UIControl *menuFront = SGRSystemMenuFront(source);
+    BOOL usesMenu = primaryMenu || menuFront || (pinned && slot != self.slots.firstObject) ||
         [identifier isEqualToString:@"YourLibraryHeader.plus"] ||
         [identifier isEqualToString:@"YourLibraryFolderHeader.plus"] ||
         [identifier isEqualToString:@"YourLibraryFolderHeader.contextMenu"];
@@ -362,6 +388,11 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
         self.menuUntil = CACurrentMediaTime() + 0.8;
         [self clear];
         [self checkMenuLater];
+    }
+    if (primaryMenu && SGRDropdownPresent(source, button.menu, nil)) return;
+    if (menuFront) {
+        [menuFront sendActionsForControlEvents:UIControlEventTouchDown];
+        if (SGRFire(menuFront)) return;
     }
     if (pinned) {
         [(UIControl *)source sendActionsForControlEvents:UIControlEventTouchDown];
@@ -385,18 +416,23 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     // the navigation controller's top page template.
     SGRHeaderHostState *best = nil;
     CGFloat bestArea = 0;
+    BOOL bestExplicit = NO;
     for (UIView *page in self.pages.allObjects) {
         if (page != view && ![page isDescendantOfView:view]) continue;
         CGFloat area = page.bounds.size.width * page.bounds.size.height;
-        if (area < bestArea) continue;
+        BOOL explicit = objc_getAssociatedObject(page, &kHeaderControlsKey) != nil;
+        if (best && (bestExplicit && !explicit || bestExplicit == explicit && area < bestArea)) continue;
         SGRHeaderHostState *candidate = headerHostState(page, root);
-        if (candidate) { best = candidate; bestArea = area; }
+        if (candidate) { best = candidate; bestArea = area; bestExplicit = explicit; }
     }
     return best ?: headerHostState(view, root);
 }
 - (UIImage *)imageForAvatar:(UIView *)source {
     // The avatar can be an image or Spotify's initials and background views.
     // Render its own contents with the toolbar's temporary mask removed.
+    SGRHeaderAvatar *cached = objc_getAssociatedObject(source, &kHeaderAvatarKey);
+    if (cached.image && CGSizeEqualToSize(cached.size, source.bounds.size) &&
+        CACurrentMediaTime() - cached.capturedAt < 0.25) return cached.image;
     SGRHeaderSuppression *prior = [self.originalAppearance objectForKey:source];
     CALayer *layer = source.layer;
     CALayer *mask = layer.mask;
@@ -404,23 +440,32 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if (mask && mask == prior.emptyMask) layer.mask = prior.originalMask;
+    NSMutableArray<UIView *> *hiddenGlass = [NSMutableArray array];
+    {
+        for (UIView *child in source.subviews) {
+            if ([child isKindOfClass:SGLegacyGlassView.class] && !child.hidden) {
+                child.hidden = YES; [hiddenGlass addObject:child];
+            }
+        }
+    }
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:bounds.size];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextTranslateCTM(context.CGContext, -bounds.origin.x, -bounds.origin.y);
         [layer renderInContext:context.CGContext];
     }];
+    for (UIView *child in hiddenGlass) child.hidden = NO;
     if (layer.mask != mask) layer.mask = mask;
     [CATransaction commit];
 
     // Keep the same UIImage when a layout pass redraws an unchanged avatar.
-    SGRHeaderAvatar *cached = objc_getAssociatedObject(source, &kHeaderAvatarKey);
     CGDataProviderRef provider = image.CGImage ? CGImageGetDataProvider(image.CGImage) : NULL;
     NSData *pixels = provider ? CFBridgingRelease(CGDataProviderCopyData(provider)) : nil;
-    if ([pixels isEqual:cached.pixels]) return cached.image;
+    if (cached && [pixels isEqual:cached.pixels]) { cached.capturedAt = CACurrentMediaTime(); return cached.image; }
     if (!cached) {
         cached = [SGRHeaderAvatar new];
         objc_setAssociatedObject(source, &kHeaderAvatarKey, cached, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    cached.capturedAt = CACurrentMediaTime(); cached.size = bounds.size;
     cached.pixels = pixels;
     cached.image = image;
     return image;
@@ -441,7 +486,11 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     self.host.hidden = NO;
     struct { CGRect frames[kHeaderSlotCount]; CGFloat alphas[kHeaderSlotCount], paneAlphas[kHeaderSlotCount]; } target = {0};
     CGRect groupFrame = CGRectIsEmpty(state.groupFrame) ? rightPane.frame : state.groupFrame;
-    CGFloat groupAlpha = state.primaryGroup.count ? 1 : 0;
+    CGFloat groupAlpha = 0;
+    for (NSUInteger index = state.primaryGroup.firstIndex; index != NSNotFound; index = [state.primaryGroup indexGreaterThanIndex:index]) {
+        id source = state.buttons[index];
+        if (source != NSNull.null) groupAlpha = MAX(groupAlpha, headerVisibleAlpha(source,state.page));
+    }
     BOOL changed = !CGRectEqualToRect(rightPane.frame, groupFrame) || fabs(rightPane.alpha - groupAlpha) > 0.001;
     for (NSUInteger i = 0; i < kHeaderSlotCount; i++) {
         SGRHeaderHostSlot *slot = self.slots[i];
@@ -449,16 +498,17 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
         UIView *source = candidate == NSNull.null ? nil : candidate;
         target.frames[i] = source ? state.frames[i].CGRectValue : slot.frame;
         if (!source && i && state.primaryGroup.count) target.frames[i] = state.frames[state.primaryGroup.lastIndex].CGRectValue;
-        target.alphas[i] = source ? source.alpha : 0;
+        target.alphas[i] = headerVisibleAlpha(source,state.page);
         target.paneAlphas[i] = [state.primaryGroup containsIndex:i] ? 0 : target.alphas[i];
         if (fabs(self.panes[i].alpha - target.paneAlphas[i]) > 0.001) changed = YES;
         if (!CGRectEqualToRect(slot.frame, target.frames[i]) || fabs(slot.alpha - target.alphas[i]) > 0.001) changed = YES;
         if (source) {
             BOOL avatar = SGRIsAvatar(source);
             UIImageView *glyph = avatar ? nil : headerGlyph(source);
-            UIImage *image = avatar ? [self imageForAvatar:source] : glyph.image;
+            BOOL rendered = avatar || !glyph.image;
+            UIImage *image = rendered ? [self imageForAvatar:source] : glyph.image;
             UIColor *tint = glyph.tintColor;
-            CGRect glyphFrame = avatar ? (CGRect){CGPointZero, source.bounds.size} :
+            CGRect glyphFrame = rendered ? (CGRect){CGPointZero, source.bounds.size} :
                 ([source isKindOfClass:SGRMirrorButton.class] ? glyph.frame : SGFrameIn(glyph, source));
             BOOL glyphChanged = ![slot.glyph.image isEqual:image] ||
                 (slot.glyph.tintColor != tint && ![slot.glyph.tintColor isEqual:tint] && !avatar);
@@ -530,11 +580,17 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     else if (!animated || changed) layout();
 }
 - (void)stopNavigationMorph {
-    [self.motionLink invalidate];
-    self.motionLink = nil;
-    self.motion.glass.geometryTransitionActive = NO;
+    SGRHeaderNavigationMotion *old = self.motion;
     self.motion = nil;
+    [self.trailingContent.layer removeAllAnimations];
+    self.trailingContent.transform = CGAffineTransformIdentity;
+    self.trailingContent.alpha = 1;
+    self.trailingClip.layer.mask = nil;
+    [old.outgoing removeFromSuperview];
     for (SGRHeaderHostSlot *slot in self.slots) {
+        [slot.layer removeAllAnimations];
+        [slot.glyph.layer removeAllAnimations];
+        [slot.previousGlyph.layer removeAllAnimations];
         headerGlyphBlur(slot.glyph, 0);
         headerGlyphBlur(slot.previousGlyph, 0);
         slot.glyph.alpha = 1;
@@ -542,118 +598,115 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
         slot.previousGlyph.image = nil;
     }
 }
-- (void)tickNavigationMorph:(CADisplayLink *)link {
-    SGRHeaderNavigationMotion *m = self.motion;
-    if (!m || !self.navigation || !self.host.window || !headerHostOn()) { [self clear]; return; }
-    CGFloat t = SGRHeaderMotionClamp((link.timestamp-m.start)/m.duration);
-    CGFloat spring = SGRHeaderMotionSpring(t);
-    CGFloat swell = SGRHeaderMotionSwell(t);
-    CGFloat outgoing = SGRHeaderMotionOutgoing(t), incoming = SGRHeaderMotionIncoming(t);
-    [UIView performWithoutAnimation:^{
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        CGRect frame = headerMotionFrame(m->fromGroup,m->toGroup,spring);
-        // The reference briefly inflates the capsule. Keep our established
-        // right anchor even at peak expansion (no movement towards the edge).
-        if (m->fromGroupAlpha > 0 && m->toGroupAlpha > 0) {
-            CGFloat extraW = MIN(12, MAX(m->fromGroup.size.width,m->toGroup.size.width)*0.07)*swell;
-            CGFloat extraH = 7*swell;
-            frame.origin.x -= extraW; frame.size.width += extraW;
-            frame.origin.y -= extraH/2; frame.size.height += extraH;
-        }
-        self.trailingPane.frame = frame;
-        self.trailingPane.alpha = SGRHeaderMotionMix(m->fromGroupAlpha,m->toGroupAlpha,SGRHeaderMotionEase(t));
-        UIView *glass = SGRGlassFillBox(self.trailingPane, &kHostGlassKey, NO);
-        SGRDarkenGlass(glass, &kHostDimKey, frame.size.height/2, SGRBarDim);
-        [glass layoutIfNeeded];
-        for (NSUInteger i=0; i<kHeaderSlotCount; i++) {
-            SGRHeaderHostSlot *slot = self.slots[i];
-            UIView *pane = self.panes[i];
-            if (!m->fromAlpha[i] && !m->toAlpha[i]) continue;
-            slot.frame = headerMotionFrame(m->fromFrame[i],m->toFrame[i],spring);
-            pane.frame = slot.frame;
-            pane.alpha = SGRHeaderMotionMix(m->fromPane[i],m->toPane[i],SGRHeaderMotionEase(t));
-            if (pane.alpha > 0) {
-                UIView *g = SGRGlassFillBox(pane, &kHostGlassKey, NO);
-                SGRDarkenGlass(g, &kHostDimKey, pane.bounds.size.height/2, SGRBarDim);
-            }
-            if (m->swapGlyph[i]) {
-                slot.alpha = 1;
-                slot.previousGlyph.alpha = m->fromAlpha[i]*outgoing;
-                slot.glyph.alpha = m->toAlpha[i]*incoming;
-                headerGlyphBlur(slot.previousGlyph, SGRHeaderMotionOldBlur(t));
-                headerGlyphBlur(slot.glyph, SGRHeaderMotionNewBlur(t));
-            } else {
-                slot.alpha = SGRHeaderMotionMix(m->fromAlpha[i],m->toAlpha[i],SGRHeaderMotionEase(t));
-            }
-        }
-        [CATransaction commit];
-    }];
-    if (t >= 1 || SGRReduceMotion()) {
-        SGRHeaderHostState *end = m.destination;
-        [self stopNavigationMorph];
-        [UIView performWithoutAnimation:^{ [self applyState:end animated:NO]; }];
-        [self schedule];
+- (UIView *)outgoingToolbar {
+    UIView *outgoing = [[UIView alloc] initWithFrame:self.host.bounds];
+    outgoing.accessibilityIdentifier = @"Vitrine.SharedNavigationOutgoing";
+    outgoing.userInteractionEnabled = NO;
+    outgoing.accessibilityElementsHidden = YES;
+    // Draw the old glass at its original size. No screenshot of the whole
+    // screen, no resizing a live backdrop, no per-frame layer filter updates.
+    NSArray *surfaces = [self.panes arrayByAddingObject:self.trailingPane];
+    for (UIView *surface in surfaces) {
+        if (surface.alpha < 0.01 || CGRectIsEmpty(surface.frame)) continue;
+        UIView *pane = [[UIView alloc] initWithFrame:surface.frame];
+        pane.alpha = surface.alpha;
+        [outgoing addSubview:pane];
+        UIView *glass = SGRGlassFillBox(pane, &kHostGlassKey, NO);
+        SGRDarkenGlass(glass, &kHostDimKey, pane.bounds.size.height/2, SGRBarDim);
     }
+    for (SGRHeaderHostSlot *slot in self.slots) {
+        if (slot.alpha < 0.01 || !slot.glyph.image) continue;
+        UIImageView *glyph = [[UIImageView alloc] initWithImage:slot.glyph.image];
+        glyph.tintColor = slot.glyph.tintColor;
+        glyph.contentMode = slot.glyph.contentMode;
+        glyph.frame = CGRectOffset(slot.glyph.frame, CGRectGetMinX(slot.frame), CGRectGetMinY(slot.frame));
+        glyph.alpha = slot.alpha;
+        headerGlyphBlur(glyph, 2.5);
+        [outgoing addSubview:glyph];
+    }
+    return outgoing;
+}
+- (void)captureTransfer {
+    if (self.host.hidden || !self.host.window || !self.lastPage || SGRReduceMotion()) return;
+    SGRHeaderTransfer *transfer = [SGRHeaderTransfer new];
+    transfer.owner = self;
+    transfer.window = self.host.window;
+    transfer.windowFrame = [self.host convertRect:self.host.bounds toView:transfer.window];
+    transfer.toolbar = [self outgoingToolbar];
+    transfer.time = CACurrentMediaTime();
+    sg_headerTransfer = transfer;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (sg_headerTransfer == transfer) sg_headerTransfer = nil;
+    });
+}
+- (UIView *)takeTransfer {
+    SGRHeaderTransfer *transfer = sg_headerTransfer;
+    if (!transfer || transfer.owner == self || !transfer.window || transfer.window != self.host.window ||
+        CACurrentMediaTime()-transfer.time > 1.2 || SGRReduceMotion()) return nil;
+    sg_headerTransfer = nil;
+    UIView *toolbar = transfer.toolbar;
+    toolbar.frame = [self.host convertRect:transfer.windowFrame fromView:transfer.window];
+    return toolbar;
 }
 - (void)beginNavigationMorphTo:(SGRHeaderHostState *)state {
-    if (!state || self.host.hidden || SGRReduceMotion()) { [self applyState:state animated:NO]; return; }
-    SGRHeaderNavigationMotion *previous = self.motion;
+    [self beginNavigationMorphTo:state outgoing:nil];
+}
+- (void)beginNavigationMorphTo:(SGRHeaderHostState *)state outgoing:(UIView *)outgoing {
+    if (!state || (self.host.hidden && !outgoing) || SGRReduceMotion()) { [self applyState:state animated:NO]; return; }
+    if (self.motion) return; // one transition per navigation event
     SGRHeaderNavigationMotion *m = [SGRHeaderNavigationMotion new];
-    m.duration = previous ? MAX(0.26, previous.duration-(CACurrentMediaTime()-previous.start)) : SGRHeaderMotionDuration;
     m.destination = state;
-    m->fromGroup = self.trailingPane.frame; m->fromGroupAlpha = self.trailingPane.alpha;
-    NSMutableArray<UIImageView *> *old = [NSMutableArray arrayWithCapacity:kHeaderSlotCount];
-    for (NSUInteger i=0; i<kHeaderSlotCount; i++) {
-        SGRHeaderHostSlot *slot = self.slots[i];
-        m->fromFrame[i] = slot.frame; m->fromPane[i] = self.panes[i].alpha;
-        UIImageView *visible = previous && slot.previousGlyph.alpha > slot.glyph.alpha ? slot.previousGlyph : slot.glyph;
-        m->fromAlpha[i] = slot.alpha * visible.alpha;
-        UIImageView *copy = [[UIImageView alloc] initWithImage:visible.image];
-        copy.tintColor = visible.tintColor; copy.frame = visible.frame;
-        [old addObject:copy];
-    }
-    [self stopNavigationMorph];
-    // Resolve destination actions once. Then move the existing glass and
-    // glyphs through real intermediate frames instead of scaling a bitmap.
+    m.outgoing = outgoing ?: [self outgoingToolbar];
+    CGFloat oldRight = CGRectGetMaxX(self.trailingPane.frame);
+    self.host.hidden = NO;
+    [self.host insertSubview:m.outgoing belowSubview:self.trailingClip];
     [UIView performWithoutAnimation:^{ [self applyState:state animated:NO]; }];
-    m->toGroup = self.trailingPane.frame; m->toGroupAlpha = self.trailingPane.alpha;
-    if (!m->fromGroupAlpha) m->fromGroup = m->toGroup;
-    if (!m->toGroupAlpha) m->toGroup = m->fromGroup;
-    for (NSUInteger i=0; i<kHeaderSlotCount; i++) {
-        SGRHeaderHostSlot *slot = self.slots[i];
-        m->toFrame[i] = slot.frame; m->toAlpha[i] = slot.alpha; m->toPane[i] = self.panes[i].alpha;
-        if (!m->fromAlpha[i]) {
-            m->fromFrame[i] = m->toFrame[i];
-            if (i && m->fromGroupAlpha) {
-                m->fromFrame[i].origin.x = CGRectGetMaxX(m->fromGroup)-m->fromFrame[i].size.width;
-            }
-        }
-        if (!m->toAlpha[i] && !i) m->toFrame[i] = m->fromFrame[i];
-        UIImageView *copy = old[i];
-        m->swapGlyph[i] = !m->fromAlpha[i] || !m->toAlpha[i] ||
-            (copy.image != slot.glyph.image && ![copy.image isEqual:slot.glyph.image]) ||
-            (copy.tintColor != slot.glyph.tintColor && ![copy.tintColor isEqual:slot.glyph.tintColor]);
-        if (m->swapGlyph[i]) {
-            slot.previousGlyph.image = copy.image; slot.previousGlyph.tintColor = copy.tintColor;
-            slot.previousGlyph.frame = copy.frame;
-        }
-        slot.enabled = NO; slot.isAccessibilityElement = NO;
-        [slot.layer removeAllAnimations]; [self.panes[i].layer removeAllAnimations];
-    }
-    [self.trailingPane.layer removeAllAnimations];
-    UIView *glass = SGRGlassFillBox(self.trailingPane, &kHostGlassKey, NO);
-    if ([glass isKindOfClass:SGLegacyGlassView.class]) {
-        m.glass = (SGLegacyGlassView *)glass;
-        [glass layoutIfNeeded];
-        m.glass.geometryTransitionActive = YES;
-    }
     self.motion = m;
-    m.start = CACurrentMediaTime();
-    self.motionLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(tickNavigationMorph:)];
-    [self.motionLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    // Render the initial state immediately, before the next compositor frame.
-    [self tickNavigationMorph:self.motionLink];
+    CGFloat right = state.primaryGroup.count ? CGRectGetMaxX(state.groupFrame) : oldRight;
+    CGFloat left = state.primaryGroup.count ? CGRectGetMinX(state.groupFrame) : right;
+    for (NSUInteger i=1; i<state.buttons.count; i++) {
+        if (state.buttons[i] == NSNull.null || [state.primaryGroup containsIndex:i]) continue;
+        CGRect f = state.frames[i].CGRectValue;
+        right = MAX(right, CGRectGetMaxX(f)); left = MIN(left, CGRectGetMinX(f));
+    }
+    CGFloat width = MAX(44,right-left);
+    // Clip the incoming panel at the established trailing edge. Its entire
+    // fixed-width surface travels from right to left over the old one.
+    CALayer *clip = [CALayer layer];
+    clip.backgroundColor = UIColor.blackColor.CGColor;
+    clip.frame = CGRectMake(0, 0, MAX(1,right), CGRectGetHeight(self.host.bounds));
+    self.trailingClip.layer.mask = clip;
+    self.trailingContent.transform = CGAffineTransformMakeTranslation(SGRHeaderMotionTravel(width),0);
+    self.trailingContent.alpha = 0.35;
+    for (SGRHeaderHostSlot *slot in self.slots) {
+        slot.enabled = NO; slot.isAccessibilityElement = NO;
+        // Fixed blur on a short-lived glyph copy, not a filter mutated by a display link.
+        if (slot.glyph.image && slot.alpha > 0.01) {
+            slot.previousGlyph.image = slot.glyph.image;
+            slot.previousGlyph.tintColor = slot.glyph.tintColor;
+            slot.previousGlyph.frame = slot.glyph.frame;
+            headerGlyphBlur(slot.previousGlyph, 3.5);
+            slot.previousGlyph.alpha = 1;
+            slot.glyph.alpha = 0;
+        }
+    }
+    [UIView animateWithDuration:SGRHeaderMotionDuration delay:0 usingSpringWithDamping:0.83 initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{
+        self.trailingContent.transform = CGAffineTransformIdentity;
+        self.trailingContent.alpha = 1;
+        m.outgoing.transform = CGAffineTransformMakeTranslation(-12,0);
+    } completion:^(__unused BOOL finished) {
+        if (self.motion != m) return;
+        [self stopNavigationMorph];
+        [UIView performWithoutAnimation:^{ [self applyState:state animated:NO]; }];
+        [self suppress:state.originals];
+        [self schedule];
+    }];
+    [UIView animateWithDuration:0.24 delay:0.10 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        m.outgoing.alpha = 0;
+        for (SGRHeaderHostSlot *slot in self.slots) { slot.previousGlyph.alpha = 0; slot.glyph.alpha = 1; }
+    } completion:nil];
 }
 - (void)preparePushTo:(UIViewController *)destination {
     UINavigationController *navigation = self.navigation;
@@ -662,22 +715,9 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     self.pushedPage = self.pushSource ? destination : nil;
 }
 - (SGRHeaderHostState *)loadingStateForRoot:(UIView *)root from:(SGRHeaderHostState *)source {
-    if (!source.primaryGroup.count) return nil;
-    // Spotify can mount an empty page template before the actual toolbar
-    // arrives. Keep the existing glass moving while its actions are loaded.
-    CGFloat side = SGRGlassCircleSize;
-    CGRect frame = CGRectMake(CGRectGetWidth(root.bounds)-SGRSideMargin-side, CGRectGetMinY(source.groupFrame), side, side);
-    NSValue *compact = [NSValue valueWithCGRect:frame];
-    SGRHeaderHostState *state = [SGRHeaderHostState new];
-    NSMutableArray *buttons = [NSMutableArray arrayWithCapacity:kHeaderSlotCount];
-    NSMutableArray *frames = [NSMutableArray arrayWithObject:[NSValue valueWithCGRect:CGRectZero]];
-    for (NSUInteger i = 0; i < kHeaderSlotCount; i++) [buttons addObject:NSNull.null];
-    while (frames.count < kHeaderSlotCount) [frames addObject:compact];
-    state.buttons = buttons;
-    state.frames = frames;
-    state.primaryGroup = [NSIndexSet indexSetWithIndex:1];
-    state.groupFrame = frame;
-    return state;
+    // Keep the real outgoing panel until a lazy page has published its actual
+    // actions. No invented compact intermediate state and no retargeted spring.
+    return source;
 }
 - (void)waitForToolbarOn:(UIViewController *)page timeout:(NSTimeInterval)timeout {
     self.loadingPage = page;
@@ -693,20 +733,37 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
 }
 - (void)refresh {
     UINavigationController *navigation = self.navigation;
-    UIView *root = navigation.viewIfLoaded;
+    UIView *root = self.localRoot ?: navigation.viewIfLoaded;
     if (!headerHostOn() || !root.window) { [self clear]; return; }
     if (self.menuSource && (CACurrentMediaTime() < self.menuUntil || menuUsesView(self.menuSource, 0) || navigation.presentedViewController)) {
         [self clear]; [self checkMenuLater]; return;
     }
     self.menuSource = nil;
-    if (self.motion && !self.motion.destination.page && self.loadingPage) {
-        // A lazy playlist may publish its controls before the compact
-        // loading morph ends. Continue from the visible geometry, not from
-        // the start or an empty second full-length animation.
+    if (self.localRoot) {
+        if (self.motion) return;
+        self.host.userInteractionEnabled = YES;
+        SGRHeaderHostState *state = headerHostState(root, root);
+        if (!state) { [self clear]; return; }
+        [self ensureHost:root];
+        [self suppress:state.originals];
+        UIView *outgoing = [self takeTransfer];
+        // A custom modal may keep the underlying navigation stack appeared.
+        // In that case explicitly take its last rendered toolbar on entry.
+        if (!outgoing && !self.lastPage && sg_lastNavigationHeader.host.window == self.host.window) {
+            [sg_lastNavigationHeader captureTransfer];
+            outgoing = [self takeTransfer];
+        }
+        if (outgoing) [self beginNavigationMorphTo:state outgoing:outgoing];
+        else [self applyState:state animated:NO];
+        return;
+    }
+    if (self.loadingPage && !self.running && self.loadingPage != navigation.topViewController) self.loadingPage = nil;
+    if (self.loadingPage && !self.motion) {
         SGRHeaderHostState *ready = [self stateFor:self.loadingPage root:root];
         if (ready) {
-            [self suppress:[(self.suppressed ?: @[]) arrayByAddingObjectsFromArray:ready.originals]];
             self.loadingPage = nil;
+            [self suppress:[(self.suppressed ?: @[]) arrayByAddingObjectsFromArray:ready.originals]];
+            self.host.userInteractionEnabled = YES;
             [self beginNavigationMorphTo:ready];
         }
     }
@@ -716,7 +773,6 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
         UIViewController *from = [transition viewControllerForKey:UITransitionContextFromViewControllerKey];
         UIViewController *to = [transition viewControllerForKey:UITransitionContextToViewControllerKey];
         if (from && to && from != to && (to.navigationController == navigation || from.navigationController == navigation)) {
-            [to.viewIfLoaded layoutIfNeeded];
             SGRHeaderHostState *a = to == self.pushedPage ? self.pushSource : nil;
             if (!a) a = [self stateFor:from root:root];
             SGRHeaderHostState *b = [self stateFor:to root:root];
@@ -731,7 +787,7 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
             self.host.userInteractionEnabled = NO;
             BOOL independent = a && (b || loading) && !transition.isInteractive && !SGRReduceMotion();
             BOOL registered = [transition animateAlongsideTransition:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
-                if (!independent && (b || loading)) [self applyState:b ?: loading animated:NO];
+                if (!independent && b) [self applyState:b animated:NO];
                 self.host.alpha = (b || loading) ? 1 : 0;
             } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
                 self.running = NO; self.host.userInteractionEnabled = YES; self.host.alpha = 1;
@@ -742,11 +798,11 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
                     if (ready) {
                         self.loadingPage = nil;
                         [self suppress:ready.originals];
-                        if (self.motion && !self.motion.destination.page) [self beginNavigationMorphTo:ready];
+                        if (!self.motion && self.lastPage != ready.page) [self beginNavigationMorphTo:ready];
                         else if (!self.motion) [self applyState:ready animated:NO];
                     } else {
                         [self waitForToolbarOn:to timeout:0.65];
-                        [self suppress:@[]];
+                        // Keep the outgoing originals masked until the destination is ready.
                     }
                 } else {
                     self.loadingPage = nil;
@@ -757,7 +813,7 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
             }];
             if (independent) {
                 if (loading) self.loadingPage = to;
-                [self beginNavigationMorphTo:b ?: loading];
+                else [self beginNavigationMorphTo:b];
             }
             if (registered) return;
             self.running = NO; self.host.userInteractionEnabled = YES; self.host.alpha = 1;
@@ -769,7 +825,6 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
                 return;
             }
             if (loading) {
-                if (!independent) [self beginNavigationMorphTo:loading];
                 [self waitForToolbarOn:to timeout:MAX(0.4, transition.transitionDuration) + 0.65];
                 return;
             }
@@ -782,20 +837,24 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
         self.pushedPage = nil;
         self.pushSource = nil;
         if (loading) {
-            [self beginNavigationMorphTo:loading];
-            [self restoreOriginalsExcept:@[]];
+            // Hold the outgoing host while Spotify mounts the target.
+            self.host.userInteractionEnabled = NO;
             [self waitForToolbarOn:top timeout:1.05];
             return;
         }
     }
-    if (!state && self.loadingPage && self.loadingPage == top) return;
+    if (!state && self.loadingPage && self.loadingPage == top) { self.host.userInteractionEnabled = NO; return; }
     self.loadingPage = nil;
+    self.host.userInteractionEnabled = YES;
     if (!state) { [self clear]; return; }
     BOOL animate = self.host && !self.host.hidden;
     [self ensureHost:root];
     [self suppress:state.originals];
-    if (animate && self.lastPage != state.page) [self beginNavigationMorphTo:state];
-    else [self applyState:state animated:animate];
+    UIView *outgoing = [self takeTransfer];
+    if (outgoing) [self beginNavigationMorphTo:state outgoing:outgoing];
+    else if (animate && self.lastPage != state.page) [self beginNavigationMorphTo:state];
+    else [self applyState:state animated:animate && state.playlistGroup];
+    sg_lastNavigationHeader = self;
 }
 - (void)schedule {
     if (self.scheduled) return;
@@ -808,7 +867,6 @@ static CGRect headerMotionFrame(CGRect a, CGRect b, CGFloat t) {
     });
 }
 - (void)dealloc {
-    [self.motionLink invalidate];
     [self restoreOriginalsExcept:@[]];
     [self.host removeFromSuperview];
 }
@@ -826,11 +884,31 @@ static SGRHeaderMorphCoordinator *headerCoordinator(UINavigationController *navi
 BOOL SGRHeaderHostOwnsPage(UIView *page) {
     if (!page || !headerHostOn()) return NO;
     UINavigationController *navigation = SGRNavigationOf(page);
-    if (!navigation) return NO;
-    SGRHeaderMorphCoordinator *coordinator = objc_getAssociatedObject(navigation, &kHeaderMorphKey);
+    SGRHeaderMorphCoordinator *coordinator = objc_getAssociatedObject(page, &kLocalHeaderKey) ?: objc_getAssociatedObject(navigation, &kHeaderMorphKey);
     if (!coordinator.host || coordinator.host.hidden) return NO;
-    for (UIView *view in coordinator.suppressed) if (view.superview == page) return YES;
+    for (UIView *view in coordinator.suppressed) if ([view isDescendantOfView:page]) return YES;
     return NO;
+}
+void SGRHeaderHostCaptureLocalControls(UIView *page) {
+    if (!page) return;
+    SGRHeaderMorphCoordinator *coordinator = objc_getAssociatedObject(page, &kLocalHeaderKey);
+    [coordinator captureTransfer];
+}
+void SGRHeaderHostEndLocalControls(UIView *page) {
+    if (!page) return;
+    SGRHeaderMorphCoordinator *coordinator = objc_getAssociatedObject(page, &kLocalHeaderKey);
+    [coordinator clear];
+    objc_setAssociatedObject(page, &kLocalHeaderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sg_lastNavigationHeader schedule];
+}
+void SGRHeaderHostSetLocalControls(UIView *page, UIView *back, NSArray<UIView *> *trailing) {
+    if (!page || !headerHostOn()) return;
+    SGRHeaderMorphCoordinator *coordinator = objc_getAssociatedObject(page, &kLocalHeaderKey);
+    if (!coordinator) {
+        coordinator = [SGRHeaderMorphCoordinator new]; coordinator.localRoot = page;
+        objc_setAssociatedObject(page, &kLocalHeaderKey, coordinator, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    SGRHeaderHostSetControls(page, back, trailing, nil);
 }
 void SGRHeaderHostSetControls(UIView *page, UIView *back, NSArray<UIView *> *trailing, UIView *group) {
     if (!page || !headerHostOn()) return;
@@ -850,7 +928,7 @@ void SGRHeaderHostSetControls(UIView *page, UIView *back, NSArray<UIView *> *tra
 
 void SGRHeaderHostRefreshForPage(UIView *page) {
     if (!page || !headerHostOn()) return;
-    SGRHeaderMorphCoordinator *coordinator = headerCoordinator(SGRNavigationOf(page));
+    SGRHeaderMorphCoordinator *coordinator = objc_getAssociatedObject(page, &kLocalHeaderKey) ?: headerCoordinator(SGRNavigationOf(page));
     [coordinator.pages addObject:page];
     [coordinator schedule];
 }
@@ -880,6 +958,11 @@ static void syncAllStacks(void) {
     keepStack((UINavigationController *)self);
 }
 
+- (void)viewWillDisappear:(BOOL)animated {
+    SGRHeaderMorphCoordinator *morph = objc_getAssociatedObject(self, &kHeaderMorphKey);
+    [morph captureTransfer];
+    %orig;
+}
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     SGRHeaderMorphCoordinator *morph = objc_getAssociatedObject(self, &kHeaderMorphKey);
@@ -904,12 +987,14 @@ static void syncAllStacks(void) {
 - (UIViewController *)popViewControllerAnimated:(BOOL)animated {
     UIViewController *popped = %orig;
     SGRSyncBarBlur((UINavigationController *)self);
+    tryHeaderMorph((UINavigationController *)self);
     return popped;
 }
 
 - (void)setViewControllers:(NSArray<UIViewController *> *)controllers animated:(BOOL)animated {
     %orig;
     SGRSyncBarBlur((UINavigationController *)self);
+    tryHeaderMorph((UINavigationController *)self);
 }
 %end
 
