@@ -67,7 +67,7 @@ static NSString *const kPlainRowsKey = @"spotifyglass.redesign.player.menuPlainR
 // Sleep timer's item number (9.1.78), a submenu from the start.
 static NSString *const kSleepTimerItem = @"51";
 
-static char kAnchorKey, kFrontKey, kPlacedKey, kSessionKey, kSpecialRowsKey;
+static char kAnchorKey, kFrontKey, kPlacedKey, kSessionKey, kSpecialRowsKey, kPresenterDimmerKey;
 
 @class SGRMenuSession;
 static void pageKinds(UIView *button, SGRMenuSession *session);
@@ -328,6 +328,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)reveal;
 - (void)revealPage;
 - (void)hide;
+- (void)restorePresenterDimmers;
 - (void)menuEnded;
 - (UIView *)container;
 - (void)requestSheet;
@@ -490,6 +491,7 @@ static void raiseHost(UIWindow *window) {
     NSArray<SGRSheetRow *> *_nativePlayRows;
     NSTimer *_nativePlayPoll;
     NSMapTable<UIView *, NSNumber *> *_hiddenDimmers;
+    NSMapTable<UIView *, NSArray *> *_presenterDimmers;
     // The menu is asked for while the sheet's presentation is still under way, which UIKit takes only some of
     // the time; if it does not come, it is asked for again once the sheet is up.
     // Direct: Spotify's sheet asked for, and when; it did not come; the menu closed with nothing for it to do,
@@ -1575,7 +1577,11 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
     UIViewController *sheet = self.presented;
     [self clearPage];
     void (^dropSheet)(void) = ^{
-        if (sheet.presentingViewController && !sheet.isBeingDismissed) [sheet.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+        if (sheet.presentingViewController && !sheet.isBeingDismissed) {
+            [sheet.presentingViewController dismissViewControllerAnimated:NO completion:^{ [self restorePresenterDimmers]; }];
+        } else if (!sheet.presentingViewController && !sheet.isBeingDismissed) {
+            [self restorePresenterDimmers];
+        }
     };
     if (page.presentingViewController && !page.isBeingDismissed) [page.presentingViewController dismissViewControllerAnimated:NO completion:dropSheet];
     else dropSheet();
@@ -2243,6 +2249,51 @@ static void rememberPage(NSString *kind) {
     });
 }
 
+// UIKit also paints a 12% UIDimmingView inside the presenting drop-shadow
+// wrapper, outside Navigation's hidden UITransitionView. Follow only the
+// presenter's own ancestry: never search the window for every dimming view.
+- (void)hidePresenterDimmerForContainer:(UIView *)container {
+    if (!SGUseLegacyGlass() || !container.window || container.window == sg_host) return;
+    UIViewController *outer = outermost(self.presented);
+    UIView *root = (outer.presentingViewController ?: self.presenter).viewIfLoaded;
+    if (root.window != container.window) root = self.anchor;
+    if (root.window != container.window || [root isDescendantOfView:container]) return;
+    for (UIView *branch = root; branch && branch != container.window; branch = branch.superview) {
+        if (!SGClassIs(branch.class, @"UIDropShadowView")) continue;
+        BOOL found = NO;
+        for (UIView *dimmer in branch.subviews) {
+            if (!SGClassIs(dimmer.class, @"UIDimmingView") || [root isDescendantOfView:dimmer]) continue;
+            found = YES;
+            if (!_presenterDimmers) _presenterDimmers = [NSMapTable weakToStrongObjectsMapTable];
+            NSArray *held = [_presenterDimmers objectForKey:dimmer];
+            if (held && objc_getAssociatedObject(dimmer, &kPresenterDimmerKey) == held && dimmer.layer.mask == held[0]) continue;
+            NSArray *prior = objc_getAssociatedObject(dimmer, &kPresenterDimmerKey);
+            id original = prior && dimmer.layer.mask == prior[0] ? prior[1] : (id)dimmer.layer.mask ?: NSNull.null;
+            CALayer *mask = [CALayer layer]; // empty, so UIKit may still animate its own dimmer opacity
+            NSArray *record = @[mask, original];
+            [_presenterDimmers setObject:record forKey:dimmer];
+            objc_setAssociatedObject(dimmer, &kPresenterDimmerKey, record, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            dimmer.layer.mask = mask;
+            [CATransaction commit];
+        }
+        if (found) break;
+    }
+}
+
+- (void)restorePresenterDimmers {
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (UIView *dimmer in _presenterDimmers) {
+        NSArray *held = [_presenterDimmers objectForKey:dimmer];
+        // A subsequent owned sheet may already have taken over this same view.
+        if (objc_getAssociatedObject(dimmer, &kPresenterDimmerKey) != held) continue;
+        if (dimmer.layer.mask == held[0]) dimmer.layer.mask = held[1] == NSNull.null ? nil : held[1];
+        objc_setAssociatedObject(dimmer, &kPresenterDimmerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [_presenterDimmers removeAllObjects];
+    [CATransaction commit];
+}
+
 // Spotify's sheet as it would have been: what the menu falls back to, and what a row that opens a page of
 // the sheet's own leads to. Speed and pitch's block comes back into it (SGPlayerMenuReplaced).
 // The sheet unseen and out of the way of touches, so one left up for any reason never stands between a finger
@@ -2252,6 +2303,7 @@ static void rememberPage(NSString *kind) {
     container.alpha = 0;
     container.userInteractionEnabled = NO;
     if ((self.playlistSort || self.libraryCreate) && container.window != sg_host) {
+        [self hidePresenterDimmerForContainer:container];
         if (!_hiddenDimmers) _hiddenDimmers = [NSMapTable weakToStrongObjectsMapTable];
         for (UIView *sibling in container.superview.subviews) {
             if (sibling == container || sibling == self.anchor) continue;
@@ -2270,6 +2322,7 @@ static void rememberPage(NSString *kind) {
     _djPickerHosted = NO;
     UIView *container = self.container;
     raiseHost(container.window);
+    [self restorePresenterDimmers];
     for (UIView *dimmer in _hiddenDimmers) dimmer.layer.opacity = [[_hiddenDimmers objectForKey:dimmer] floatValue];
     [_hiddenDimmers removeAllObjects];
     container.userInteractionEnabled = YES;
@@ -2741,6 +2794,24 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
 }
 %end
 
+// Some special sheets dismiss themselves when their native row is fired.
+// Restore the external mask on the actual Navigation sheet's disappearance
+// as well as on our explicit dismissal and fallback paths.
+@interface SGRLegacyNavigationSheetContainer : UIViewController @end
+%group SGRLegacyHiddenSheetLifecycle
+%hook SGRLegacyNavigationSheetContainer
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    UIViewController *controller = (UIViewController *)self;
+    SGRMenuSession *session = sessionFor(controller, NO);
+    if (session && session.presented == controller &&
+        (controller.isBeingDismissed || !controller.presentingViewController || !controller.viewIfLoaded.window)) {
+        [session restorePresenterDimmers];
+    }
+}
+%end
+%end
+
 // The pinned ⋯ of the playlist, album, artist and profile pages opens its menu the way the player's does: a button of the
 // mod's over it takes the touch and opens the menu at once, on the rows that page had last, and Spotify's sheet is asked
 // for once the menu is up, in the mod's window, its rows put in as they come. Opened from Spotify's sheet instead (the
@@ -2754,6 +2825,12 @@ static void watchPinnedMore(SGRMirrorButton *button) {
     // Keep the reference iOS 26 implementation untouched. Own only Legacy dropdowns.
     if (!SGRedesignedUI() || !SGBelowiOS26()) return;
     %init;
+    if (SGUseLegacyGlass()) {
+        Class navigationSheet = SGRSwiftClass(@"NavigationUI_SheetImpl", @"ContainerViewController");
+        if (navigationSheet) {
+            %init(SGRLegacyHiddenSheetLifecycle, SGRLegacyNavigationSheetContainer = navigationSheet);
+        }
+    }
     SGRPinnedMoreHook = watchPinnedMore;
     SGRPassController(NSClassFromString(@"SPTSortingFilteringPickerViewController"), ^(UIViewController *controller) {
         SGRMenuSession *session = sessionFor(controller, NO) ?: bindLateSpecial(controller, YES);
