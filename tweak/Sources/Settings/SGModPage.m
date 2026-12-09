@@ -1195,7 +1195,7 @@ BOOL SGModRowIsWaiting(SGModRow *row, NSArray<SGModSection *> *sections) {
     if (SGAccessibilityTextSize() && row.value) content.secondaryText = stackedValue(row);
     if (row.color) content.secondaryTextProperties.color = row.color;
     BOOL tile = row.symbol && !row.color && (self.tiles || row.forceTile);
-    if (tile) content.image = row.tint ? SGTileImageTinted(row.symbol, row.tint) : SGTileImage(row.symbol);
+    if (tile) content.image = row.tileArtwork ?: (row.tint ? SGTileImageTinted(row.symbol, row.tint) : SGTileImage(row.symbol));
     else if (!row.color) content.image = nil;
     cell.contentConfiguration = content;
     cell.separatorInset = UIEdgeInsetsMake(0, tile ? SGTileRowInset : row.symbol && row.color ? 48 : 16, 0, 0);

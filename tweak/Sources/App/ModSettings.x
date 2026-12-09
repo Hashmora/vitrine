@@ -126,6 +126,22 @@ static UIViewController *modSettingsPage(void) {
     ]];
     [sections addObject:SGSection(nil, features)];
 
+    SGModRow *dj = pageRow(@"DJ", @"waveform", SGColorRGB(0x4857D9), ^UIViewController *{ return SGDJSettingsPage(); });
+    // Use Spotify's own already-cached DJ cover when it is available. The
+    // settings list never starts a network request or waits on it.
+    NSString *cache = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    for (NSString *name in @[@"SGR-DJ-cover-v2.png", @"SG-DJ-cover-v2.png"]) {
+        UIImage *cover = [UIImage imageWithContentsOfFile:[cache stringByAppendingPathComponent:name]];
+        if (!cover || cover.size.width < 1 || cover.size.height < 1) continue;
+        CGRect box = CGRectMake(0, 0, 29, 29);
+        dj.tileArtwork = [[[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [[UIBezierPath bezierPathWithRoundedRect:box cornerRadius:7] addClip];
+            CGFloat scale = MAX(29 / cover.size.width, 29 / cover.size.height);
+            CGSize size = CGSizeMake(cover.size.width * scale, cover.size.height * scale);
+            [cover drawInRect:CGRectMake((29-size.width)/2, (29-size.height)/2, size.width, size.height)];
+        }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        break;
+    }
     SGModRow *mod = pageRow(@"Mod", @"info.circle", SGColorRGB(0x7D7D81), ^UIViewController *{ return SGAboutPage(); });
     mod.value = ^NSString *{ return @(SG_VERSION); };
     SGModRow *language = pageRow(@"App language", @"globe", SGColorRGB(0x5E5CE6), ^UIViewController *{ return SGLanguagePage(); });
@@ -139,6 +155,7 @@ static UIViewController *modSettingsPage(void) {
         ]),
         SGSection(nil, @[
             pageRow(@"Labs", @"testtube.2", UIColor.systemGreenColor, ^UIViewController *{ return SGLabsPage(); }),
+            dj,
             pageRow(@"All flags", @"flag.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGAllFlagsPage(); }),
         ]),
         SGSection(nil, @[language, mod]),
