@@ -575,8 +575,8 @@ static UIView *namedIn(UIView *root, NSString *identifier) {
 }
 
 // Keep the native input object and its delegate. Reserve a physical leading
-// slot, not a mutable UITextView textContainerInset (Spotify rewrites that
-// during its own text layout and after focus changes).
+// slot; an owned text-container inset is only the fallback when the native
+// layout writes back an unshifted frame.
 static BOOL isSearchTextPart(UIView *view) {
     NSString *identifier = view.accessibilityIdentifier;
     return [identifier isEqualToString:@"SearchBarSearch.TextField"] ||
@@ -616,7 +616,10 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
     // suffix are separate UITextViews attached directly to the native row.
     // All three share the same visual leading slot in dock coordinates.
     NSMutableArray<UITextView *> *live = [NSMutableArray new];
-    for (NSString *identifier in @[@"SearchBarSearch.TextField", @"SearchBarSearch.Placeholder", @"SearchBarSearch.Suffix"]) {
+    CGFloat textStart = CGRectGetMinX(dock.fieldTarget)+42;
+    // Lay out the placeholder first: its existing visual baseline is the
+    // reference for the typed characters, including the native padding.
+    for (NSString *identifier in @[@"SearchBarSearch.Placeholder", @"SearchBarSearch.TextField", @"SearchBarSearch.Suffix"]) {
         UIView *candidate = namedIn(dock.nativeRow, identifier);
         if (![candidate isKindOfClass:UITextView.class] || !candidate.superview) continue;
         UITextView *text = (UITextView *)candidate;
@@ -637,7 +640,7 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
         CGRect base = original && applied && CGRectEqualToRect(text.frame, applied.CGRectValue) ? original.CGRectValue : text.frame;
         [dock.nativeTextFrames setObject:[NSValue valueWithCGRect:base] forKey:text];
         UIEdgeInsets nativeInset = input ? dock.nativeInputInset : text.textContainerInset;
-        CGFloat leading = MAX(36, 42 - nativeInset.left - text.textContainer.lineFragmentPadding);
+        CGFloat leading = MAX(36, textStart-CGRectGetMinX(dock.fieldTarget)-nativeInset.left-text.textContainer.lineFragmentPadding);
         CGFloat x = [dock convertPoint:CGPointMake(CGRectGetMinX(dock.fieldTarget)+leading, 0) toView:text.superview].x;
         CGFloat right = CGRectGetMaxX(base);
         CGFloat fieldRight = [dock convertPoint:CGPointMake(CGRectGetMaxX(dock.fieldTarget)-8, 0) toView:text.superview].x;
@@ -646,13 +649,19 @@ static void alignSearchText(SGRLegacySearchDock *dock, UIView *fill) {
         target.size.width = MAX(1, MIN(right, fieldRight)-target.origin.x);
         [dock.appliedTextFrames setObject:[NSValue valueWithCGRect:target] forKey:text];
         if (!CGRectEqualToRect(text.frame, target)) text.frame = target;
+        if ([identifier isEqualToString:@"SearchBarSearch.Placeholder"]) {
+            CGRect actual = [text.superview convertRect:text.frame toView:dock];
+            CGFloat start = CGRectGetMinX(actual)+text.textContainerInset.left+text.textContainer.lineFragmentPadding;
+            CGFloat relative = start-CGRectGetMinX(dock.fieldTarget);
+            if (relative >= 36 && relative <= 52) textStart = start;
+        }
         if (input) {
             // Some native layout paths restore the frame to x=8 after the
             // setters. Reserve the missing distance in the real text layout
             // as well, but never add it twice when the physical frame sticks.
             CGRect actual = [text.superview convertRect:text.frame toView:dock];
             UIEdgeInsets inset = nativeInset;
-            inset.left = MAX(nativeInset.left, CGRectGetMinX(dock.fieldTarget)+42-CGRectGetMinX(actual)-text.textContainer.lineFragmentPadding);
+            inset.left = MAX(nativeInset.left, textStart-CGRectGetMinX(actual)-text.textContainer.lineFragmentPadding);
             dock.appliedInputInset = inset;
             dock.ownsInputInset = YES;
             if (!UIEdgeInsetsEqualToEdgeInsets(text.textContainerInset, inset)) text.textContainerInset = inset;
