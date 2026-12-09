@@ -9,8 +9,9 @@
 // They become capsules, which is the shape the Search tab's field has (Redesigned/Navbar/SearchField.x), and
 // the scrim goes the way it goes on every other redesigned page.
 //
-// The header is 142pt and holds no filter chips, so there is nothing here to close up: LibraryHeader.x shrinks
-// a header only where chips leave a band behind.
+// When the field moves into SGRSearchDock, the native header no longer draws.
+// Extend the result viewport into its old slot; only the status-bar safe area
+// remains as a top scroll inset.
 //
 // Below iOS 26 the field and Cancel hold no glass of Spotify's (the field a flat #FFFFFF@0.14 box, Cancel a grey
 // label), so they get the glass every other search field of the redesign has (SGRGlassFlatBox); Spotify paints
@@ -26,11 +27,111 @@
 static char kFieldKey, kCancelKey, kCancelButtonKey, kFieldGlassKey, kCancelGlassKey, kSearchDockKey;
 static char kDockRestoringKey, kDockCloseRequestKey, kSearchListKey, kListBaseBottomKey, kListAppliedBottomKey;
 static char kListBaseIndicatorKey, kListAppliedIndicatorKey;
+static char kListBaseTopKey, kListAppliedTopKey, kListBaseTopIndicatorKey, kListAppliedTopIndicatorKey;
+static char kNativeSearchFrameKey, kAppliedSearchFrameKey;
 
-// Keep Spotify's own top/side insets and keyboard handling. Add only the
-// clearance that is still missing at the bottom of the actual result list.
+// Track the frames we own separately from Spotify's layout, including when
+// its next pass re-establishes the native geometry.
+static void recordSearchFrame(UIView *view, CGRect native, CGRect target) {
+    NSValue *applied = objc_getAssociatedObject(view, &kAppliedSearchFrameKey);
+    if (!applied || !CGRectEqualToRect(native, applied.CGRectValue))
+        objc_setAssociatedObject(view, &kNativeSearchFrameKey, [NSValue valueWithCGRect:native], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view, &kAppliedSearchFrameKey, [NSValue valueWithCGRect:target], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static NSValue *takeNativeSearchFrame(UIView *view) {
+    if (!view) return nil;
+    NSValue *applied = objc_getAssociatedObject(view, &kAppliedSearchFrameKey);
+    NSValue *native = objc_getAssociatedObject(view, &kNativeSearchFrameKey);
+    if (!applied || !CGRectEqualToRect(view.frame, applied.CGRectValue)) native = nil;
+    objc_setAssociatedObject(view, &kAppliedSearchFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view, &kNativeSearchFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return native;
+}
+
+static CGFloat searchTopInset(UIScrollView *list, CGFloat current, CGFloat required,
+                              const void *baseKey, const void *appliedKey) {
+    NSNumber *base = objc_getAssociatedObject(list, baseKey);
+    NSNumber *applied = objc_getAssociatedObject(list, appliedKey);
+    if (!base || !applied || fabs(current-applied.doubleValue) >= 0.5) {
+        base = @(current);
+        objc_setAssociatedObject(list, baseKey, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat target = MAX(base.doubleValue, required);
+    objc_setAssociatedObject(list, appliedKey, @(target), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return target;
+}
+
+static CGFloat restoreSearchTop(UIScrollView *list, CGFloat current, const void *baseKey, const void *appliedKey) {
+    NSNumber *base = objc_getAssociatedObject(list, baseKey);
+    NSNumber *applied = objc_getAssociatedObject(list, appliedKey);
+    if (base && applied && fabs(current-applied.doubleValue) < 0.5) current = base.doubleValue;
+    objc_setAssociatedObject(list, baseKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(list, appliedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return current;
+}
+
+// Alpha alone cannot remove the black band: the native collection starts
+// below the invisible 142pt header. Fill that space with actual results.
+static void extendSearchViewport(UIView *page, UIScrollView *list) {
+    UIView *content = list.superview;
+    if (content.superview != page || !SGClassEndsWith(content.class, @"YourLibraryContentView")) return;
+    CGRect nativeContent = content.frame, nativeList = list.frame;
+    CGFloat shift = CGRectGetMinY(nativeContent) - CGRectGetMinY(page.bounds);
+    if (shift < -0.5 || shift > 260 || CGRectGetHeight(nativeContent) < 1 ||
+        CGRectGetHeight(nativeList) < 1 || fabs(CGRectGetMinY(nativeList)-CGRectGetMinY(content.bounds)) > 0.5) return;
+    CGPoint offset = list.contentOffset;
+    BOOL idle = !list.isTracking && !list.isDragging && !list.isDecelerating;
+    BOOL atTop = idle && offset.y <= -list.adjustedContentInset.top + 1.5;
+    CGRect targetContent = nativeContent;
+    if (shift > 0.5) {
+        targetContent.origin.y -= shift;
+        targetContent.size.height += shift;
+    }
+    [UIView performWithoutAnimation:^{
+        if (!CGRectEqualToRect(nativeContent, targetContent)) {
+            recordSearchFrame(content, nativeContent, targetContent);
+            content.frame = targetContent;
+        }
+        CGRect targetList = list.frame;
+        // The collection fills its content wrapper. Use its actual bounds,
+        // never add the header height to an already expanded collection.
+        targetList.size.height = CGRectGetMaxY(content.bounds) - CGRectGetMinY(targetList);
+        if (shift > 0.5 || !CGRectEqualToRect(nativeList, targetList))
+            recordSearchFrame(list, nativeList, targetList);
+        if (!CGRectEqualToRect(list.frame, targetList)) list.frame = targetList;
+        UIWindow *window = page.window;
+        CGFloat status = [list convertPoint:CGPointMake(0, window.safeAreaInsets.top) fromView:window].y - CGRectGetMinY(list.bounds);
+        UIEdgeInsets inset = list.contentInset;
+        CGFloat automatic = MAX(0, list.adjustedContentInset.top-inset.top);
+        CGFloat top = searchTopInset(list, inset.top, MAX(0, status-automatic), &kListBaseTopKey, &kListAppliedTopKey);
+        if (fabs(inset.top-top) >= 0.5) { inset.top = top; list.contentInset = inset; }
+        inset = list.verticalScrollIndicatorInsets;
+        top = searchTopInset(list, inset.top, MAX(0, status), &kListBaseTopIndicatorKey, &kListAppliedTopIndicatorKey);
+        if (fabs(inset.top-top) >= 0.5) { inset.top = top; list.verticalScrollIndicatorInsets = inset; }
+        if (idle) {
+            CGFloat minimum = -list.adjustedContentInset.top;
+            CGFloat maximum = MAX(minimum, list.contentSize.height - CGRectGetHeight(list.bounds) + list.adjustedContentInset.bottom);
+            CGFloat y = atTop ? minimum : MIN(maximum, MAX(minimum, offset.y));
+            if (fabs(list.contentOffset.y-y) >= 0.5) list.contentOffset = CGPointMake(offset.x, y);
+        }
+    }];
+}
+
+// Restore native geometry and the insets we still own on leaving the page.
 static void restoreSearchList(UIScrollView *list) {
     if (![list isKindOfClass:UIScrollView.class]) return;
+    UIView *content = list.superview;
+    NSValue *nativeList = takeNativeSearchFrame(list);
+    NSValue *nativeContent = takeNativeSearchFrame(content);
+    if (nativeContent) content.frame = nativeContent.CGRectValue;
+    if (nativeList) list.frame = nativeList.CGRectValue;
+    UIEdgeInsets topInset = list.contentInset;
+    topInset.top = restoreSearchTop(list, topInset.top, &kListBaseTopKey, &kListAppliedTopKey);
+    if (!UIEdgeInsetsEqualToEdgeInsets(topInset, list.contentInset)) list.contentInset = topInset;
+    topInset = list.verticalScrollIndicatorInsets;
+    topInset.top = restoreSearchTop(list, topInset.top, &kListBaseTopIndicatorKey, &kListAppliedTopIndicatorKey);
+    if (!UIEdgeInsetsEqualToEdgeInsets(topInset, list.verticalScrollIndicatorInsets)) list.verticalScrollIndicatorInsets = topInset;
     NSNumber *applied = objc_getAssociatedObject(list, &kListAppliedBottomKey);
     NSNumber *base = objc_getAssociatedObject(list, &kListBaseBottomKey);
     UIEdgeInsets inset = list.contentInset;
@@ -54,6 +155,7 @@ static void reconcileSearchList(UIView *page, SGRSearchDock *dock) {
     UIView *candidate = SGRFindByIdentifier(page, SGRLibraryListIdentifier, &kSearchListKey);
     if (![candidate isKindOfClass:UIScrollView.class]) return;
     UIScrollView *list = (UIScrollView *)candidate;
+    extendSearchViewport(page, list);
     UIEdgeInsets inset = list.contentInset;
     NSNumber *applied = objc_getAssociatedObject(list, &kListAppliedBottomKey);
     NSNumber *base = objc_getAssociatedObject(list, &kListBaseBottomKey);
@@ -167,8 +269,8 @@ static BOOL dockLibraryField(UIView *page, UIView *header, UIView *field, UIView
     field.layer.cornerRadius = 0;
     ((UIView *)objc_getAssociatedObject(field, &kFieldGlassKey)).hidden = YES;
     cancel.alpha = 0;
-    // Keep Spotify's scroll geometry and header ownership. The empty
-    // search toolbar should neither draw over results nor receive touches.
+    // Keep native header ownership for restoring the field and Cancel.
+    // Its old viewport reservation is removed by reconcileSearchList.
     header.alpha = 0;
     return YES;
 }
