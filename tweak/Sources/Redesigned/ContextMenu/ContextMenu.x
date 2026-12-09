@@ -338,7 +338,12 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)pageArrived;
 - (UIMenu *)livePageMenu;
 - (BOOL)readPage;
+- (BOOL)isDJPreviewPage:(NSString *)title;
+- (void)refreshDJPreviewRows;
+- (void)watchDJPreviewPage;
 - (void)activateDJPreview:(SGRSheetRow *)row;
+- (void)readNativePlaySlots;
+- (void)activateDJRootPreview:(SGRSheetRow *)row;
 - (void)hidePage;
 - (UIMenu *)ownedMenu;
 - (void)captureMoreSort;
@@ -1061,13 +1066,25 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
             }
             root = cell;
         }
-        if (!row.table && !row.path && !row.nativePlaySlot && row.nativePlayRoot) root = row.nativePlayRoot;
+        if (!row.table && !row.path && !row.nativePlaySlot && _page) {
+            UIView *pageRoot = _pagePresented ? sheetIn(_page).viewIfLoaded : _page.viewIfLoaded;
+            if (row.nativePlayRoot && (row.nativePlayRoot == pageRoot || [row.nativePlayRoot isDescendantOfView:pageRoot])) root = row.nativePlayRoot;
+            else if (!row.nativePlayOwner.length) root = pageRoot;
+            else for (UIControl *candidate in listRowsIn(pageRoot)) {
+                BOOL match = NO;
+                for (UILabel *label in SGRContextMenuLabels(candidate)) if ([label.text isEqualToString:row.nativePlayOwner]) match = YES;
+                if (match) { root = candidate; break; }
+            }
+        }
         UIControl *play = SGRContextMenuPlayControl(root);
-        BOOL ownerMatches = !row.nativePlayOwner.length || [SGRContextMenuLabels(root).firstObject.text isEqualToString:row.nativePlayOwner];
+        BOOL ownerMatches = !row.nativePlayOwner.length;
+        for (UILabel *label in SGRContextMenuLabels(root)) if ([label.text isEqualToString:row.nativePlayOwner]) ownerMatches = YES;
         BOOL same = ownerMatches && [play.accessibilityLabel isEqualToString:row.title] &&
             (!row.identifier.length || [play.accessibilityIdentifier isEqualToString:row.identifier]);
         if (!same || !play.window || !SGRContextMenuPlayEnabled(play, root)) {
-            SGLog(@"system menu: native preview control changed or is disabled; revealing Spotify's sheet");
+            SGLog(@"system menu: native preview control changed or is disabled");
+            if ([self isDJPreviewPage:_pageRow.title]) { [self refreshDJPreviewRows]; return; }
+            if ([self.kind isEqualToString:@"dj"] && SGRDropdownIsPresentingFrom(self.anchor)) { [self readNativePlaySlots]; [self refreshMore]; return; }
             if (_page) [self revealPage]; else [self reveal];
             return;
         }
@@ -1229,7 +1246,11 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
             [rows addObject:row];
             if (djPreview) {
                 SGRSheetRow *preview = [self previewIn:control owner:row table:nil slot:0];
-                if (preview) { [rows addObject:preview]; previews++; }
+                if (preview && (preview.control == control || SGRContextMenuIsPlayTitle(row.title))) {
+                    preview.nativePlayOwner = nil;
+                    preview.subtitle = nil;
+                    [rows removeLastObject]; [rows addObject:preview]; previews++;
+                } else if (preview) { [rows addObject:preview]; previews++; }
             }
         }
         if (djPreview && !previews) {
@@ -1237,12 +1258,40 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
             if (preview) { [rows addObject:preview]; previews++; }
         }
     }
-    // Do not replace Spotify's picker with a list that has lost Preview.
-    // The existing timeout reveals the native picker if its controls cannot be read.
-    if (!rows.count || (djPreview && !previews)) return NO;
+    // The native voice rows are enough to open the existing dropdown.
+    // Preview may arrive later; it must never gate the picker presentation.
+    if (!rows.count) return NO;
     _pageRows = rows;
     _pageTitle = headingIn(root);
     return YES;
+}
+
+- (void)refreshDJPreviewRows {
+    if (self.ended || self.revealed || !_page || ![self isDJPreviewPage:_pageRow.title] ||
+        !SGRDropdownIsPresentingFrom(self.anchor)) return;
+    NSArray<SGRSheetRow *> *old = _pageRows;
+    if (![self readPage]) return;
+    BOOL changed = old.count != _pageRows.count;
+    for (NSUInteger i = 0; !changed && i < old.count; i++) {
+        SGRSheetRow *a = old[i], *b = _pageRows[i];
+        changed = a.nativePlay != b.nativePlay || a.enabled != b.enabled || a.checked != b.checked ||
+            ![(a.title ?: @"") isEqualToString:(b.title ?: @"")] ||
+            ![(a.subtitle ?: @"") isEqualToString:(b.subtitle ?: @"")] ||
+            ![(a.identifier ?: @"") isEqualToString:(b.identifier ?: @"")];
+    }
+    if (changed) SGRDropdownUpdate(self.anchor, [self livePageMenu]);
+}
+
+- (void)watchDJPreviewPage {
+    if (![self isDJPreviewPage:_pageRow.title]) return;
+    __weak SGRMenuSession *weakSelf = self;
+    __weak UIViewController *expected = _page;
+    for (NSNumber *delay in @[@0.15, @0.4, @0.8, @1.5, @2.5]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SGRMenuSession *session = weakSelf;
+            if (session && expected && session->_page == expected) [session refreshDJPreviewRows];
+        });
+    }
 }
 
 - (void)pageRead {
@@ -1265,6 +1314,7 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
         SGLog(@"system menu: %@'s page no longer has %@, its rows shown", _pageRow.title, want);
     }
     [self showPageMenu];
+    [self watchDJPreviewPage];
 }
 
 - (void)pageUnread {
@@ -1289,7 +1339,7 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             SGRMenuSession *session = weakSelf;
             if (!session || session.ended || session.revealed || !session->_page || !SGRDropdownIsPresentingFrom(session.anchor)) return;
-            if ([session readPage]) SGRDropdownUpdate(session.anchor, [session livePageMenu]);
+            [session refreshDJPreviewRows];
         });
     }
 }
@@ -1370,11 +1420,8 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
     }
     if (row.nativePlay) {
         [self press:row];
-        if (!self.revealed) {
-            // Preview is not a voice selection. Leave Spotify's picker alive
-            // so its playback is not cut off by dismissAll.
-            [self revealPage];
-        }
+        // Preview is not a selection. Keep the existing dropdown and native picker alive.
+        if ([self isDJPreviewPage:_pageRow.title]) [self watchDJPreviewPage];
         return;
     }
     if (row.table) {
@@ -1614,10 +1661,26 @@ static void rememberPage(NSString *kind) {
     else SGRDropdownUpdate(self.anchor, [self ownedMenu]);
 }
 
+- (void)activateDJRootPreview:(SGRSheetRow *)row {
+    if (self.ended || self.revealed || !row.enabled || !self.presented.presentingViewController) return;
+    [self press:row];
+    __weak SGRMenuSession *weakSelf = self;
+    for (NSNumber *delay in @[@0.2, @0.75]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SGRMenuSession *session = weakSelf;
+            if (!session || session.ended || session.revealed || !SGRDropdownIsPresentingFrom(session.anchor)) return;
+            [session readNativePlaySlots]; [session refreshMore];
+        });
+    }
+}
+
 - (UIAction *)actionFor:(SGRSheetRow *)row {
     __weak SGRMenuSession *weakSelf = self;
-    UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", row.title] : nil handler:^(UIAction *picked) {
-        weakSelf.pick = ^{ [weakSelf fire:row]; };
+    BOOL preview = row.nativePlay && [self.kind isEqualToString:@"dj"] && SGUseLegacyGlass();
+    NSString *identifier = preview ? @"Vitrine.Dropdown.DJPreview" : (self.playlistSort ? [SGRDropdownSortOption stringByAppendingFormat:@".%@", row.title] : nil);
+    UIAction *action = [UIAction actionWithTitle:row.title image:row.image identifier:identifier handler:^(UIAction *picked) {
+        if (preview) [weakSelf activateDJRootPreview:row];
+        else weakSelf.pick = ^{ [weakSelf fire:row]; };
     }];
     action.subtitle = row.subtitle;
     if (self.playlistSort && row.checked) action.state = UIMenuElementStateOn;

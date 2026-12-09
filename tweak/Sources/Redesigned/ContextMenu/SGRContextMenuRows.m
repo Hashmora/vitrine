@@ -71,7 +71,7 @@ UIImage *SGRContextMenuGlyph(UIView *root, NSString *title) {
 // by the dropdown; visibility is measured relative to its live content.
 BOOL SGRContextMenuIsPlayTitle(NSString *title) {
     NSString *name = [[title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
-    return [@[@"play", @"play preview", @"play dj", @"play dj preview", @"preview dj", @"preview", @"pause", @"pause preview", @"stop preview"] containsObject:name ?: @""];
+    return [@[@"play", @"play preview", @"play dj", @"play dj preview", @"preview dj", @"preview", @"pause", @"pause preview", @"stop preview", @"play voice preview", @"pause voice preview", @"stop voice preview", @"preview voice", @"play sample", @"pause sample"] containsObject:name ?: @""] || [name hasPrefix:@"play preview of "] || [name hasPrefix:@"pause preview of "];
 }
 
 UIControl *SGRContextMenuPlayControl(UIView *root) {
