@@ -314,6 +314,14 @@ def main():
                 action('type', text='jazz')
                 time.sleep(.45)
                 check_text_slot('typed')
+                # Use coordinates, not accessibility activation: exercise the
+                # dock's hit testing and verify that the input really changes.
+                clear = wait_id('Vitrine.LegacySearchClear')['frame']
+                action('tap', at=f'{round(clear[0]+clear[2]/2)},{round(clear[1]+clear[3]/2)}')
+                time.sleep(.35)
+                if text_value(text_id): raise RuntimeError('Focused clear tap did not reach the native input')
+                action('type', text='jazz'); time.sleep(.35)
+                check_text_slot('typed_again')
             transition('main_search_focus', focus_main)
             query = text_value(text_id)
             if not query: raise RuntimeError('No test query entered')
@@ -365,6 +373,11 @@ def main():
                     # Some stock results configurations do not dismiss on scroll.
                     save(root/'scroll-dismiss-not-reproduced.json', {'closeVisible':True,'dock':wait_id(dock)['frame']})
             transition('main_search_scroll_dismiss', scroll_dismiss)
+            def close_main():
+                frame = wait_id(close)['frame']
+                action('tap', at=f'{round(frame[0]+frame[2]/2)},{round(frame[1]+frame[3]/2)}')
+                wait_gone(dock); wait_id(browse)
+            transition('main_search_close_tap', close_main)
         if a.section == 'sort-more':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
