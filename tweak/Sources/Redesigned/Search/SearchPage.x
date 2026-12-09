@@ -188,11 +188,14 @@ static void rise(UIView *view, CGAffineTransform transform, CGFloat alpha) {
 static void followScroll(UIScrollView *list) {
     UIStackView *row = sg_row;
     if (!list || !row || !SGBelowiOS26()) return;
-    CGFloat height = MAX(1, row.bounds.size.height);
+    UILabel *title = objc_getAssociatedObject(row, &kTitleKey);
+    // Same distance and scroll phase as HomeHeader.x: the height of the
+    // large title, not the height of the taller toolbar stack.
+    CGFloat height = MAX(1, title ? title.bounds.size.height : row.bounds.size.height);
     CGFloat scrolled = MAX(0, list.contentOffset.y + list.adjustedContentInset.top);
     CGAffineTransform up = CGAffineTransformMakeTranslation(0, -MIN(scrolled, height));
     CGFloat alpha = 1 - MIN(1, scrolled / height);
-    rise(objc_getAssociatedObject(row, &kTitleKey), up, alpha);
+    [UIView performWithoutAnimation:^{ rise(title, up, alpha); }];
     UIView *face = sg_face;
     if (!face) return;
     UIView *camera = sg_camera;
@@ -206,10 +209,12 @@ static void followScroll(UIScrollView *list) {
         // A solo pane is a child of the avatar: it already inherits the
         // opacity of the button. A grouped pane is a sibling, so apply the
         // same alpha explicitly, once, to all three visual components.
-        rise(face, up, alpha);
-        rise(camera, position, alpha);
-        CGFloat paneAlpha = solo ? 1 : alpha;
-        if (glass && glass.alpha != paneAlpha) glass.alpha = paneAlpha;
+        [UIView performWithoutAnimation:^{
+            rise(face, up, alpha);
+            rise(camera, position, alpha);
+            CGFloat paneAlpha = solo ? 1 : alpha;
+            if (glass && glass.alpha != paneAlpha) glass.alpha = paneAlpha;
+        }];
         return;
     }
     BOOL shown = alpha > 0.5;
@@ -325,13 +330,18 @@ static void layoutHeader(UIStackView *row) {
     %orig;
     UIView *view = ((UIViewController *)self).viewIfLoaded;
     if (!view || !findParts(view)) return;
-    layoutHeader(sg_row);
     if (SGBelowiOS26()) {
+        // Group geometry is measured untransformed by layoutHeader, then
+        // scroll appearance is reapplied in the same nonanimated pass.
+        [UIView performWithoutAnimation:^{
+            layoutHeader(sg_row);
+            if (SGUseLegacyGlass()) followScroll(sg_list);
+        }];
         clearHeaderBlock(sg_row, view);
         clearStatusPlate(view);
         SGRFollowOffset(sg_list, &kFollowerKey, ^(UIScrollView *scroll) { followScroll(scroll); });
-        followScroll(sg_list);
-    }
+        if (!SGUseLegacyGlass()) followScroll(sg_list);
+    } else layoutHeader(sg_row);
     // The invisible native Browse button retains a 48pt slot and 12pt
     // inter-row spacing in the measured header. Derive both from layout
     // without waiting for the compact tab bar to install its proxy.
