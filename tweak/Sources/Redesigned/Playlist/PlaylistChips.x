@@ -7,17 +7,70 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Playlist.h"
 
-static char kActionGlassKey, kActionDimKey, kToolbarFadeKey;
+static char kActionGlassKey, kActionDimKey, kToolbarFadeKey, kToolbarFadeStateKey;
+@interface SGRToolbarFadeState : NSObject
+@property(nonatomic, copy) NSIndexPath *path;
+@property(nonatomic) CGFloat threshold, width;
+@end
+@implementation SGRToolbarFadeState
+@end
 
 // The horizontal chip collection is nested inside the playlist's vertical
 // list. Read the toolbar's position in the page, not its horizontal offset.
 static void fadeToolbar(UIView *toolbar, UIScrollView *list, UIView *page) {
     if (!toolbar.window || ![toolbar isDescendantOfView:list]) return;
+    // A sticky toolbar can be placed again by its own layout. Use the actual
+    // collection cell's original item position, not the toolbar's pinned frame.
+    UICollectionView *collection = (UICollectionView *)list;
+    UICollectionViewCell *cell = nil;
+    for (UIView *v = toolbar.superview; v && v != list; v = v.superview) {
+        if ([v isKindOfClass:UICollectionViewCell.class] && [v.superview isDescendantOfView:list]) {
+            NSIndexPath *path = [collection indexPathForCell:(UICollectionViewCell *)v];
+            if (path) { cell = (UICollectionViewCell *)v; break; }
+        }
+    }
     CGRect frame = [toolbar convertRect:toolbar.bounds toView:page];
+    NSIndexPath *path = cell ? [collection indexPathForCell:cell] : nil;
+    UICollectionViewLayoutAttributes *attributes = path ? [collection.collectionViewLayout layoutAttributesForItemAtIndexPath:path] : nil;
+    if (attributes) frame = [list convertRect:attributes.frame toView:page];
     CGFloat edge = page.safeAreaInsets.top + 44;
-    CGFloat alpha = MAX(0, MIN(1, (CGRectGetMaxY(frame) - edge) / MAX(1, CGRectGetHeight(frame))));
-    if (fabs(toolbar.alpha - alpha) > 0.005) toolbar.alpha = alpha;
-    toolbar.userInteractionEnabled = alpha > 0.05;
+    CGFloat offset = list.contentOffset.y;
+    CGFloat candidate = CGRectGetMaxY(frame) + offset - edge;
+    CGFloat height = MAX(1, CGRectGetHeight(frame));
+    SGRToolbarFadeState *state = objc_getAssociatedObject(list, &kToolbarFadeStateKey);
+    // Sticky layout may move the item back down while the user is still
+    // scrolling away from the top. Do not let that move the fade threshold.
+    if (!state || (path && ![state.path isEqual:path]) || fabs(state.width-list.bounds.size.width) > 1) {
+        state = [SGRToolbarFadeState new];
+        state.path = path;
+        state.width = list.bounds.size.width;
+        state.threshold = candidate;
+        objc_setAssociatedObject(list, &kToolbarFadeStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else {
+        CGFloat rest = SGRPlaylistRestingOffset(list);
+        BOOL atRest = isfinite(rest) && offset <= rest+2 && candidate-offset >= height;
+        if (atRest) state.threshold = candidate;
+        else state.threshold = MIN(state.threshold, candidate);
+    }
+    CGFloat alpha = MAX(0, MIN(1, (state.threshold-offset) / height));
+    // Own the chip collection's layer, not the toolbar's native alpha. The
+    // model repeatedly restores toolbar alpha during sticky-cell layout.
+    for (UIView *part in toolbar.subviews) {
+        if (![NSStringFromClass(part.class) isEqualToString:@"Toolbar_Core.ToolbarChipCollectionView"]) continue;
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        if (fabs(part.layer.opacity-alpha) > 0.005) part.layer.opacity = alpha;
+        [CATransaction commit];
+        part.userInteractionEnabled = alpha > 0.05;
+    }
+}
+
+static void fadeToolbarInPage(UIView *toolbar) {
+    for (UIView *v = toolbar.superview; v; v = v.superview) {
+        if (![v isKindOfClass:UICollectionView.class] || ![v.accessibilityIdentifier isEqualToString:SGRPlaylistListIdentifier]) continue;
+        UIView *page = SGRPlaylistPageOf(v);
+        if (page) fadeToolbar(toolbar, (UIScrollView *)v, page);
+        return;
+    }
 }
 
 static void glassToolbarChip(UIView *button) {
@@ -117,6 +170,11 @@ static BOOL isChipsCell(UIView *cell) {
     Class actionButton = NSClassFromString(@"_TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button7Primary");
     SGRPassView(actionButton, ^(UIView *button) { glassActionChip(button); });
     SGRPassView(NSClassFromString(@"Toolbar_ChipKit.ToolbarChipControl"), ^(UIView *button) { glassToolbarChip(button); });
+    SGRPassView(NSClassFromString(@"Toolbar_Core.ToolbarBarView"), ^(UIView *toolbar) { fadeToolbarInPage(toolbar); });
+    SGRPassView(NSClassFromString(@"Toolbar_Core.ToolbarChipCollectionView"), ^(UIView *collection) {
+        UIView *toolbar = collection.superview;
+        if ([NSStringFromClass(toolbar.class) isEqualToString:@"Toolbar_Core.ToolbarBarView"]) fadeToolbarInPage(toolbar);
+    });
     SGRequireClasses(@[@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell",
                        @"_TtCE15Encore_ChipsKitO16EncoreFoundation6Encore8ChipView"]);
 }
