@@ -74,6 +74,8 @@
 
 // Shared navigation header; page mirrors retain their source actions.
 void SGRHeaderHostRefreshForPage(UIView *page);
+// Register the existing controls and their glass after laying out a Library header.
+void SGRHeaderHostSetControls(UIView *page, UIView *back, NSArray<UIView *> *trailing, UIView *group);
 BOOL SGRHeaderHostOwnsPage(UIView *page);
 BOOL SGRPinnedHeaderTrailing(UIView *view);
 UIImageView *SGRPinnedHeaderGlyph(SGRMirrorButton *button);

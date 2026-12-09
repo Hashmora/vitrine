@@ -7,19 +7,26 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Pages.h"
 
-// A navigation stack owns the visible controls. Page mirrors remain the source of
-// geometry, glyphs and actions (including Spotify's menu anchors), not the visible
-// header. Unsupported pages and open menus temporarily use their existing controls.
+// A navigation stack owns the visible toolbar. The page supplies its actions
+// and keeps the original anchors for menus.
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
-#import "Redesigned/ContextMenu/ContextMenu.h"
-static char kHeaderMorphKey, kHostGlassKey, kHostDimKey, kHostSortMorphGlassKey;
-static NSString *const kHeaderMorphOpacity = @"sgr.header.host.opacity";
+static char kHeaderMorphKey, kHostGlassKey, kHostDimKey, kHostSortMorphGlassKey, kHeaderControlsKey, kHeaderAvatarKey;
+enum { kHeaderSlotCount = 5 };
+
+@interface SGRHeaderControls : NSObject
+@property(nonatomic, weak) UIView *back;
+@property(nonatomic, strong) NSPointerArray *trailing;
+@property(nonatomic, weak) UIView *group;
+@end
+@implementation SGRHeaderControls
+@end
 
 @interface SGRHeaderHostState : NSObject
-@property(nonatomic, strong) NSArray *buttons; // back, outer right, inner right (NSNull for absent)
-@property(nonatomic, strong) NSArray<UIView *> *originals;
-@property(nonatomic, strong) NSArray<NSValue *> *frames;
-@property(nonatomic) BOOL grouped;
+@property(nonatomic, copy) NSArray *buttons; // Back, then trailing actions from the outside in.
+@property(nonatomic, copy) NSArray<UIView *> *originals;
+@property(nonatomic, copy) NSArray<NSValue *> *frames;
+@property(nonatomic, copy) NSIndexSet *primaryGroup;
+@property(nonatomic) CGRect groupFrame;
 @property(nonatomic, weak) UIView *page;
 @property(nonatomic) BOOL playlistGroup;
 @end
@@ -36,7 +43,7 @@ static NSString *const kHeaderMorphOpacity = @"sgr.header.host.opacity";
 @end
 
 @interface SGRHeaderHostSlot : UIControl
-@property(nonatomic, weak) SGRMirrorButton *original;
+@property(nonatomic, weak) UIView *original;
 @property(nonatomic, strong) UIImageView *glyph;
 @property(nonatomic, strong) UIImageView *previousGlyph;
 @end
@@ -67,47 +74,82 @@ static BOOL headerHostOn(void) { return SGBelowiOS26() && SGUseLegacyGlass(); }
 static BOOL liveHeaderButton(SGRMirrorButton *button) {
     return button && button.source && !button.hidden && button.alpha > 0.01 && button.bounds.size.width > 1;
 }
-static CGRect hostedFrame(UIView *button, UIView *host) {
-    // Use page-local x, not the translated frame of an interactive push/pop.
-    CGFloat y = [host convertPoint:CGPointMake(0, host.window.safeAreaInsets.top) fromView:host.window].y;
-    return CGRectMake(CGRectGetMinX(button.frame), y, button.frame.size.width, button.frame.size.height);
+static UIImageView *headerGlyph(UIView *source) {
+    if ([source isKindOfClass:SGRMirrorButton.class]) return SGRPinnedHeaderGlyph((SGRMirrorButton *)source);
+    return (UIImageView *)SGFirstView(source, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image && !view.hidden
+            && view.alpha > 0.01 && CGRectGetWidth(view.bounds) > 1;
+    });
 }
+
+static CGRect hostedFrame(UIView *source, UIView *page, UIView *host, BOOL liveY) {
+    // The page can be halfway through a horizontal push. The toolbar's
+    // model positions stay in the navigation controller's coordinates.
+    CGRect local = SGFrameIn(source, page);
+    local.origin.y = liveY ? CGRectGetMinY(SGFrameIn(source, host)) :
+        [host convertPoint:CGPointMake(0, host.window.safeAreaInsets.top) fromView:host.window].y;
+    return local;
+}
+
 static SGRHeaderHostState *headerHostState(UIView *page, UIView *host) {
     if (!page.window || page.window != host.window || fabs(page.bounds.size.width - host.bounds.size.width) > 2) return nil;
-    SGRMirrorButton *back = SGRPinnedBackIn(page);
-    if (back.superview != page || !liveHeaderButton(back)) back = nil;
-    NSMutableArray<SGRMirrorButton *> *right = [NSMutableArray array];
-    UIView *holder = nil;
-    for (UIView *view in page.subviews) {
-        if (SGRPinnedHeaderTrailing(view) && liveHeaderButton((SGRMirrorButton *)view)) [right addObject:(SGRMirrorButton *)view];
-        if (!view.hidden && [view.accessibilityIdentifier isEqualToString:@"Vitrine.PlaylistTrailingGroup"]) holder = view;
+    SGRHeaderControls *controls = objc_getAssociatedObject(page, &kHeaderControlsKey);
+    UIView *back = controls.back;
+    UIView *holder = controls.group;
+    NSMutableArray<UIView *> *right = [NSMutableArray array];
+    if (controls) {
+        if (back.hidden || back.alpha < 0.01) back = nil;
+        for (UIView *view in controls.trailing.allObjects)
+            if (view.window == page.window && !view.hidden && view.alpha > 0.01 && [view isDescendantOfView:page])
+                [right addObject:view];
+        if (holder.hidden) holder = nil;
+    } else {
+        SGRMirrorButton *pinnedBack = SGRPinnedBackIn(page);
+        if (pinnedBack.superview == page && liveHeaderButton(pinnedBack)) back = pinnedBack;
+        for (UIView *view in page.subviews) {
+            if (SGRPinnedHeaderTrailing(view) && liveHeaderButton((SGRMirrorButton *)view)) [right addObject:view];
+            if (!view.hidden && [view.accessibilityIdentifier isEqualToString:@"Vitrine.PlaylistTrailingGroup"]) holder = view;
+        }
     }
-    if (right.count > 2 || (!back && !right.count)) return nil;
-    [right sortUsingComparator:^NSComparisonResult(SGRMirrorButton *a, SGRMirrorButton *b) {
-        return [@(CGRectGetMidX(b.frame)) compare:@(CGRectGetMidX(a.frame))];
+    if (right.count >= kHeaderSlotCount || (!back && !right.count)) return nil;
+    [right sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        return [@(CGRectGetMidX(SGFrameIn(b, page))) compare:@(CGRectGetMidX(SGFrameIn(a, page)))];
     }];
-    BOOL grouped = right.count == 2 && right[0].sharedGlass && right[1].sharedGlass && holder;
-    for (SGRMirrorButton *button in right) if (button.sharedGlass && !holder) return nil;
-    if (right.count == 2 && (right[0].sharedGlass || right[1].sharedGlass) && !grouped) return nil;
-    NSMutableArray *buttons = [NSMutableArray arrayWithObjects:back ?: (id)NSNull.null,
-        right.count ? right[0] : (id)NSNull.null, right.count > 1 ? right[1] : (id)NSNull.null, nil];
-    NSMutableArray *originals = [NSMutableArray array];
-    NSMutableArray *frames = [NSMutableArray array];
-    for (id object in buttons) {
-        if (object == NSNull.null) { [frames addObject:[NSValue valueWithCGRect:CGRectZero]]; continue; }
-        SGRMirrorButton *button = object;
-        if (!SGRPinnedHeaderGlyph(button) || fabs(button.bounds.size.height - SGRGlassCircleSize) > 2) return nil;
+
+    NSMutableArray *buttons = [NSMutableArray arrayWithObject:back ?: (id)NSNull.null];
+    [buttons addObjectsFromArray:right];
+    while (buttons.count < kHeaderSlotCount) [buttons addObject:NSNull.null];
+
+    NSMutableArray<UIView *> *originals = [NSMutableArray array];
+    NSMutableArray<NSValue *> *frames = [NSMutableArray array];
+    NSMutableIndexSet *group = [NSMutableIndexSet indexSet];
+    CGRect groupFrame = holder ? hostedFrame(holder, page, host, YES) : CGRectNull;
+    for (NSUInteger i = 0; i < buttons.count; i++) {
+        id source = buttons[i];
+        if (source == NSNull.null) { [frames addObject:[NSValue valueWithCGRect:CGRectZero]]; continue; }
+        UIView *button = source;
+        if (!SGRIsAvatar(button) && !headerGlyph(button)) return nil;
+        CGRect frame = hostedFrame(button, page, host, controls != nil);
+        if (CGRectIsEmpty(frame)) return nil;
         [originals addObject:button];
-        [frames addObject:[NSValue valueWithCGRect:hostedFrame(button, host)]];
+        [frames addObject:[NSValue valueWithCGRect:frame]];
+        if (i && holder && CGRectGetMidX(frame) >= CGRectGetMinX(groupFrame) &&
+            CGRectGetMidX(frame) <= CGRectGetMaxX(groupFrame)) [group addIndex:i];
     }
-    if (holder && right.firstObject.sharedGlass) [originals addObject:holder];
+    if (group.count) [originals addObject:holder];
+    else if (right.count) {
+        [group addIndex:1];
+        groupFrame = frames[1].CGRectValue;
+    }
+
     SGRHeaderHostState *state = [SGRHeaderHostState new];
     state.buttons = buttons;
     state.originals = originals;
     state.frames = frames;
-    state.grouped = grouped;
+    state.primaryGroup = group;
+    state.groupFrame = group.count ? groupFrame : CGRectZero;
+    state.playlistGroup = !controls && holder && [originals containsObject:holder];
     state.page = page;
-    state.playlistGroup = holder && right.count && right.firstObject.sharedGlass;
     return state;
 }
 
@@ -117,55 +159,91 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
     return NO;
 }
 
+@interface SGRHeaderSuppression : NSObject
+@property(nonatomic) BOOL accessibilityElement, accessibilityElementsHidden;
+@property(nonatomic, strong) CALayer *originalMask;
+@property(nonatomic, strong) CALayer *emptyMask;
+@end
+@implementation SGRHeaderSuppression
+@end
+
+@interface SGRHeaderAvatar : NSObject
+@property(nonatomic, strong) UIImage *image;
+@property(nonatomic, strong) NSData *pixels;
+@end
+@implementation SGRHeaderAvatar
+@end
+
 @interface SGRHeaderMorphCoordinator : NSObject
 @property(nonatomic, weak) UINavigationController *navigation;
 @property(nonatomic, strong) NSHashTable<UIView *> *pages;
 @property(nonatomic, strong) SGRHeaderHostView *host;
 @property(nonatomic, strong) NSArray<SGRHeaderHostSlot *> *slots;
 @property(nonatomic, strong) NSArray<UIView *> *panes;
+@property(nonatomic, strong) UIView *trailingPane;
 @property(nonatomic, strong) NSArray<UIView *> *suppressed;
-@property(nonatomic, strong) NSMapTable<UIView *, NSNumber *> *accessibility;
+@property(nonatomic, strong) NSMapTable<UIView *, SGRHeaderSuppression *> *originalAppearance;
 @property(nonatomic, weak) id<UIViewControllerTransitionCoordinator> handled;
-@property(nonatomic, weak) SGRMirrorButton *menuSource;
+@property(nonatomic, weak) UIView *menuSource;
 @property(nonatomic) CFTimeInterval menuUntil;
 @property(nonatomic) BOOL running, scheduled, menuCheckScheduled;
 @property(nonatomic, weak) UIView *lastPage;
+@property(nonatomic, weak) UIViewController *loadingPage;
+@property(nonatomic, weak) UIViewController *pushedPage;
+@property(nonatomic, strong) SGRHeaderHostState *pushSource;
 @property(nonatomic) BOOL lastPlaylistGroup, lastGrouped;
 - (void)refresh;
 - (void)schedule;
+- (void)preparePushTo:(UIViewController *)destination;
+- (void)clear;
 @end
 @implementation SGRHeaderMorphCoordinator
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _pages = [NSHashTable weakObjectsHashTable];
-    _accessibility = [NSMapTable weakToStrongObjectsMapTable];
+    _originalAppearance = [NSMapTable weakToStrongObjectsMapTable];
     return self;
 }
 - (void)restoreOriginalsExcept:(NSArray<UIView *> *)keep {
     for (UIView *view in self.suppressed) {
         if ([keep containsObject:view]) continue;
-        [view.layer removeAnimationForKey:kHeaderMorphOpacity];
-        NSNumber *prior = [self.accessibility objectForKey:view];
-        if (prior) view.isAccessibilityElement = prior.boolValue && view.userInteractionEnabled;
-        [self.accessibility removeObjectForKey:view];
+        SGRHeaderSuppression *prior = [self.originalAppearance objectForKey:view];
+        if (!prior) continue;
+        view.isAccessibilityElement = prior.accessibilityElement && view.userInteractionEnabled;
+        view.accessibilityElementsHidden = prior.accessibilityElementsHidden;
+        if (view.layer.mask == prior.emptyMask) view.layer.mask = prior.originalMask;
+        [self.originalAppearance removeObjectForKey:view];
     }
     self.suppressed = keep;
 }
 - (void)suppress:(NSArray<UIView *> *)views {
     [self restoreOriginalsExcept:views];
     for (UIView *view in views) {
-        if (![self.accessibility objectForKey:view]) [self.accessibility setObject:@(view.isAccessibilityElement) forKey:view];
+        SGRHeaderSuppression *prior = [self.originalAppearance objectForKey:view];
+        if (!prior) {
+            prior = [SGRHeaderSuppression new];
+            prior.accessibilityElement = view.isAccessibilityElement;
+            prior.accessibilityElementsHidden = view.accessibilityElementsHidden;
+            prior.emptyMask = [CALayer layer];
+            [self.originalAppearance setObject:prior forKey:view];
+        }
         view.isAccessibilityElement = NO;
-        if ([view.layer animationForKey:kHeaderMorphOpacity]) continue;
-        CABasicAnimation *hide = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        hide.fromValue = @0; hide.toValue = @0; hide.duration = 1;
-        hide.repeatCount = HUGE_VALF;
-        [view.layer addAnimation:hide forKey:kHeaderMorphOpacity];
+        view.accessibilityElementsHidden = YES;
+        // A mask hides the original in UIKit's snapshots without changing
+        // the visibility or layout state of an arranged control.
+        if (view.layer.mask != prior.emptyMask) {
+            prior.originalMask = view.layer.mask;
+            view.layer.mask = prior.emptyMask;
+        }
     }
 }
 - (void)clear {
     [self restoreOriginalsExcept:@[]];
     self.host.hidden = YES;
+    self.host.alpha = 1;
+    self.loadingPage = nil;
+    self.pushedPage = nil;
+    self.pushSource = nil;
     self.lastPage = nil; self.lastPlaylistGroup = NO; self.lastGrouped = NO;
     for (SGRHeaderHostSlot *slot in self.slots) { slot.original = nil; slot.enabled = NO; slot.isAccessibilityElement = NO; }
 }
@@ -176,20 +254,33 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         self.host.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         self.host.backgroundColor = UIColor.clearColor;
         NSMutableArray *panes = [NSMutableArray array], *slots = [NSMutableArray array];
-        for (NSUInteger i = 0; i < 3; i++) {
+        for (NSUInteger i = 0; i < kHeaderSlotCount; i++) {
             UIView *pane = [UIView new]; pane.userInteractionEnabled = NO; pane.accessibilityElementsHidden = YES;
             [self.host addSubview:pane]; [panes addObject:pane];
         }
-        for (NSUInteger i = 0; i < 3; i++) {
+        self.trailingPane = [UIView new];
+        self.trailingPane.accessibilityIdentifier = @"Vitrine.SharedNavigationTrailingGlass";
+        self.trailingPane.userInteractionEnabled = NO;
+        self.trailingPane.accessibilityElementsHidden = YES;
+        [self.host addSubview:self.trailingPane];
+        for (NSUInteger i = 0; i < kHeaderSlotCount; i++) {
             SGRHeaderHostSlot *slot = [SGRHeaderHostSlot new];
             [slot addTarget:self action:@selector(tapped:) forControlEvents:UIControlEventTouchUpInside];
             [self.host addSubview:slot]; [slots addObject:slot];
         }
         self.panes = panes; self.slots = slots;
     }
-    if (self.host.superview != root) [root addSubview:self.host];
-    else if (root.subviews.lastObject != self.host) [root bringSubviewToFront:self.host];
-    if (!CGRectEqualToRect(self.host.frame, root.bounds)) self.host.frame = root.bounds;
+    // Keep the toolbar above the stack's transition view.
+    UIView *container = root.superview;
+    if (container) {
+        NSUInteger index = [container.subviews indexOfObjectIdenticalTo:root];
+        if (index + 1 >= container.subviews.count || container.subviews[index+1] != self.host)
+            [container insertSubview:self.host aboveSubview:root];
+    } else if (self.host.superview != root) {
+        [root addSubview:self.host];
+    }
+    CGRect frame = container ? [root convertRect:root.bounds toView:container] : root.bounds;
+    if (!CGRectEqualToRect(self.host.frame, frame)) self.host.frame = frame;
 }
 - (void)checkMenuLater {
     if (self.menuCheckScheduled) return;
@@ -202,18 +293,36 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
     });
 }
 - (void)tapped:(SGRHeaderHostSlot *)slot {
-    SGRMirrorButton *source = slot.original;
+    UIView *source = slot.original;
     if (!source.window || self.running || !source.userInteractionEnabled || source.hidden) return;
-    // Keep existing menu anchors and group morphs intact. The persistent slots
-    // resume when the menu closes; Back stays hosted during navigation.
-    if (slot != self.slots.firstObject) {
+    BOOL pinned = [source isKindOfClass:SGRMirrorButton.class];
+    NSString *identifier = source.accessibilityIdentifier;
+    BOOL usesMenu = (pinned && slot != self.slots.firstObject) ||
+        [identifier isEqualToString:@"YourLibraryHeader.plus"] ||
+        [identifier isEqualToString:@"YourLibraryFolderHeader.plus"] ||
+        [identifier isEqualToString:@"YourLibraryFolderHeader.contextMenu"];
+    if (usesMenu) {
+        // The toolbar yields its drawing to the original anchor while the
+        // existing menu owns it, then reuses the same slots on return.
         self.menuSource = source;
         self.menuUntil = CACurrentMediaTime() + 0.8;
         [self clear];
         [self checkMenuLater];
     }
-    [source sendActionsForControlEvents:UIControlEventTouchDown];
-    [source sendActionsForControlEvents:UIControlEventTouchUpInside];
+    if (pinned) {
+        [(UIControl *)source sendActionsForControlEvents:UIControlEventTouchDown];
+        [(UIControl *)source sendActionsForControlEvents:UIControlEventTouchUpInside];
+        return;
+    }
+    if (usesMenu) {
+        CGPoint middle = CGPointMake(CGRectGetMidX(source.bounds), CGRectGetMidY(source.bounds));
+        for (UIView *hit = [source hitTest:middle withEvent:nil]; hit && hit != source; hit = hit.superview) {
+            if (![hit isKindOfClass:UIControl.class]) continue;
+            [(UIControl *)hit sendActionsForControlEvents:UIControlEventTouchDown];
+            if (SGRFire((UIControl *)hit)) return;
+        }
+    }
+    SGRActivate(source);
 }
 - (SGRHeaderHostState *)stateFor:(UIViewController *)controller root:(UIView *)root {
     UIView *view = controller.viewIfLoaded;
@@ -231,32 +340,74 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
     }
     return best ?: headerHostState(view, root);
 }
+- (UIImage *)imageForAvatar:(UIView *)source {
+    // The avatar can be an image or Spotify's initials and background views.
+    // Render its own contents with the toolbar's temporary mask removed.
+    SGRHeaderSuppression *prior = [self.originalAppearance objectForKey:source];
+    CALayer *layer = source.layer;
+    CALayer *mask = layer.mask;
+    CGRect bounds = source.bounds;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (mask && mask == prior.emptyMask) layer.mask = prior.originalMask;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:bounds.size];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        CGContextTranslateCTM(context.CGContext, -bounds.origin.x, -bounds.origin.y);
+        [layer renderInContext:context.CGContext];
+    }];
+    if (layer.mask != mask) layer.mask = mask;
+    [CATransaction commit];
+
+    // Keep the same UIImage when a layout pass redraws an unchanged avatar.
+    SGRHeaderAvatar *cached = objc_getAssociatedObject(source, &kHeaderAvatarKey);
+    CGDataProviderRef provider = image.CGImage ? CGImageGetDataProvider(image.CGImage) : NULL;
+    NSData *pixels = provider ? CFBridgingRelease(CGDataProviderCopyData(provider)) : nil;
+    if ([pixels isEqual:cached.pixels]) return cached.image;
+    if (!cached) {
+        cached = [SGRHeaderAvatar new];
+        objc_setAssociatedObject(source, &kHeaderAvatarKey, cached, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    cached.pixels = pixels;
+    cached.image = image;
+    return image;
+}
 - (void)applyState:(SGRHeaderHostState *)state animated:(BOOL)animated {
     if (!state) { [self clear]; return; }
+    BOOL grouped = state.primaryGroup.count > 1;
     BOOL sortMorph = animated && !self.running && !self.host.hidden && !SGRReduceMotion() &&
-        self.lastPage == state.page && self.lastPlaylistGroup && state.playlistGroup && self.lastGrouped != state.grouped;
-    UIView *rightPane = self.panes[1];
+        self.lastPage == state.page && self.lastPlaylistGroup && state.playlistGroup && self.lastGrouped != grouped;
+    UIView *rightPane = self.trailingPane;
     SGRHeaderHostSlot *sortSlot = self.slots[2];
     CGPoint oldSortCentre = sortSlot.center;
     CGFloat oldSortAlpha = sortSlot.alpha;
     if (sortMorph) SGRGlassNoteLeaving(rightPane);
     self.lastPage = state.page;
     self.lastPlaylistGroup = state.playlistGroup;
-    self.lastGrouped = state.grouped;
+    self.lastGrouped = grouped;
     self.host.hidden = NO;
-    struct { CGRect frames[3], paneFrames[3]; CGFloat alphas[3], paneAlphas[3]; } target = {0};
-    BOOL changed = NO;
-    for (NSUInteger i = 0; i < 3; i++) {
+    struct { CGRect frames[kHeaderSlotCount]; CGFloat alphas[kHeaderSlotCount], paneAlphas[kHeaderSlotCount]; } target = {0};
+    CGRect groupFrame = CGRectIsEmpty(state.groupFrame) ? rightPane.frame : state.groupFrame;
+    CGFloat groupAlpha = state.primaryGroup.count ? 1 : 0;
+    BOOL changed = !CGRectEqualToRect(rightPane.frame, groupFrame) || fabs(rightPane.alpha - groupAlpha) > 0.001;
+    for (NSUInteger i = 0; i < kHeaderSlotCount; i++) {
         SGRHeaderHostSlot *slot = self.slots[i];
         id candidate = state.buttons[i];
-        SGRMirrorButton *source = candidate == NSNull.null ? nil : candidate;
+        UIView *source = candidate == NSNull.null ? nil : candidate;
         target.frames[i] = source ? state.frames[i].CGRectValue : slot.frame;
-        if (!source && i == 2 && state.grouped == NO && state.buttons[1] != (id)NSNull.null) target.frames[i] = state.frames[1].CGRectValue;
+        if (!source && i && state.primaryGroup.count) target.frames[i] = state.frames[state.primaryGroup.lastIndex].CGRectValue;
         target.alphas[i] = source ? source.alpha : 0;
+        target.paneAlphas[i] = [state.primaryGroup containsIndex:i] ? 0 : target.alphas[i];
+        if (fabs(self.panes[i].alpha - target.paneAlphas[i]) > 0.001) changed = YES;
         if (!CGRectEqualToRect(slot.frame, target.frames[i]) || fabs(slot.alpha - target.alphas[i]) > 0.001) changed = YES;
         if (source) {
-            UIImageView *glyph = SGRPinnedHeaderGlyph(source);
-            BOOL glyphChanged = ![slot.glyph.image isEqual:glyph.image] || ![slot.glyph.tintColor isEqual:glyph.tintColor];
+            BOOL avatar = SGRIsAvatar(source);
+            UIImageView *glyph = avatar ? nil : headerGlyph(source);
+            UIImage *image = avatar ? [self imageForAvatar:source] : glyph.image;
+            UIColor *tint = glyph.tintColor;
+            CGRect glyphFrame = avatar ? (CGRect){CGPointZero, source.bounds.size} :
+                ([source isKindOfClass:SGRMirrorButton.class] ? glyph.frame : SGFrameIn(glyph, source));
+            BOOL glyphChanged = ![slot.glyph.image isEqual:image] ||
+                (slot.glyph.tintColor != tint && ![slot.glyph.tintColor isEqual:tint] && !avatar);
             if (glyphChanged && slot.original && (animated || self.running) && !SGRReduceMotion()) {
                 slot.previousGlyph.image = slot.glyph.image;
                 slot.previousGlyph.tintColor = slot.glyph.tintColor;
@@ -265,40 +416,38 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
                 slot.glyph.alpha = 0;
                 changed = YES;
             }
-            slot.glyph.image = glyph.image;
-            slot.glyph.tintColor = glyph.tintColor;
-            slot.glyph.frame = glyph.frame;
+            slot.glyph.image = image;
+            slot.glyph.tintColor = tint;
+            slot.glyph.frame = glyphFrame;
             slot.accessibilityLabel = source.accessibilityLabel;
             slot.accessibilityIdentifier = source.accessibilityIdentifier;
             slot.accessibilityTraits = source.accessibilityTraits;
         }
         slot.original = source;
-        slot.enabled = source && source.userInteractionEnabled && !self.running;
+        slot.enabled = source && source.userInteractionEnabled && !self.running &&
+            (![source isKindOfClass:UIControl.class] || ((UIControl *)source).enabled);
         slot.isAccessibilityElement = slot.enabled;
     }
-    target.paneFrames[0] = target.frames[0];
-    target.paneFrames[1] = state.grouped ? CGRectUnion(target.frames[1], target.frames[2]) : target.frames[1];
-    target.paneFrames[2] = target.frames[2];
-    target.paneAlphas[0] = target.alphas[0];
-    target.paneAlphas[1] = target.alphas[1];
-    target.paneAlphas[2] = state.grouped ? 0 : target.alphas[2];
-    for (NSUInteger i = 0; i < 3; i++)
-        if (!CGRectEqualToRect(self.panes[i].frame, target.paneFrames[i]) || fabs(self.panes[i].alpha - target.paneAlphas[i]) > 0.001) changed = YES;
-    // Keep one persistent outer pane through 88 -> 44; its glass follows
-    // the animated bounds. Missing inner buttons collapse into the right slot.
     void (^layout)(void) = ^{
-        for (NSUInteger i = 0; i < 3; i++) {
-            SGRHeaderHostSlot *slot = self.slots[i]; UIView *pane = self.panes[i];
+        rightPane.frame = groupFrame;
+        rightPane.alpha = groupAlpha;
+        for (NSUInteger i = 0; i < kHeaderSlotCount; i++) {
+            SGRHeaderHostSlot *slot = self.slots[i];
+            UIView *pane = self.panes[i];
             if (!CGRectEqualToRect(slot.frame, target.frames[i])) slot.frame = target.frames[i];
             slot.alpha = target.alphas[i];
             slot.glyph.alpha = 1;
             slot.previousGlyph.alpha = 0;
-            if (!CGRectEqualToRect(pane.frame, target.paneFrames[i])) pane.frame = target.paneFrames[i];
+            if (!CGRectEqualToRect(pane.frame, target.frames[i])) pane.frame = target.frames[i];
             pane.alpha = target.paneAlphas[i];
-            if (pane.bounds.size.width > 1) {
+            if (pane.alpha > 0 && pane.bounds.size.width > 1) {
                 UIView *glass = SGRGlassFillBox(pane, &kHostGlassKey, NO);
-                SGRDarkenGlass(glass, &kHostDimKey, SGRGlassCircleSize / 2, SGRBarDim);
+                SGRDarkenGlass(glass, &kHostDimKey, pane.bounds.size.height / 2, SGRBarDim);
             }
+        }
+        if (groupAlpha > 0) {
+            UIView *glass = SGRGlassFillBox(rightPane, &kHostGlassKey, NO);
+            SGRDarkenGlass(glass, &kHostDimKey, groupFrame.size.height / 2, SGRBarDim);
         }
     };
     if (sortMorph) {
@@ -326,6 +475,42 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:layout completion:nil];
     else if (!animated || changed) layout();
 }
+- (void)preparePushTo:(UIViewController *)destination {
+    UINavigationController *navigation = self.navigation;
+    if (!self.host || self.host.hidden || !navigation.viewIfLoaded.window) return;
+    self.pushSource = [self stateFor:navigation.topViewController root:navigation.view];
+    self.pushedPage = self.pushSource ? destination : nil;
+}
+- (SGRHeaderHostState *)loadingStateForRoot:(UIView *)root from:(SGRHeaderHostState *)source {
+    if (!source.primaryGroup.count) return nil;
+    // Spotify can mount an empty page template before the actual toolbar
+    // arrives. Keep the existing glass moving while its actions are loaded.
+    CGFloat side = SGRGlassCircleSize;
+    CGRect frame = CGRectMake(CGRectGetWidth(root.bounds)-SGRSideMargin-side, CGRectGetMinY(source.groupFrame), side, side);
+    NSValue *compact = [NSValue valueWithCGRect:frame];
+    SGRHeaderHostState *state = [SGRHeaderHostState new];
+    NSMutableArray *buttons = [NSMutableArray arrayWithCapacity:kHeaderSlotCount];
+    NSMutableArray *frames = [NSMutableArray arrayWithObject:[NSValue valueWithCGRect:CGRectZero]];
+    for (NSUInteger i = 0; i < kHeaderSlotCount; i++) [buttons addObject:NSNull.null];
+    while (frames.count < kHeaderSlotCount) [frames addObject:compact];
+    state.buttons = buttons;
+    state.frames = frames;
+    state.primaryGroup = [NSIndexSet indexSetWithIndex:1];
+    state.groupFrame = frame;
+    return state;
+}
+- (void)waitForToolbarOn:(UIViewController *)page timeout:(NSTimeInterval)timeout {
+    self.loadingPage = page;
+    __weak SGRHeaderMorphCoordinator *weakSelf = self;
+    __weak UIViewController *weakPage = page;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SGRHeaderMorphCoordinator *owner = weakSelf;
+        UIViewController *pending = weakPage;
+        if (!pending || owner.loadingPage != pending) return;
+        owner.loadingPage = nil;
+        [owner refresh];
+    });
+}
 - (void)refresh {
     UINavigationController *navigation = self.navigation;
     UIView *root = navigation.viewIfLoaded;
@@ -340,33 +525,65 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         UIViewController *from = [transition viewControllerForKey:UITransitionContextFromViewControllerKey];
         UIViewController *to = [transition viewControllerForKey:UITransitionContextToViewControllerKey];
         if (from && to && from != to && (to.navigationController == navigation || from.navigationController == navigation)) {
-            SGRHeaderHostState *a = [self stateFor:from root:root], *b = [self stateFor:to root:root];
-            if (!a || !b) {
-                // The destination may not have laid out yet. Do not cover an
-                // unknown page or leave stale controls during the transition.
-                [self clear]; self.handled = transition; self.running = YES;
-                BOOL registered = [transition animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
-                    self.running = NO; [self schedule];
-                }];
-                if (!registered) { self.running = NO; [self schedule]; }
-                return;
-            }
+            [to.viewIfLoaded layoutIfNeeded];
+            SGRHeaderHostState *a = to == self.pushedPage ? self.pushSource : nil;
+            if (!a) a = [self stateFor:from root:root];
+            SGRHeaderHostState *b = [self stateFor:to root:root];
+            self.pushSource = nil;
+            self.pushedPage = nil;
+            if (!a && !b) { [self clear]; return; }
+            SGRHeaderHostState *loading = b ? nil : [self loadingStateForRoot:root from:a];
             [self ensureHost:root]; self.handled = transition; self.running = YES;
-            [self applyState:a animated:NO];
-            [self suppress:[a.originals arrayByAddingObjectsFromArray:b.originals]];
+            [self applyState:a ?: b animated:NO];
+            if (!a) self.host.alpha = 0;
+            [self suppress:[(a.originals ?: @[]) arrayByAddingObjectsFromArray:b.originals ?: @[]]];
             self.host.userInteractionEnabled = NO;
             BOOL registered = [transition animateAlongsideTransition:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
-                [self applyState:b animated:NO];
+                if (b || loading) [self applyState:b ?: loading animated:NO];
+                self.host.alpha = (b || loading) ? 1 : 0;
             } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-                self.running = NO; self.host.userInteractionEnabled = YES;
+                self.running = NO; self.host.userInteractionEnabled = YES; self.host.alpha = 1;
                 SGRHeaderHostState *end = context.isCancelled ? a : b;
-                [self applyState:end animated:NO]; [self suppress:end.originals]; [self schedule];
+                if (!context.isCancelled && loading) {
+                    [self waitForToolbarOn:to timeout:0.65];
+                    [self suppress:@[]];
+                } else {
+                    [self applyState:end animated:NO];
+                    [self suppress:end.originals];
+                }
+                [self schedule];
             }];
             if (registered) return;
-            self.running = NO; self.host.userInteractionEnabled = YES;
+            self.running = NO; self.host.userInteractionEnabled = YES; self.host.alpha = 1;
+            // Spotify may already be running its animator when it publishes
+            // this coordinator. Continue the toolbar transition independently.
+            if (b) {
+                [self applyState:b animated:YES];
+                [self suppress:b.originals];
+                return;
+            }
+            if (loading) {
+                [self applyState:loading animated:YES];
+                [self waitForToolbarOn:to timeout:MAX(0.4, transition.transitionDuration) + 0.65];
+                return;
+            }
         }
     }
-    SGRHeaderHostState *state = [self stateFor:navigation.topViewController root:root];
+    UIViewController *top = navigation.topViewController;
+    SGRHeaderHostState *state = [self stateFor:top root:root];
+    if (self.pushedPage && self.pushedPage == top) {
+        SGRHeaderHostState *loading = state ? nil : [self loadingStateForRoot:root from:self.pushSource];
+        self.pushedPage = nil;
+        self.pushSource = nil;
+        if (loading) {
+            [self applyState:loading animated:YES];
+            [self restoreOriginalsExcept:@[]];
+            [self waitForToolbarOn:top timeout:1.05];
+            return;
+        }
+    }
+    if (!state && self.loadingPage && self.loadingPage == top) return;
+    self.loadingPage = nil;
     if (!state) { [self clear]; return; }
     BOOL animate = self.host && !self.host.hidden;
     [self ensureHost:root];
@@ -383,7 +600,10 @@ static BOOL menuUsesView(UIView *view, NSUInteger depth) {
         [self refresh];
     });
 }
-- (void)dealloc { [self restoreOriginalsExcept:@[]]; }
+- (void)dealloc {
+    [self restoreOriginalsExcept:@[]];
+    [self.host removeFromSuperview];
+}
 @end
 
 static SGRHeaderMorphCoordinator *headerCoordinator(UINavigationController *navigation) {
@@ -404,6 +624,22 @@ BOOL SGRHeaderHostOwnsPage(UIView *page) {
     for (UIView *view in coordinator.suppressed) if (view.superview == page) return YES;
     return NO;
 }
+void SGRHeaderHostSetControls(UIView *page, UIView *back, NSArray<UIView *> *trailing, UIView *group) {
+    if (!page || !headerHostOn()) return;
+    SGRHeaderControls *controls = objc_getAssociatedObject(page, &kHeaderControlsKey);
+    if (controls.back == back && controls.group == group && [controls.trailing.allObjects isEqualToArray:trailing]) {
+        SGRHeaderHostRefreshForPage(page);
+        return;
+    }
+    if (!controls) controls = [SGRHeaderControls new];
+    controls.back = back;
+    controls.group = group;
+    controls.trailing = [NSPointerArray weakObjectsPointerArray];
+    for (UIView *view in trailing) [controls.trailing addPointer:(__bridge void *)view];
+    objc_setAssociatedObject(page, &kHeaderControlsKey, controls, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGRHeaderHostRefreshForPage(page);
+}
+
 void SGRHeaderHostRefreshForPage(UIView *page) {
     if (!page || !headerHostOn()) return;
     SGRHeaderMorphCoordinator *coordinator = headerCoordinator(SGRNavigationOf(page));
@@ -436,6 +672,12 @@ static void syncAllStacks(void) {
     keepStack((UINavigationController *)self);
 }
 
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    SGRHeaderMorphCoordinator *morph = objc_getAssociatedObject(self, &kHeaderMorphKey);
+    [morph clear];
+}
+
 - (void)viewDidLayoutSubviews {
     %orig;
     keepStack((UINavigationController *)self);
@@ -443,8 +685,12 @@ static void syncAllStacks(void) {
 
 // The top page changes inside these, before anything is drawn.
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
+    UINavigationController *navigation = (UINavigationController *)self;
+    SGRHeaderMorphCoordinator *morph = headerCoordinator(navigation);
+    if (animated) [morph preparePushTo:controller];
     %orig;
-    SGRSyncBarBlur((UINavigationController *)self);
+    SGRSyncBarBlur(navigation);
+    [morph schedule];
 }
 
 - (UIViewController *)popViewControllerAnimated:(BOOL)animated {
