@@ -4,7 +4,7 @@
 #import "Redesigned/Navbar/Navbar.h"
 
 static const CGFloat kHeight = 48, kGap = 8, kMargin = 8;
-static char kFieldPane, kClosePane, kFieldDim, kCloseDim, kBackPane, kBackDim;
+static char kFieldPane, kClosePane, kFieldDim, kCloseDim;
 static CGRect sg_keyboardFrame;
 static CFTimeInterval sg_keyboardBegan;
 static NSTimeInterval sg_keyboardDuration;
@@ -66,7 +66,7 @@ BOOL SGRSendSearchAction(UIControl *control) {
     __weak UIView *_parent;
     UITextField *_field;
     UIView *_capsule;
-    UIButton *_close, *_back;
+    UIButton *_close;
     void (^_closeAction)(void);
     NSArray<NSLayoutConstraint *> *_originConstraints;
     CGRect _originFrame;
@@ -241,22 +241,21 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     CGFloat width = CGRectGetWidth(self.bounds);
     CGFloat capsuleWidth = self.pullEntering && self.pullStartWidth > 0 ? MIN(width, self.pullStartWidth) : MAX(0, width - (_closeSeparated ? kHeight + kGap : 0));
     CGRect capsuleFrame = CGRectMake(self.pullEntering ? (width-capsuleWidth)/2 : 0, 0, capsuleWidth, kHeight);
+    CGRect parkedClose = CGRectNull;
     if (self.keyboardParked && SGRLegacyTabBarOn() && self.window) {
         CGRect slot = [self convertRect:[self playlistParkedSlot] fromView:self.window];
-        if (CGRectGetWidth(slot) > 80) capsuleFrame = CGRectMake(CGRectGetMinX(slot), 0, CGRectGetWidth(slot), kHeight);
+        if (!CGRectIsNull(slot) && CGRectGetWidth(slot) > kHeight+kGap+80) {
+            capsuleFrame = CGRectMake(CGRectGetMinX(slot), 0, CGRectGetWidth(slot)-kHeight-kGap, kHeight);
+            parkedClose = CGRectMake(CGRectGetMaxX(slot)-kHeight, 0, kHeight, kHeight);
+        }
     }
     _capsule.frame = capsuleFrame;
     CGFloat diameter = _closeSeparated ? kHeight : 34;
     CGFloat x = _closeSeparated ? width - kHeight : (width - diameter) / 2;
-    _close.frame = CGRectMake(x, (kHeight - diameter) / 2, diameter, diameter);
+    _close.frame = CGRectIsNull(parkedClose) ? CGRectMake(x, (kHeight - diameter) / 2, diameter, diameter) : parkedClose;
     _field.frame = CGRectInset(_capsule.bounds, 12, 0);
     stylePane(_capsule, &kFieldPane, &kFieldDim);
     stylePane(_close, &kClosePane, &kCloseDim);
-    if (_back && self.window) {
-        CGRect safe = UIEdgeInsetsInsetRect(self.window.bounds, self.window.safeAreaInsets);
-        _back.frame = CGRectMake(CGRectGetMinX(safe)+12, CGRectGetMinY(safe)+4, 44, 44);
-        stylePane(_back, &kBackPane, &kBackDim);
-    }
     [self refreshNativeClear];
 }
 
@@ -305,17 +304,6 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     self.playlistPage = page;
     _originInputIdentifier = _field.accessibilityIdentifier;
     _field.accessibilityIdentifier = @"Vitrine.LocalSearchTextField";
-    _back = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_back setImage:[UIImage systemImageNamed:@"chevron.left" withConfiguration:
-        [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
-    _back.tintColor = UIColor.whiteColor;
-    _back.accessibilityLabel = NSLocalizedString(@"Back", nil);
-    _back.accessibilityIdentifier = @"Vitrine.LocalSearchBack";
-    [_back addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
-    _back.alpha = 0;
-    _back.userInteractionEnabled = NO;
-    _back.accessibilityElementsHidden = YES;
-    [self.window addSubview:_back];
     // Search results and the bar now share the same presentation state.
     // Invalidate queued minimize requests before asking for the search row.
     if (SGRLegacyTabBarOn()) {
@@ -368,13 +356,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     // The parked input occupies the trailing search slot, not the leading
     // tab's touch target. Do not intercept taps outside its actual capsule.
-    if (self.keyboardParked && SGRLegacyTabBarOn() && !CGRectContainsPoint(_capsule.frame, point)) return nil;
+    if (self.keyboardParked && SGRLegacyTabBarOn() && !CGRectContainsPoint(_capsule.frame, point) && !CGRectContainsPoint(_close.frame, point)) return nil;
     return [super hitTest:point withEvent:event];
-}
-
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (!self.window) { [_back removeFromSuperview]; _back = nil; }
 }
 
 - (void)moveKeyboardTo:(CGFloat)constant overlap:(CGFloat)overlap duration:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve {
@@ -390,11 +373,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     if (self.keyboardParked == park && (tabPark ? self.parkedTop.active :
         (self.bottom.active && fabs(self.bottom.constant-constant) < 0.1))) return;
     [window layoutIfNeeded];
-    _back.userInteractionEnabled = park;
-    _back.accessibilityElementsHidden = !park;
-    _close.userInteractionEnabled = !park;
-    _close.accessibilityElementsHidden = park;
-    if (park && _back) [window bringSubviewToFront:_back];
+    _close.userInteractionEnabled = YES;
+    _close.accessibilityElementsHidden = NO;
     [UIView animateWithDuration:SGRReduceMotion() ? 0 : duration delay:0
         options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         self.keyboardParked = park;
@@ -404,9 +384,8 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
             self.bottom.constant = constant;
             self.bottom.active = YES;
         }
-        self->_closeSeparated = !park;
-        self->_close.alpha = park ? 0 : 1;
-        self->_back.alpha = park ? 1 : 0;
+        self->_closeSeparated = YES;
+        self->_close.alpha = 1;
         [self setNeedsLayout]; [window layoutIfNeeded]; [self layoutIfNeeded];
     } completion:nil];
 }
@@ -486,7 +465,6 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     if (!field) return;
     self.pullEntering = NO;
     self.pullHandoff = nil;
-    [_back removeFromSuperview]; _back = nil;
     field.alpha = _originAlpha;
     UIWindow *window = self.window;
     BOOL animate = vertical && window && !SGRReduceMotion();

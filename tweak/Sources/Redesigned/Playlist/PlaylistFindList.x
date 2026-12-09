@@ -55,7 +55,6 @@ static void extendFindList(UIViewController *controller, UICollectionView *list)
     }
     UIWindow *window = page.window;
     CGFloat status = [page convertPoint:CGPointMake(0, window.safeAreaInsets.top) fromView:window].y;
-    if (dock.isKeyboardParked) status += 52; // clear the persistent Back target
     CGRect frame = list.frame;
     frame.size.height = pageHeight - CGRectGetMinY(frame);
     SGRSetOwnFrame(list, frame);

@@ -396,6 +396,9 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
         [UIView performWithoutAnimation:^{
             [dock.window layoutIfNeeded];
             [dock layoutIfNeeded];
+            dock.closeButton.userInteractionEnabled = YES;
+            dock.closeButton.accessibilityElementsHidden = NO;
+            dock.cancelBacking.alpha = dock.closeButton.alpha = 1;
             dock.hidden = NO;
         }];
     }
@@ -441,14 +444,14 @@ static void keyboardChanged(NSNotification *note) {
     if (dock.keyboardParked == park && (park ? dock.parkedTopConstraint.active :
         (dock.bottomConstraint.active && fabs(dock.bottomConstraint.constant-constant) < 0.1))) return;
     [window layoutIfNeeded];
-    dock.closeButton.userInteractionEnabled = !park;
-    dock.closeButton.accessibilityElementsHidden = park;
+    dock.closeButton.userInteractionEnabled = YES;
+    dock.closeButton.accessibilityElementsHidden = NO;
     [UIView animateWithDuration:SGRReduceMotion() ? 0 : sg_keyboardDuration delay:0
         options:sg_keyboardCurve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         dock.keyboardParked = park;
         applyDockVertical(dock, park, constant);
         [dock setNeedsLayout]; [window layoutIfNeeded]; [dock layoutIfNeeded];
-        dock.cancelBacking.alpha = dock.closeButton.alpha = park ? 0 : 1;
+        dock.cancelBacking.alpha = dock.closeButton.alpha = 1;
     } completion:nil];
     SGLog(@"legacy search: keyboard %@, retaining focused results", park ? @"parked" : @"lifted");
 }
@@ -742,11 +745,15 @@ static void undockSearch(UIViewController *header, BOOL animate);
     CGFloat rowHeight = CGRectGetHeight(self.originalFrame);
     if (rowHeight < 20 || rowHeight > 48) rowHeight = 32;
     CGRect frame = CGRectMake(0, (self.bounds.size.height-rowHeight)/2, self.bounds.size.width, rowHeight);
-    CGRect parkedFrame = CGRectZero;
+    CGRect parkedFrame = CGRectZero, parkedClose = CGRectZero;
     if (self.keyboardParked) {
         parkedFrame = [self convertRect:parkedSlotForDock(self) fromView:self.window];
         parkedFrame.origin.y = 0;
         parkedFrame.size.height = kDockHeight;
+        // The tab bar supplies the entire trailing room. Split it into the
+        // input and the persistent close button, just as above the keyboard.
+        parkedClose = CGRectMake(CGRectGetMaxX(parkedFrame)-kDockHeight, 0, kDockHeight, kDockHeight);
+        parkedFrame.size.width = MAX(1, CGRectGetWidth(parkedFrame)-kDockHeight-kDockGap);
         if (self.normalFillWidth > 80) {
             frame.origin.x = CGRectGetMinX(parkedFrame) - self.normalFillLeading;
             frame.size.width = MAX(100, CGRectGetWidth(parkedFrame) + self.bounds.size.width - self.normalFillWidth);
@@ -804,7 +811,7 @@ static void undockSearch(UIViewController *header, BOOL animate);
         [self bringSubviewToFront:self.standaloneMagnifier];
     }
     alignSearchText(self, fill);
-    self.cancelTarget = CGRectMake(self.keyboardParked ? CGRectGetMidX(self.bounds)-kDockHeight/2 : midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
+    self.cancelTarget = self.keyboardParked ? parkedClose : CGRectMake(midX-kDockHeight/2, 0, kDockHeight, kDockHeight);
     if (!self.floatingEntry || self.cancelBacking.superview == self) self.cancelBacking.frame = self.cancelTarget;
     if (!SGRLegacySearchTransitionOwnsPill(self.fieldBacking))
         dockMaterial(self.fieldBacking, &kDockFieldKey, &kDockFieldDim, &kDockFieldFilm);
@@ -879,12 +886,12 @@ static void undockSearch(UIViewController *header, BOOL animate);
 }
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
-    if (self.keyboardParked && !CGRectContainsPoint(self.fieldTarget, point)) return nil;
+    if (self.keyboardParked && !CGRectContainsPoint(self.fieldTarget, point) && !CGRectContainsPoint(self.cancelTarget, point)) return nil;
     if (hit != self) return hit;
     UIView *row = self.nativeRow;
     CGPoint p = [self convertPoint:point toView:row];
     p.y = MAX(1, MIN(row.bounds.size.height-1, p.y));
-    if (!self.keyboardParked && CGRectContainsPoint(self.cancelBacking.frame, point)) {
+    if (CGRectContainsPoint(self.cancelBacking.frame, point)) {
         return self.closeButton;
     }
     if (CGRectContainsPoint(self.fieldBacking.frame, point)) return [row hitTest:p withEvent:event] ?: namedIn(row, @"SearchBarSearch.TextField");
@@ -1080,9 +1087,9 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
             [UIView performWithoutAnimation:^{
                 dock.keyboardParked = YES;
                 applyDockVertical(dock, YES, 0);
-                dock.closeButton.userInteractionEnabled = NO;
-                dock.closeButton.accessibilityElementsHidden = YES;
-                dock.cancelBacking.alpha = dock.closeButton.alpha = 0;
+                dock.closeButton.userInteractionEnabled = YES;
+                dock.closeButton.accessibilityElementsHidden = NO;
+                dock.cancelBacking.alpha = dock.closeButton.alpha = 1;
                 if (text.isFirstResponder) [text resignFirstResponder];
                 [dock setNeedsLayout]; [window layoutIfNeeded]; [dock layoutIfNeeded];
             }];
