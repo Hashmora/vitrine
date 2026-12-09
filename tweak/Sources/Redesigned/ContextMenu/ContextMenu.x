@@ -840,30 +840,6 @@ static void raiseHost(UIWindow *window) {
     UIMenu *quick = [self quickRow];
     if (quick) [children addObject:quick];
     NSArray<UIMenuElement *> *ours = self.items();
-    // The DJ front uses playerItems(), so native options used to sit under
-    // More (two stacked panels). The hosted Speed & Pitch morph requires a
-    // single root panel. Promote the real Pick your DJ action to that root,
-    // without synthesizing a picker or duplicating the native option.
-    UIAction *djPicker = nil;
-    if ([self.kind isEqualToString:@"dj"] && SGUseLegacyGlass()) {
-        NSMutableArray<UIMenuElement *> *remaining = [NSMutableArray array];
-        for (UIMenuElement *element in rows) {
-            if ([element isKindOfClass:UIMenu.class] && (((UIMenu *)element).options & UIMenuOptionsDisplayInline)) {
-                UIMenu *group = (UIMenu *)element;
-                NSMutableArray *kept = [NSMutableArray array];
-                for (UIMenuElement *item in group.children) {
-                    if ([item isKindOfClass:UIAction.class] && [((UIAction *)item).identifier isEqualToString:SGRDropdownDJPickerAction]) {
-                        if (!djPicker) djPicker = (UIAction *)item;
-                    } else [kept addObject:item];
-                }
-                if (kept.count) [remaining addObject:[group menuByReplacingChildren:kept]];
-            } else if ([element isKindOfClass:UIAction.class] && [((UIAction *)element).identifier isEqualToString:SGRDropdownDJPickerAction]) {
-                if (!djPicker) djPicker = (UIAction *)element;
-            } else [remaining addObject:element];
-        }
-        if (djPicker) rows = remaining;
-    }
-    if (djPicker) ours = [(ours ?: @[]) arrayByAddingObject:djPicker];
     if (ours.count) [children addObject:inlineGroup(ours)];
     if (rows.count) {
         UIMenu *more = [UIMenu menuWithTitle:@"More" image:[UIImage systemImageNamed:@"ellipsis.circle"]
@@ -921,7 +897,7 @@ static void raiseHost(UIWindow *window) {
 
 
 - (UIMenuElement *)elementFor:(SGRSheetRow *)row {
-    // The DJ picker must be our owned action, even when Spotify attaches
+    // The DJ picker inside More must be our owned action, even when Spotify attaches
     // a UIMenu to its native button. A native submenu bypasses the hosted morph.
     if (row.nativePlay || [self isDJPreviewPage:row.title]) return [self actionFor:row];
     if ([row.control isKindOfClass:UIButton.class]) {
@@ -1447,7 +1423,7 @@ static NSString *pageMenuKey(NSString *kind, NSString *title) {
     if (_djPickerHosted && [self isDJPreviewPage:_pageRow.title]) {
         __weak SGRMenuSession *weakSelf = self;
         if (SGRDropdownMorphToRows(self.anchor, ^UIMenu *{ return [weakSelf livePageMenu]; }, kDJPreviewRowsChanged, self)) {
-            SGLog(@"system menu: DJ voice picker morphed from root panel");
+            SGLog(@"system menu: DJ voice picker morphed from More panel");
             return;
         }
         _djPickerHosted = NO;

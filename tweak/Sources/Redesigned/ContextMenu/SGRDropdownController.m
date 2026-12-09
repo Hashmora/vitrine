@@ -693,6 +693,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
 @property (nonatomic) CGSize morphFinalSize;
 @property (nonatomic) CGFloat morphLensAmount;
 @property (nonatomic) BOOL softRootOptics;
+@property (nonatomic) BOOL hostedMorphOptics;
 @property (nonatomic) NSInteger morphTintStep;
 @property (nonatomic, strong) SGLegacyGlassView *morphGlass;
 @property (nonatomic, strong) CAShapeLayer *morphEdgeFilm;
@@ -818,7 +819,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
         glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         if (!CGRectEqualToRect(glass.frame,self.bounds)) glass.frame = self.bounds;
         SGShapeGlass(glass,radius,NO);
-        CGFloat compact = self.morphing && !self.isSubmenu
+        CGFloat compact = self.morphing && (!self.isSubmenu || self.hostedMorphOptics)
             ? morphClamp(self.morphLensAmount) : 0;
         SGRStyleLegacyDropdownGlass(glass,radius,compact);
         if (self.morphing) [glass layoutIfNeeded];
@@ -831,7 +832,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
         // Draw the settled perimeter on the panel itself, above the
         // private backdrop/mesh and scroll content. The glass's own content
         // layer can be clipped or composited away by the legacy renderer.
-        CGFloat lens = self.morphing && !self.isSubmenu
+        CGFloat lens = self.morphing && (!self.isSubmenu || self.hostedMorphOptics)
             ? morphClamp(self.morphLensAmount) : 0;
 
         [CATransaction begin];
@@ -1524,6 +1525,8 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
             [identifier isEqualToString:SGRDropdownSortAction] || [identifier isEqualToString:SGRDropdownDJPickerAction] || sortOption)
             press.accessibilityIdentifier = sortOption ? SGRDropdownSortOption : identifier;
     }
+    if ([element isKindOfClass:UIMenu.class] && [((UIMenu *)element).identifier isEqualToString:@"com.vitrine.systemmenu.more"])
+        press.accessibilityIdentifier = @"Vitrine.Dropdown.More";
     if (element.subtitle.length) press.accessibilityValue = element.subtitle;
     UIColor *foreground = (dropdownAttributes(element) & UIMenuElementAttributesDestructive)
         ? [UIColor colorWithRed:1 green:0.36 blue:0.34 alpha:enabled ? 1 : 0.38]
@@ -2823,6 +2826,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
 - (void)backTapped { [self popMenu]; }
 - (void)popMenu {
     if (self.closing || self.popping) return;
+    if (self.liveRowsBuilder || self.waitingForOwnedRows) { [self dismiss:nil]; return; }
     if (self.panels.count < 2) { [self dismiss:nil]; return; }
     self.popping = YES;
     SGRDropdownPanel *top = self.panels.lastObject;
@@ -2885,8 +2889,8 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         SGRDropdownPerformAction(element);
         return;
     }
-    if (self.legacyMorph && self.panels.count == 1 && [element isKindOfClass:UIAction.class] &&
-        ([((UIAction *)element).identifier isEqualToString:SGRDropdownSortAction] ||
+    if (self.legacyMorph && self.panels.count && [element isKindOfClass:UIAction.class] &&
+        ((self.panels.count == 1 && [((UIAction *)element).identifier isEqualToString:SGRDropdownSortAction]) ||
          [((UIAction *)element).identifier isEqualToString:SGRDropdownDJPickerAction])) {
         // Unlike a normal row, Sort obtains another native list. Do not
         // collapse the source panel before that list has arrived.
@@ -3590,6 +3594,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     panel.frame = self.morphTo;
     panel.morphing = NO;
     panel.softRootOptics = NO;
+    panel.hostedMorphOptics = NO;
     panel.morphLensAmount = 0;
     panel.morphTintStep = 0;
     panel.morphGlass.alpha = 1;
@@ -3739,6 +3744,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     }
     self.morphPanel = panel; self.morphFrom = from; self.morphTo = target;
     self.morphHosted = YES; self.morphFromParent = NO;
+    panel.hostedMorphOptics = YES;
     self.morphDuration = 0.26; self.morphElapsed = 0; self.morphLastFrame = 0;
     UIView *glass = objc_getAssociatedObject(panel,&kOwnedGlassKey);
     if ([glass isKindOfClass:SGLegacyGlassView.class]) {
@@ -3765,16 +3771,21 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
 - (CGRect)configureLiveRows:(UIMenu *)menu inPanel:(SGRDropdownPanel *)panel {
     CGFloat top = MAX(62, self.window.safeAreaInsets.top+12);
     CGFloat bottom = CGRectGetHeight(self.root.view.bounds)-self.window.safeAreaInsets.bottom-12;
-    [panel configure:menu title:nil maxHeight:MAX(1,bottom-top)];
-    CGFloat y = MIN(MAX(top,CGRectGetMinY(self.origin)), MAX(top,bottom-panel.actualHeight));
+    // A hosted picker in More retains the submenu stack’s lower edge.
+    CGFloat maximum = panel.isSubmenu ? [self submenuAvailableHeight:menu] : MAX(1,bottom-top);
+    [panel configure:menu title:nil maxHeight:maximum];
+    CGFloat y = panel.isSubmenu ? [self submenuYForHeight:panel.actualHeight menu:menu] :
+        MIN(MAX(top,CGRectGetMinY(self.origin)), MAX(top,bottom-panel.actualHeight));
     return CGRectMake(CGRectGetMinX(self.origin),y,kWidth,panel.actualHeight);
 }
 - (BOOL)transitionToLiveRows:(UIMenu *(^)(void))builder notification:(NSNotificationName)name object:(id)object {
-    if (!self.legacyMorph || self.closing || self.embedded || self.liveRowsBuilder || !self.window || self.panels.count != 1 || !builder) return NO;
+    if (!self.legacyMorph || self.closing || self.embedded || self.liveRowsBuilder || !self.window || !self.panels.count ||
+        (self.panels.count > 1 && !self.waitingForOwnedRows) || !builder) return NO;
     UIMenu *menu = builder();
     if (!menu) return NO;
     [self finishPlayerMorph];
-    SGRDropdownPanel *panel = self.panels.firstObject;
+    // The real More glass stays alive; no promotion of the picker to the root.
+    SGRDropdownPanel *panel = self.panels.lastObject;
     [panel resetElastic]; [panel.resolution cancel]; panel.resolution = nil;
     panel.userInteractionEnabled = NO;
     self.hostedTransitioning = YES;
@@ -3803,7 +3814,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
 }
 - (void)refreshLiveRows {
     if (!self.liveRowsBuilder || self.closing || !self.window) return;
-    SGRDropdownPanel *panel = self.panels.firstObject;
+    SGRDropdownPanel *panel = self.panels.lastObject;
     if (self.morphLink || self.hostedTransitioning || self.sourceTouch || [panel elasticInteractionActive]) {
         self.liveRowsPending = YES;
         return;
@@ -4056,10 +4067,10 @@ BOOL SGRDropdownPresentLiveRows(UIView *anchor, UIMenu *(^builder)(void), NSNoti
 BOOL SGRDropdownHoldForRows(UIView *anchor) {
     SGRDropdownPresentation *live = sg_currentDropdown;
     if (!anchor.window || live.anchor != anchor || !live.legacyMorph || live.closing || live.popping ||
-        live.panels.count != 1 || live.liveRowsBuilder || live.embedded || live.waitingForOwnedRows) return NO;
+        !live.panels.count || live.liveRowsBuilder || live.embedded || live.waitingForOwnedRows) return NO;
     [live finishPlayerMorph];
     live.waitingForOwnedRows = YES;
-    live.panels.firstObject.userInteractionEnabled = NO;
+    live.panels.lastObject.userInteractionEnabled = NO;
     return YES;
 }
 BOOL SGRDropdownMorphToRows(UIView *anchor, UIMenu *(^builder)(void), NSNotificationName name, id object) {

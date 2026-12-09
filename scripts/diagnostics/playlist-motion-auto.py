@@ -279,31 +279,38 @@ def main():
             # Start on the DJ Now Playing screen; all subsequent actions
             # are driver touches. Do not select or change the DJ voice.
             picker = 'Vitrine.Dropdown.DJPicker'
-            def panel_identity():
+            def panel_identities():
                 panels = [v for v in req('find', id=DROPDOWN).get('views', []) if v.get('shown')]
-                if len(panels) != 1:
-                    raise RuntimeError(f'Expected a single hosted dropdown panel, got {len(panels)}')
-                desc = req('get', id=DROPDOWN, index=panels[0]['index'], path='description').get('value', '')
-                address = re.search(r'0x[0-9a-fA-F]+', str(desc))
-                if not address: raise RuntimeError(f'No panel identity in {desc}')
-                return address.group(0)
+                addresses = set()
+                for panel in panels:
+                    desc = req('get', id=DROPDOWN, index=panel['index'], path='description').get('value', '')
+                    address = re.search(r'0x[0-9a-fA-F]+', str(desc))
+                    if not address: raise RuntimeError(f'No panel identity in {desc}')
+                    addresses.add(address.group(0))
+                return addresses
             def open_dj_picker():
                 if not shown(DROPDOWN): action('tap', id='Context menu')
+                wait_id('Vitrine.Dropdown.More', 10)
+                if shown(picker): raise RuntimeError('DJ picker incorrectly promoted to root')
+                root_panels = panel_identities()
+                action('tap', id='Vitrine.Dropdown.More')
                 wait_id(picker, 10)
-                before = panel_identity()
+                time.sleep(.5)
+                before = panel_identities()
+                if len(before-root_panels) != 1: raise RuntimeError(f'More panel not found: {before}')
                 start_log = req('log').get('last', 0)
                 action('tap', id=picker)
                 deadline = time.monotonic()+10
                 while time.monotonic() < deadline:
                     logs = req('log', since=start_log)
-                    if 'DJ voice picker morphed from root panel' in json.dumps(logs): break
+                    if 'DJ voice picker morphed from More panel' in json.dumps(logs): break
                     time.sleep(.12)
                 else: raise RuntimeError('The DJ picker did not take the hosted transition')
                 time.sleep(.5)
-                after = panel_identity()
-                if before != after: raise RuntimeError(f'DJ picker replaced the root panel: {before} -> {after}')
-                save(root/'dj-hosted-transition.json', {'before':before,'after':after,'log':logs})
-            transition('dj_root_to_voice_picker', open_dj_picker)
+                after = panel_identities()
+                if before != after: raise RuntimeError(f'DJ picker replaced the More stack: {before} -> {after}')
+                save(root/'dj-hosted-transition.json', {'before':sorted(before),'after':sorted(after),'log':logs})
+            transition('dj_more_to_voice_picker', open_dj_picker)
         if a.section == 'main-search':
             browse = 'Vitrine.LegacyBrowseSearchPill'
             dock = 'Vitrine.LegacySearchInputDock'
