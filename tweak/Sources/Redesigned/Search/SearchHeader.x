@@ -1348,8 +1348,94 @@ static BOOL inSearchPage(UIView *container) {
 %end
 %end
 
-// The native row pass below and UITextView's edit notification own
-// reconciliation. Do not hook inherited geometry or text setters.
+// Enforce the physical leading slot at the native Swift input's write
+// boundary, not by running another dock layout from inside a setter. The
+// container can write frame or center after its own layout pass; a late
+// write must not move the caret back under the separate magnifier.
+static BOOL sg_searchInputGeometryWrite;
+static SGRLegacySearchDock *inputSlotOwner(UITextView *text) {
+    SGRLegacySearchDock *dock = sg_dock;
+    if (!NSThread.isMainThread || !dock.ready || dock.aligningText || dock.tabSuspended ||
+        dock.hidden || dock.closeRequested || sg_searchInputGeometryWrite ||
+        ![text.accessibilityIdentifier isEqualToString:@"SearchBarSearch.TextField"] ||
+        !text.superview || ![text isDescendantOfView:dock.nativeRow] ||
+        CGRectGetWidth(dock.fieldTarget) < 80 || !CGAffineTransformIsIdentity(text.transform)) return nil;
+    return dock;
+}
+static CGRect inputSlotFrame(SGRLegacySearchDock *dock, UITextView *text, CGRect proposed) {
+    if (CGRectGetWidth(proposed) < 1) return proposed;
+    CGFloat left = [dock convertPoint:CGPointMake(CGRectGetMinX(dock.fieldTarget)+36, 0) toView:text.superview].x;
+    CGFloat right = [dock convertPoint:CGPointMake(CGRectGetMaxX(dock.fieldTarget)-8, 0) toView:text.superview].x;
+    if (right-left < 1) return proposed;
+    CGFloat end = MIN(CGRectGetMaxX(proposed), right);
+    proposed.origin.x = MAX(CGRectGetMinX(proposed), left);
+    proposed.size.width = MAX(1, end-proposed.origin.x);
+    return proposed;
+}
+static void recordInputSlotWrite(SGRLegacySearchDock *dock, UITextView *text, CGRect proposed) {
+    NSValue *last = [dock.appliedTextFrames objectForKey:text];
+    // UIKit sometimes writes the current, already adjusted frame back.
+    // Do not mistake that for a new native baseline.
+    if (!last || !CGRectEqualToRect(last.CGRectValue, proposed))
+        [dock.nativeTextFrames setObject:[NSValue valueWithCGRect:proposed] forKey:text];
+    [dock.appliedTextFrames setObject:[NSValue valueWithCGRect:text.frame] forKey:text];
+}
+
+%group SGRLegacySearchNativeInputSlot
+%hook _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView
+- (void)setFrame:(CGRect)frame {
+    UITextView *text = (UITextView *)self;
+    SGRLegacySearchDock *dock = inputSlotOwner(text);
+    if (!dock) { %orig; return; }
+    CGRect adjusted = inputSlotFrame(dock, text, frame);
+    sg_searchInputGeometryWrite = YES;
+    %orig(adjusted);
+    sg_searchInputGeometryWrite = NO;
+    recordInputSlotWrite(dock, text, frame);
+}
+- (void)setCenter:(CGPoint)center {
+    UITextView *text = (UITextView *)self;
+    SGRLegacySearchDock *dock = inputSlotOwner(text);
+    if (!dock) { %orig; return; }
+    CGRect proposed = text.frame;
+    proposed.origin = CGPointMake(center.x-CGRectGetWidth(proposed)/2, center.y-CGRectGetHeight(proposed)/2);
+    CGRect adjusted = inputSlotFrame(dock, text, proposed);
+    // A center write may not resize bounds. Reserve the leading space now;
+    // the next leaf layout repairs width if the native frame also changed.
+    center.x += CGRectGetMinX(adjusted)-CGRectGetMinX(proposed);
+    sg_searchInputGeometryWrite = YES;
+    %orig(center);
+    sg_searchInputGeometryWrite = NO;
+    recordInputSlotWrite(dock, text, proposed);
+}
+- (void)setTextContainerInset:(UIEdgeInsets)inset {
+    UITextView *text = (UITextView *)self;
+    SGRLegacySearchDock *dock = inputSlotOwner(text);
+    if (dock && dock.insetOwner == text && dock.ownsInputInset) {
+        if (!UIEdgeInsetsEqualToEdgeInsets(inset, dock.appliedInputInset)) dock.nativeInputInset = inset;
+        CGRect actual = [text.superview convertRect:text.frame toView:dock];
+        CGFloat leading = MAX(0, CGRectGetMinX(dock.fieldTarget)+39-CGRectGetMinX(actual)-text.textContainer.lineFragmentPadding);
+        inset.left = MAX(inset.left, leading);
+        dock.appliedInputInset = inset;
+    }
+    // Only the concrete class is hooked. No calls to layout or frame
+    // setters, and no global UITextView hook or display link.
+    %orig(inset);
+}
+- (void)layoutSubviews {
+    %orig;
+    UITextView *text = (UITextView *)self;
+    SGRLegacySearchDock *dock = inputSlotOwner(text);
+    if (!dock) return;
+    CGRect actual = [text.superview convertRect:text.frame toView:dock];
+    CGFloat start = CGRectGetMinX(actual)+text.textContainerInset.left+text.textContainer.lineFragmentPadding;
+    CGRect adjusted = inputSlotFrame(dock, text, text.frame);
+    if (start < CGRectGetMinX(dock.fieldTarget)+36 || !CGRectEqualToRect(adjusted, text.frame))
+        scheduleSearchTextReconcile(dock);
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
@@ -1362,6 +1448,8 @@ static BOOL inSearchPage(UIView *container) {
     [NSNotificationCenter.defaultCenter addObserverForName:UITextViewTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         if ([note.object isKindOfClass:UITextView.class]) reconcileSearchTextPart(note.object);
     }];
+    Class inputClass = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView");
+    if (inputClass) { %init(SGRLegacySearchNativeInputSlot, _TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C08458TextView = inputClass); }
     // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
     Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     if (header) {
