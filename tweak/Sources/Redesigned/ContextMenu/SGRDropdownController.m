@@ -48,7 +48,7 @@ static CGAffineTransform dropdownExitingTransform(void) {
 // Offset the centre to keep the source-facing corner fixed during scaling.
 static CGAffineTransform chromeMenuTransform(CGSize size, CGPoint corner) {
     if (UIAccessibilityIsReduceMotionEnabled()) return CGAffineTransformIdentity;
-    const CGFloat scale = 0.60;
+    const CGFloat scale = 0.22;
     return CGAffineTransformMake(scale, 0, 0, scale,
                                  (1 - scale) * size.width * corner.x / 2,
                                  (1 - scale) * size.height * corner.y / 2);
@@ -615,7 +615,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
 // The source-button continuation owns one sliding highlight, separate from
 // the existing per-row tap and elastic-pan highlights.
 @property (nonatomic, weak) SGRDropdownPress *sourcePreviewPress;
-@property (nonatomic, strong) SGLegacyGlassView *sourcePreviewGlass;
+@property (nonatomic, strong) UIView *sourcePreviewGlass;
 @property (nonatomic, weak) UITouch *sourceContact;
 @property (nonatomic, strong) SGRDropdownRowSelectionRecognizer *rowHold;
 @property (nonatomic) BOOL rowHoldSelecting;
@@ -638,6 +638,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
 @property (nonatomic) BOOL elasticDrag;
 @property (nonatomic) BOOL elasticHorizontal;
 @property (nonatomic) BOOL elasticEnabled;
+@property (nonatomic) BOOL chromeAnimating;
 @property (nonatomic) CGPoint elasticAnchor; // normalized point on the originating edge
 @property (nonatomic) BOOL elasticReturning;
 @property (nonatomic) BOOL scrollEdgeActive;
@@ -719,19 +720,21 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
         self.backgroundColor = UIColor.clearColor;
         self.accessibilityIdentifier = @"Vitrine.Dropdown.Panel";
         self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        self.elasticEnabled = SGBelowiOS26() && SGUseLegacyGlass() && !UIAccessibilityIsReduceMotionEnabled();
-        self.scroll = self.elasticEnabled ? [SGRDropdownLegacyScrollView new] : [UIScrollView new];
+        BOOL legacy = SGBelowiOS26();
+        self.elasticEnabled = legacy && !UIAccessibilityIsReduceMotionEnabled();
+        BOOL legacyScroll = self.elasticEnabled || (legacy && !SGUseLegacyGlass());
+        self.scroll = legacyScroll ? [SGRDropdownLegacyScrollView new] : [UIScrollView new];
         self.scroll.showsVerticalScrollIndicator = NO; // scrollThumb is the sole indicator
         self.scroll.indicatorStyle = UIScrollViewIndicatorStyleWhite;
         self.scroll.showsHorizontalScrollIndicator = NO;
         self.scroll.alwaysBounceVertical = NO;
-        self.scroll.delaysContentTouches = self.elasticEnabled;
-        if (self.elasticEnabled) {
+        self.scroll.delaysContentTouches = legacyScroll;
+        if (legacyScroll) {
             self.scroll.canCancelContentTouches = YES;
-            // Edge overscroll is supplied by the glass panel, not a second
+            // Edge overscroll is supplied by the menu panel, not a second
             // independently bouncing scroll transform.
             self.scroll.bounces = YES;
-            [self.scroll.panGestureRecognizer addTarget:self
+            if (self.elasticEnabled) [self.scroll.panGestureRecognizer addTarget:self
                 action:@selector(observeScrollEdgePan:)];
             self.scroll.alwaysBounceHorizontal = NO;
             self.scroll.directionalLockEnabled = YES;
@@ -778,18 +781,20 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
             self.surfaceTouch.delaysTouchesEnded = NO;
             self.surfaceTouch.delegate = self;
             [self addGestureRecognizer:self.surfaceTouch];
-            self.touchLight = [CAGradientLayer layer];
-            self.touchLight.type = kCAGradientLayerRadial;
-            self.touchLight.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.155].CGColor,
-                                        (id)[UIColor colorWithWhite:1 alpha:0.085].CGColor,
-                                        (id)[UIColor colorWithWhite:1 alpha:0].CGColor];
-            self.touchLight.locations = @[@0,@0.48,@1];
-            self.touchLight.startPoint = CGPointMake(0.5,0.5);
-            self.touchLight.endPoint = CGPointMake(1,1);
-            self.touchLight.opacity = 0;
-            self.touchLight.zPosition = 1000;
-            [self.layer addSublayer:self.touchLight];
-        } else [self.scroll addGestureRecognizer:self.selectionPan];
+            if (SGUseLegacyGlass()) {
+                self.touchLight = [CAGradientLayer layer];
+                self.touchLight.type = kCAGradientLayerRadial;
+                self.touchLight.colors = @[(id)[UIColor colorWithWhite:1 alpha:0.155].CGColor,
+                                            (id)[UIColor colorWithWhite:1 alpha:0.085].CGColor,
+                                            (id)[UIColor colorWithWhite:1 alpha:0].CGColor];
+                self.touchLight.locations = @[@0,@0.48,@1];
+                self.touchLight.startPoint = CGPointMake(0.5,0.5);
+                self.touchLight.endPoint = CGPointMake(1,1);
+                self.touchLight.opacity = 0;
+                self.touchLight.zPosition = 1000;
+                [self.layer addSublayer:self.touchLight];
+            }
+        } else if (!legacyScroll) [self.scroll addGestureRecognizer:self.selectionPan];
         self.selectionFeedback = [UISelectionFeedbackGenerator new];
         self.layer.shadowOpacity = 0;
     }
@@ -809,7 +814,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
         self.touchLight.bounds = CGRectMake(0,0,reach*2,reach*2);
         [CATransaction commit];
     }
-    CGFloat radius = self.morphing ? morphLensRadius(self.bounds.size, self.morphLensAmount) : kRadius;
+    CGFloat radius = self.morphing && SGUseLegacyGlass() ? morphLensRadius(self.bounds.size, self.morphLensAmount) : kRadius;
     if (self.layer.cornerRadius != radius) self.layer.cornerRadius = radius;
     if (SGBelowiOS26() && SGUseLegacyGlass()) {
         UIView *glass = self.morphing && self.morphGlass
@@ -1389,21 +1394,23 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
     }
     if (!self.elasticEnabled) return;
     if (self.bottomEdgeGap > 0) [self beginBottomEdgeReturn];
-    CGFloat light = ((CALayer *)self.touchLight.presentationLayer
-                     ?: self.touchLight).opacity;
-    [self.touchLight removeAnimationForKey:@"Vitrine.TouchLight"];
+    if (self.touchLight) {
+        CGFloat light = ((CALayer *)self.touchLight.presentationLayer
+                         ?: self.touchLight).opacity;
+        [self.touchLight removeAnimationForKey:@"Vitrine.TouchLight"];
 
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    self.touchLight.opacity = 0;
-    [CATransaction commit];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.touchLight.opacity = 0;
+        [CATransaction commit];
 
-    CABasicAnimation *fade =
-        [CABasicAnimation animationWithKeyPath:@"opacity"];
-    fade.fromValue = @(light);
-    fade.toValue = @0;
-    fade.duration = 0.23;
-    [self.touchLight addAnimation:fade forKey:@"Vitrine.TouchLight"];
+        CABasicAnimation *fade =
+            [CABasicAnimation animationWithKeyPath:@"opacity"];
+        fade.fromValue = @(light);
+        fade.toValue = @0;
+        fade.duration = 0.23;
+        [self.touchLight addAnimation:fade forKey:@"Vitrine.TouchLight"];
+    }
 
     if (!decelerate) {
         __weak SGRDropdownPanel *weakSelf = self;
@@ -1642,7 +1649,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     UIGestureRecognizerState panState = self.selectionPan.state;
     UIGestureRecognizerState rowState = self.rowHold.state;
     BOOL rowContact = self.liveSourceRows && (rowState == UIGestureRecognizerStateBegan || rowState == UIGestureRecognizerStateChanged);
-    return rowContact || self.rowHoldSelecting || self.selectionTracking || self.bottomReturnLink || self.scrollEdgeActive || self.elasticDrag || self.elasticReturning || state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged ||
+    return self.chromeAnimating || rowContact || self.rowHoldSelecting || self.selectionTracking || self.bottomReturnLink || self.scrollEdgeActive || self.elasticDrag || self.elasticReturning || state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged ||
         (self.elasticEnabled && (panState == UIGestureRecognizerStateBegan || panState == UIGestureRecognizerStateChanged ||
          self.scroll.tracking || self.scroll.dragging || self.scroll.decelerating));
 }
@@ -1650,6 +1657,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
     if (![self elasticInteractionActive] && self.elasticSettled) self.elasticSettled();
 }
 - (void)updateSurfaceLight:(CGPoint)point {
+    if (!self.touchLight) return;
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     self.touchLight.position = point;
     self.touchLight.opacity = 1;
@@ -1658,7 +1666,7 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
 - (void)flashSurface:(UILongPressGestureRecognizer *)gesture {
     UIGestureRecognizerState state = gesture.state;
     if (state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged) {
-        if (self.morphing) return;
+        if (self.morphing || !self.touchLight) return;
         CGPoint point = [gesture locationInView:self];
         CGFloat prior = ((CALayer *)self.touchLight.presentationLayer ?: self.touchLight).opacity;
         [self updateSurfaceLight:point];
@@ -1670,14 +1678,16 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
         }
     } else if (state == UIGestureRecognizerStateEnded || state == UIGestureRecognizerStateCancelled || state == UIGestureRecognizerStateFailed) {
         if (self.elasticDrag) return; // the pan still owns this contact
-        CGFloat prior = ((CALayer *)self.touchLight.presentationLayer ?: self.touchLight).opacity;
-        [self.touchLight removeAnimationForKey:@"Vitrine.TouchLight"];
-        [CATransaction begin]; [CATransaction setDisableActions:YES];
-        self.touchLight.opacity = 0;
-        [CATransaction commit];
-        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fade.fromValue = @(prior); fade.toValue = @0; fade.duration = 0.22;
-        [self.touchLight addAnimation:fade forKey:@"Vitrine.TouchLight"];
+        if (self.touchLight) {
+            CGFloat prior = ((CALayer *)self.touchLight.presentationLayer ?: self.touchLight).opacity;
+            [self.touchLight removeAnimationForKey:@"Vitrine.TouchLight"];
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            self.touchLight.opacity = 0;
+            [CATransaction commit];
+            CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue = @(prior); fade.toValue = @0; fade.duration = 0.22;
+            [self.touchLight addAnimation:fade forKey:@"Vitrine.TouchLight"];
+        }
         // UIKit may clear scroll.tracking after delivering this callback.
         // Recheck once after the same touch dispatch has finished.
         __weak SGRDropdownPanel *weakSelf = self;
@@ -1818,17 +1828,24 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
         [self showSourcePreview:nil notify:NO];
         return;
     }
-    SGLegacyGlassView *glass = self.sourcePreviewGlass;
+    UIView *glass = self.sourcePreviewGlass;
     if (!glass) {
-        glass = [[SGLegacyGlassView alloc] initWithFrame:target];
-        glass.clear = YES;
-        glass.blurRadius = 2;
-        glass.lensScale = 0.35;
+        if (SGUseLegacyGlass()) {
+            SGLegacyGlassView *optical = [[SGLegacyGlassView alloc] initWithFrame:target];
+            optical.clear = YES;
+            optical.blurRadius = 2;
+            optical.lensScale = 0.35;
+            optical.contentView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
+            glass = optical;
+        } else {
+            glass = [[UIView alloc] initWithFrame:target];
+            glass.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
+            glass.layer.cornerCurve = kCACornerCurveContinuous;
+        }
         glass.userInteractionEnabled = NO;
         glass.isAccessibilityElement = NO;
         glass.accessibilityIdentifier = @"Vitrine.Dropdown.SourceSelection";
         glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        glass.contentView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
         glass.alpha = 0;
         self.sourcePreviewGlass = glass;
     }
@@ -1838,7 +1855,10 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
                            CGRectGetMidY(target)-CGRectGetMidY(prior));
     BOOL immediate = UIAccessibilityIsReduceMotionEnabled() || self.selectionFast ||
                      glass.alpha < 0.01 || travel > 2*kRow;
-    if (glass.cornerRadius != radius) glass.cornerRadius = radius;
+    if ([glass isKindOfClass:SGLegacyGlassView.class]) {
+        SGLegacyGlassView *optical = (SGLegacyGlassView *)glass;
+        if (optical.cornerRadius != radius) optical.cornerRadius = radius;
+    } else glass.layer.cornerRadius = radius;
     if (immediate) {
         // Stop the old model/presentation animation, rather than queueing
         // another 160ms move. Geometry and opacity land on this candidate
@@ -2065,12 +2085,14 @@ static UILabel *textLabel(NSString *title, UIFont *font, UIColor *color) {
             self.transform=CGAffineTransformIdentity;
             [self.layer addAnimation:spring forKey:@"Vitrine.ElasticReturn"];
             [CATransaction commit];
-            // The light follows the pan even if the long press was cancelled.
-            [CATransaction begin]; [CATransaction setDisableActions:YES];
-            self.touchLight.opacity=0; [CATransaction commit];
-            CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
-            fade.fromValue=@1; fade.toValue=@0; fade.duration=0.23;
-            [self.touchLight addAnimation:fade forKey:@"Vitrine.TouchLight"];
+            if (self.touchLight) {
+                // The light follows the pan even if the long press was cancelled.
+                [CATransaction begin]; [CATransaction setDisableActions:YES];
+                self.touchLight.opacity=0; [CATransaction commit];
+                CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+                fade.fromValue=@1; fade.toValue=@0; fade.duration=0.23;
+                [self.touchLight addAnimation:fade forKey:@"Vitrine.TouchLight"];
+            }
             __weak SGRDropdownPanel *weakSelf=self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.69*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
                 SGRDropdownPanel *strongSelf=weakSelf;
@@ -2222,6 +2244,7 @@ static __weak SGRDropdownPresentation *sg_hostedTransition;
 - (void)restoreAnchorHandoff;
 @property (nonatomic) BOOL homeFilterAnchor;
 @property (nonatomic) BOOL legacyMorph;
+@property (nonatomic, readonly) BOOL usesHostedMorph;
 @property (nonatomic) BOOL chrome;
 @property (nonatomic) BOOL deferInitialOpen;
 @property (nonatomic) BOOL morphPopping;
@@ -2497,7 +2520,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
 @implementation SGRDropdownPresentation
 
 - (void)beginSourceTouch:(UITouch *)touch {
-    if (!SGBelowiOS26() || !SGUseLegacyGlass() || self.closing || self.embedded ||
+    if (!SGBelowiOS26() || self.closing || self.embedded ||
         self.sourceTouch || !touch || touch.phase != UITouchPhaseBegan ||
         !touch.window || touch.window != self.anchor.window ||
         touch.window.windowScene != self.window.windowScene) return;
@@ -2832,6 +2855,20 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
 }
 - (void)outsideTapped { [self dismiss:nil]; }
 - (void)backTapped { [self popMenu]; }
+// Freeze the visible compositor pose before cancelling a finger's elastic
+// return. Chrome must close from what is on screen, not the resting model.
+- (void)freezeChromePose:(SGRDropdownPanel *)panel {
+    CALayer *visible = (CALayer *)panel.layer.presentationLayer ?: panel.layer;
+    CGAffineTransform pose = visible.affineTransform;
+    CGFloat opacity = visible.opacity;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    [panel resetElastic];
+    [panel.layer removeAllAnimations];
+    panel.transform = pose;
+    panel.alpha = opacity;
+    panel.chromeAnimating = NO;
+    [CATransaction commit];
+}
 - (void)popMenu {
     if (self.closing || self.popping) return;
     if (self.liveRowsBuilder || self.waitingForOwnedRows) { [self dismiss:nil]; return; }
@@ -2841,7 +2878,8 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     SGRDropdownPanel *under = self.panels[self.panels.count - 2];
     [top.resolution cancel];
     top.userInteractionEnabled = NO;
-    [top resetElastic];
+    if (self.chrome) [self freezeChromePose:top];
+    else [top resetElastic];
     [under resetElastic];
     if (self.legacyMorph) {
         CGRect source = top.submenuSource;
@@ -2881,9 +2919,13 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
             [self.panels removeLastObject];
             [self.menuIDs removeLastObject];
         }
-        if (self.legacyMorph && !self.closing) under.userInteractionEnabled = YES;
+        if ((self.legacyMorph || self.chrome) && !self.closing) under.userInteractionEnabled = YES;
         self.popping = NO;
+        if (self.chrome && !self.closing) [under settleElasticInteraction];
     }];
+}
+- (BOOL)usesHostedMorph {
+    return self.legacyMorph || (self.chrome && !UIAccessibilityIsReduceMotionEnabled());
 }
 - (void)choose:(UIMenuElement *)element {
     if (self.closing || self.popping || self.hostedTransitioning || self.waitingForOwnedRows) return;
@@ -2903,16 +2945,16 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         SGRDropdownPerformAction(element);
         return;
     }
-    if (self.legacyMorph && self.panels.count && [element isKindOfClass:UIAction.class] &&
+    if (self.usesHostedMorph && self.panels.count && [element isKindOfClass:UIAction.class] &&
         ((self.panels.count == 1 && [((UIAction *)element).identifier isEqualToString:SGRDropdownSortAction]) ||
-         [((UIAction *)element).identifier isEqualToString:SGRDropdownDJPickerAction])) {
+         (self.legacyMorph && [((UIAction *)element).identifier isEqualToString:SGRDropdownDJPickerAction]))) {
         // Unlike a normal row, Sort obtains another native list. Do not
         // collapse the source panel before that list has arrived.
         SGRDropdownPerformAction(element);
         if (!self.waitingForOwnedRows && !self.liveRowsBuilder) [self dismiss:nil];
         return;
     }
-    if (self.legacyMorph && self.panels.count == 1 && [element isKindOfClass:UIAction.class] &&
+    if (self.usesHostedMorph && self.panels.count == 1 && [element isKindOfClass:UIAction.class] &&
         ([((UIAction *)element).identifier isEqualToString:SGRDropdownSpeedAction] ||
          [((UIAction *)element).identifier isEqualToString:SGRDropdownLyricsAction])) {
         // These owned actions synchronously request hosted content. Reuse the
@@ -2942,7 +2984,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         SGRDropdownPanel *livePanel = weakPanel;
         if (!strongSelf || !strongSelf.window || strongSelf.closing || !livePanel ||
             livePanel.resolution != weakResolution || ![strongSelf.panels containsObject:livePanel]) return;
-        if (strongSelf.legacyMorph && strongSelf.embedded) return;
+        if (strongSelf.usesHostedMorph && strongSelf.embedded) return;
         BOOL interacting = NO;
         for (SGRDropdownPanel *other in strongSelf.panels) if ([other elasticInteractionActive]) { interacting=YES; break; }
         if (strongSelf.morphLink || interacting) {
@@ -3060,7 +3102,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     CGFloat y = parent ? [self submenuYForHeight:panel.actualHeight menu:panel.menu] : self.origin.origin.y;
     CGRect frame = CGRectMake(self.origin.origin.x, y, kWidth, panel.actualHeight);
     panel.frame = frame;
-    if (self.legacyMorph) {
+    if (self.legacyMorph || self.chrome) {
         CGRect a = [self currentAnchorFrame];
         // Use the actual originating button, not the panel's centre. More
         // inherits the same attached edge as its root presentation.
@@ -3086,7 +3128,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
             }
         };
     }
-    if (self.legacyMorph && parent) parent.userInteractionEnabled = NO;
+    if ((self.legacyMorph || self.chrome) && parent) parent.userInteractionEnabled = NO;
     [self.root.view addSubview:panel];
     [self.panels addObject:panel];
     panel.sourceContact = self.sourceTouch;
@@ -3243,21 +3285,31 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     if (self.chrome) {
         CGRect source = parent ? panel.submenuSource : [self currentAnchorFrame];
         if (CGRectIsEmpty(source) && parent) source = parent.frame;
-        BOOL valid = !CGRectIsEmpty(source);
+        BOOL valid = !CGRectIsEmpty(source) && !CGRectIsNull(source) && !CGRectIsInfinite(source);
         CGPoint corner = CGPointMake(!valid || CGRectGetMidX(source) >= panel.center.x ? 1 : -1,
                                      valid && CGRectGetMidY(source) > panel.center.y ? 1 : -1);
         if (parent) corner.x = parent.chromeCorner.x;
         panel.chromeCorner = corner;
+        panel.chromeAnimating = YES;
+        panel.userInteractionEnabled = NO;
         panel.transform = chromeMenuTransform(panel.bounds.size, corner);
     }
     [UIView animateWithDuration:parent ? kSubmenuTime : kOpenTime delay:0
-          usingSpringWithDamping:self.chrome ? 1 : 0.88 initialSpringVelocity:0
+          usingSpringWithDamping:0.88 initialSpringVelocity:0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
                      animations:^{
         panel.alpha = 1;
         panel.transform = CGAffineTransformIdentity;
         if (parent) parent.alpha = 0.55;
-    } completion:^(__unused BOOL finished) { [self refreshSourcePreview]; }];
+    } completion:^(__unused BOOL finished) {
+        if (self.chrome) {
+            panel.chromeAnimating = NO;
+            if (self.closing || self.popping || panel != self.panels.lastObject || !panel.window) return;
+            panel.userInteractionEnabled = YES;
+            [panel settleElasticInteraction];
+        }
+        [self refreshSourcePreview];
+    }];
 }
 - (CGRect)currentAnchorFrame {
     UIView *visual = self.anchorVisual.window
@@ -3503,7 +3555,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         return;
     }
     if (self.morphHosted) {
-        CGFloat lens = dropdownHostedLens(t);
+        CGFloat lens = self.legacyMorph ? dropdownHostedLens(t) : 0;
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         panel.morphLensAmount = lens;
         panel.frame = morphRect(self.morphFrom,self.morphTo,morphSmooth(t));
@@ -3521,7 +3573,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
             incoming.alpha = morphSmooth((t-0.16)/0.74);
         }
         NSInteger blur = (NSInteger)lround(7*lens);
-        if (panel.morphContentBlurStep != blur) {
+        if (self.legacyMorph && panel.morphContentBlurStep != blur) {
             panel.morphContentBlurStep = blur;
             dropdownContentBlur(old.layer,blur);
             if (!self.hostedOriginalFilters.count) dropdownContentBlur(incoming.layer,blur);
@@ -3626,9 +3678,11 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         if (self.anchorHiddenByMorph) self.anchorVisual.layer.opacity = 0;
         self.anchorHandoffPanel = nil;
     }
-    [panel restorePlayerContentMesh];
-    [panel applyPlayerContentLens:0 release:1];
-    panel.scroll.layer.filters = nil;
+    if (!self.chrome) {
+        [panel restorePlayerContentMesh];
+        [panel applyPlayerContentLens:0 release:1];
+        panel.scroll.layer.filters = nil;
+    }
     panel.alpha = 1;
     panel.scroll.alpha = 1;
     if (self.morphFromParent && self.legacyMorph) {
@@ -3718,7 +3772,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     self.hostedOriginalFilters = nil; self.morphHosted = NO; self.hostedTransitioning = NO; self.hostedReturning = NO;
 }
 - (BOOL)transitionToContent:(UIViewController *)controller preferredSize:(CGSize)size expanding:(BOOL)expanding {
-    if (!self.legacyMorph || self.closing || self.embedded || !self.window || !controller || self.panels.count != 1) return NO;
+    if (!self.usesHostedMorph || self.closing || self.embedded || !self.window || !controller || self.panels.count != 1) return NO;
     [self finishPlayerMorph];
     SGRDropdownPanel *panel = self.panels.firstObject;
     [panel resetElastic]; [panel.resolution cancel];
@@ -3750,7 +3804,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     self.hostedIncoming = content;
     self.hostedOriginalFilters = content.layer.filters;
     self.hostedMeshIndex = -1;
-    if (!SGRReduceTransparency() && [content.layer respondsToSelector:NSSelectorFromString(@"setMeshTransform:")]) {
+    if (self.legacyMorph && !SGRReduceTransparency() && [content.layer respondsToSelector:NSSelectorFromString(@"setMeshTransform:")]) {
         @try {
             self.hostedOriginalMesh = [content.layer valueForKey:@"meshTransform"];
             self.hostedMeshProbed = YES;
@@ -3765,7 +3819,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     }
     self.morphPanel = panel; self.morphFrom = from; self.morphTo = target;
     self.morphHosted = YES; self.morphFromParent = NO;
-    panel.hostedMorphOptics = YES;
+    panel.hostedMorphOptics = self.legacyMorph;
     self.morphDuration = 0.26; self.morphElapsed = 0; self.morphLastFrame = 0;
     UIView *glass = objc_getAssociatedObject(panel,&kOwnedGlassKey);
     if ([glass isKindOfClass:SGLegacyGlassView.class]) {
@@ -3800,7 +3854,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     return CGRectMake(CGRectGetMinX(self.origin),y,kWidth,panel.actualHeight);
 }
 - (BOOL)transitionToLiveRows:(UIMenu *(^)(void))builder notification:(NSNotificationName)name object:(id)object {
-    if (!self.legacyMorph || self.closing || self.embedded || self.liveRowsBuilder || !self.window || !self.panels.count ||
+    if (!self.usesHostedMorph || self.closing || self.embedded || self.liveRowsBuilder || !self.window || !self.panels.count ||
         (self.panels.count > 1 && !self.waitingForOwnedRows) || !builder) return NO;
     UIMenu *menu = builder();
     if (!menu) return NO;
@@ -3949,7 +4003,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
     } completion:nil];
 }
 - (void)update:(UIMenu *)menu {
-    if (!menu || !self.window || self.closing || self.popping || self.waitingForOwnedRows || self.liveRowsBuilder || (self.legacyMorph && self.embedded)) return;
+    if (!menu || !self.window || self.closing || self.popping || self.waitingForOwnedRows || self.liveRowsBuilder || (self.usesHostedMorph && self.embedded)) return;
     if (self.morphLink) { self.morphPendingRoot = menu; return; }
     for (SGRDropdownPanel *panel in self.panels) if ([panel elasticInteractionActive]) { self.morphPendingRoot=menu; return; }
     for (SGRDropdownPanel *panel in self.panels) [panel resetElastic];
@@ -4033,6 +4087,7 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
         if ([self beginCollapse:front to:[self currentAnchorFrame] popping:NO selection:element]) return;
     }
     [self finishPlayerMorph];
+    if (self.chrome) for (SGRDropdownPanel *panel in self.panels) [self freezeChromePose:panel];
     [UIView animateWithDuration:kDismissTime delay:0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn
                      animations:^{
@@ -4090,7 +4145,7 @@ void SGRDropdownBeginSourceTouch(UIView *anchor, UITouch *touch) {
 }
 void SGRDropdownWillDispatchEvent(UIEvent *event) {
     sg_dropdownOpeningTouch = nil;
-    if (event.type != UIEventTypeTouches || !SGUseLegacyGlass()) return;
+    if (event.type != UIEventTypeTouches || !SGBelowiOS26() || !SGRedesignedUI()) return;
     NSSet<UITouch *> *touches = event.allTouches;
     // Do not turn a second finger into a command on behalf of the first.
     if (touches.count != 1) {
@@ -4143,7 +4198,7 @@ BOOL SGRDropdownPresentLiveRows(UIView *anchor, UIMenu *(^builder)(void), NSNoti
 }
 BOOL SGRDropdownHoldForRows(UIView *anchor) {
     SGRDropdownPresentation *live = sg_currentDropdown;
-    if (!anchor.window || live.anchor != anchor || !live.legacyMorph || live.closing || live.popping ||
+    if (!anchor.window || live.anchor != anchor || !live.usesHostedMorph || live.closing || live.popping ||
         !live.panels.count || live.liveRowsBuilder || live.embedded || live.waitingForOwnedRows) return NO;
     [live finishPlayerMorph];
     live.waitingForOwnedRows = YES;
