@@ -47,11 +47,11 @@ static const CGFloat kNavPlatterHeightIconOnly = 62;
 static const CGFloat kNavIconOnlyImageShift = 4; // adaptive (>4 tabs) fallback only
 static const CGFloat kNavItemSpacing = 0;  // another 2pt closer, without resizing the icons
 static const CGFloat kNavCircleSide = 48;   // fallback size for an apart circle outside compact mode
-static const CGFloat kNavCompactCircleSide = 62; // native compact platter: 54pt rest / 70pt pressed
+static const CGFloat kNavCompactCircleSide = 48; // actual native compact platter, not its 62pt outer container
 static const CGFloat kNavItemWidth = 90;    // fixed, so the capsule hugs its items instead of stretching them
 static const CGFloat kSelPillInset = 4;     // a slightly taller bubble with more tab title headroom
-static const CGFloat kLensOverhang = 4;     // the held bubble stands a little taller above and below the capsule
-static const CGFloat kBarPressScale = 1.057; // uniformly enlarge the platter, glyphs, accent and raised lens
+// The held runtime dump has exactly the same 290 x 62 platter as at rest.
+// No host-wide transform: the selected lens owns its own lift.
 static __weak UIView *sg_stockBar;
 // See "compact". The circles' frames in the host's coordinates, the trailing one empty when no tab is set apart.
 static BOOL sg_minimized;
@@ -243,7 +243,7 @@ static void applyCreatePose(UIView *disc, UIView *glyph, BOOL open) {
 // The last requested state, not a presentation-layer alpha, is authoritative.
 // Every transition gets a generation; an interrupted close cannot restore a
 // rotated glyph after a newer open has started (or vice versa).
-static void turnCreate(UIView *disc, UIView *glyph, BOOL open) {
+static void turnCreate(UIView *disc, UIView *glyph, BOOL open, void (^layoutPose)(void)) {
     NSNumber *target = objc_getAssociatedObject(disc, &kCreateTargetKey);
     if (target && target.boolValue == open) return;
     NSUInteger generation = [objc_getAssociatedObject(disc, &kCreateGenerationKey) unsignedIntegerValue] + 1;
@@ -255,12 +255,13 @@ static void turnCreate(UIView *disc, UIView *glyph, BOOL open) {
     UIImage *image = [glyph isKindOfClass:UIImageView.class] ? ((UIImageView *)glyph).image : nil;
     disc.layer.mask = tinted ? discHole(image, disc.bounds.size.width) : nil;
     if (!target && !open) {
-        [UIView performWithoutAnimation:^{ applyCreatePose(disc, glyph, NO); }];
+        [UIView performWithoutAnimation:^{ applyCreatePose(disc, glyph, NO); if (layoutPose) layoutPose(); }];
         return;
     }
     [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0
         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
         applyCreatePose(disc, glyph, open);
+        if (layoutPose) layoutPose();
     } completion:^(__unused BOOL finished) {
         NSNumber *current = objc_getAssociatedObject(disc, &kCreateGenerationKey);
         if (current.unsignedIntegerValue != generation) return;
@@ -409,11 +410,8 @@ static char kNavDimKey, kCircleDimKey;
     CGRect bounds = self.bounds;
     // A true circle: the circular corner curve, not the continuous one the capsule's ends and the now playing
     // card have, which on a square draws a squircle.
-    // Native compact platter is 62pt, its quiet glass inset 4pt: 54pt.
-    // Compact: 62pt slot with 54pt glass, aligned with the mini-player.
-    // Expanded Split Tabs: 58pt glass, closer to the 62pt full tab platter.
-    CGRect quiet = CGRectInset(bounds, _compactSizing ? 4 : 2,
-                              _compactSizing ? 4 : 2);
+    // The compact platter is 48pt; expanded Search has its own 62pt circle.
+    CGRect quiet = bounds; // 48pt compact, 62pt expanded Search
     if (!CGRectEqualToRect(_pane.frame, quiet)) _pane.frame = quiet;
     CGFloat quietRadius = quiet.size.height / 2;
     SGShapeGlass(_pane, quietRadius, YES);
@@ -434,7 +432,7 @@ static char kNavDimKey, kCircleDimKey;
         SGLegacyGlassSetSpecularHidden(self.layer, !_shown);
     }
     if (_heldEdge) {
-        CGRect expanded = CGRectInset(quiet, -8, -8); // 70pt raised circle from 54pt rest
+        CGRect expanded = CGRectInset(quiet, -SGRLegacyLensLiftOutset, -SGRLegacyLensLiftOutset);
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         CGRect raisedBounds = (CGRect){CGPointZero, expanded.size};
@@ -539,7 +537,8 @@ static char kNavDimKey, kCircleDimKey;
 // Geometry is the same shared pose function as the full lens. The circle has
 // its own touch target, but uses the SAME legacy lift/release spring constants.
 - (CGAffineTransform)compactPoseForHeld:(BOOL)held {
-    CGFloat restScale = _compactSizing ? 54.0 / 70.0 : 58.0 / 74.0;
+    CGFloat side = MAX(1, MIN(self.bounds.size.width, self.bounds.size.height));
+    CGFloat restScale = side / (side + 2 * SGRLegacyLensLiftOutset);
     if (!held || SGRReduceMotion())
         return SGRLegacyGlassPoseTransform(0, restScale, restScale);
     // Keep the small folded/compact controls on their existing horizontal pose.
@@ -689,7 +688,7 @@ static char kNavDimKey, kCircleDimKey;
     }
     [self setNeedsLayout];
     [self layoutIfNeeded];
-    turnCreate(_disc, _glyph, open);
+    turnCreate(_disc, _glyph, open, nil);
 }
 
 - (void)tapped {
@@ -975,7 +974,7 @@ static void paintGlyphs(UITabBar *bar) {
         CGRect nativeFrame = native ? native.frame : overlay.frame;
         CGPoint nativeCenter = CGPointMake(CGRectGetMidX(nativeFrame), CGRectGetMidY(nativeFrame));
         if (native && !CGSizeEqualToSize(overlay.bounds.size, nativeFrame.size)) overlay.bounds = (CGRect){CGPointZero, nativeFrame.size};
-        if (native && !CGPointEqualToPoint(overlay.center, nativeCenter)) overlay.center = nativeCenter;
+        if (native && !createAnimating && !CGPointEqualToPoint(overlay.center, nativeCenter)) overlay.center = nativeCenter;
         if (overlay.image != want) overlay.image = want;
         // Color is applied by the clipped accent copy, not as a whole-item tint.
         UIColor *tint = UIColor.whiteColor;
@@ -992,7 +991,7 @@ static void paintGlyphs(UITabBar *bar) {
         if (rollingGlyph) {
             [UIView performWithoutAnimation:^{ overlay.alpha = 0; }];
             [overlay.layer removeAnimationForKey:@"opacity"];
-        } else if (fabs(overlay.alpha - glyphAlpha) > 0.01) overlay.alpha = glyphAlpha;
+        } else if (!createAnimating && fabs(overlay.alpha - glyphAlpha) > 0.01) overlay.alpha = glyphAlpha;
         // UIKit doesn't reliably refresh the name during an in-place selection change.
         for (UIView *v in button.subviews) {
             if (![v isKindOfClass:UILabel.class]) continue;
@@ -1178,6 +1177,7 @@ static void syncLensAccent(SGRLegacyTabBar *bar, UIView *host, SGRLegacyLens *le
 
 // Spotify's own Create item turns its plus onto a white disc while the menu is open (turnCreate). That runs on the
 // hidden stock view, so the glass bar does the same on its own Create button.
+static const CGFloat kNativeIconY = 8, kNativeTitleY = 35;
 static void setCreateOpen(SGRLegacyTabBar *bar, BOOL open) {
     // Create on the apart tab's own button: that button does it, and the capsule has no Create.
     if (bar.apartSource && isCreateSource(bar.apartSource) && (!bar.folded || sg_minimized)) {
@@ -1213,10 +1213,17 @@ static void setCreateOpen(SGRLegacyTabBar *bar, BOOL open) {
         disc.bounds = CGRectMake(0, 0, discSize, discSize);
         disc.layer.cornerRadius = discSize / 2;
     }
-    disc.center = overlay.center;
-    // Repeated layout passes may call this during the rotation. The requested
-    // state is checked in turnCreate; never restart a half-finished animation.
-    turnCreate(disc, overlay, open);
+    if (!objc_getAssociatedObject(disc, &kCreateTargetKey)) disc.center = overlay.center;
+    // Join the label and vertical movement to the existing rotation/scale
+    // spring. Repeated layouts no longer start a second layout animation.
+    turnCreate(disc, overlay, open, ^{
+        BOOL hidden = SGHidden(SGRKeyNavbarHideLabels) || open;
+        CGFloat y = hidden ? CGRectGetMidY(button.bounds) : kNativeIconY + 12;
+        overlay.center = CGPointMake(CGRectGetMidX(button.bounds), y);
+        disc.center = overlay.center;
+        for (UIView *sub in button.subviews)
+            if ([sub isKindOfClass:UILabel.class]) sub.alpha = hidden ? 0 : 1;
+    });
 }
 
 #pragma mark - the system bar
@@ -1244,28 +1251,18 @@ static void setBarPressed(SGRLegacyTabBar *bar, BOOL pressed) {
             [CATransaction commit];
         }
     }
-    CATransform3D target = pressed
-        ? CATransform3DMakeScale(kBarPressScale, 1.055, 1)
-        : CATransform3DIdentity;
-    if (CATransform3DEqualToTransform(host.layer.sublayerTransform, target)) return;
-    CALayer *shown = host.layer.presentationLayer;
-    CATransform3D from = shown ? shown.sublayerTransform : host.layer.sublayerTransform;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    host.layer.sublayerTransform = target;
-    [CATransaction commit];
-    CABasicAnimation *anim = [CABasicAnimation animationWithKeyPath:@"sublayerTransform"];
-    anim.fromValue = [NSValue valueWithCATransform3D:from];
-    anim.toValue = [NSValue valueWithCATransform3D:target];
-    anim.duration = pressed ? 0.31 : 0.48;
-    anim.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.18 :0.0 :0.22 :1.0];
-    [host.layer addAnimation:anim forKey:@"vitrine.legacyTabPress"];
+    [host.layer removeAnimationForKey:@"vitrine.legacyTabPress"];
+    if (!CATransform3DIsIdentity(host.layer.sublayerTransform)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        host.layer.sublayerTransform = CATransform3DIdentity;
+        [CATransaction commit];
+    }
 }
 
 // Measured iOS 26: four 100.333pt visual slots, overlapping by 16.444pt,
 // with centers 83.889pt apart. This is visual layout only; the existing
 // nearest-center drag recognizer remains authoritative for hit testing.
-static const CGFloat kNativeIconY = 8, kNativeTitleY = 35;
 static BOOL nativeTabLayout(UITabBar *bar) {
     return SGRTabNativeSlotWidth(bar.bounds.size.width, bar.items.count) > 0;
 }
@@ -1292,18 +1289,24 @@ static void alignTabContent(UITabBar *bar) {
             button.frame = frame;
             [button layoutIfNeeded];
         }
-        if (!native) continue;
+        SGRLegacyTabBar *legacy = (SGRLegacyTabBar *)bar;
+        BOOL create = i < legacy.sources.count && isCreateSource(legacy.sources[i]);
+        UIView *disc = create ? objc_getAssociatedObject(button, &kCreateDiscKey) : nil;
+        BOOL createOpen = create && [objc_getAssociatedObject(disc, &kCreateTargetKey) boolValue];
+        BOOL hideLabels = SGHidden(SGRKeyNavbarHideLabels) || createOpen;
         UIImageView *icon = objc_getAssociatedObject(button, &kGlyphOverlayKey);
-        if (icon && !icon.hidden) {
-            icon.bounds = CGRectMake(0, 0, 24, 24);
-            // With captions gone, the 24pt glyph is centred on the 62pt capsule.
-            icon.center = CGPointMake(slotWidth / 2,
-                                      SGHidden(SGRKeyNavbarHideLabels) ? kNavButtonHeight / 2 : kNativeIconY + 12);
+        if (icon && !icon.hidden && (native || create)) {
+            if (native) icon.bounds = CGRectMake(0, 0, 24, 24);
+            CGFloat y = hideLabels ? CGRectGetMidY(button.bounds) : kNativeIconY + 12;
+            CGPoint center = CGPointMake(CGRectGetMidX(button.bounds), y);
+            if (!CGPointEqualToPoint(icon.center, center)) icon.center = center;
+            if (disc && !CGPointEqualToPoint(disc.center, center)) disc.center = center;
         }
         for (UIView *sub in button.subviews) {
             if (![sub isKindOfClass:UILabel.class]) continue;
             UILabel *title = (UILabel *)sub;
-            if (title.bounds.size.height < 1) continue;
+            if (create && title.alpha != (hideLabels ? 0 : 1)) title.alpha = hideLabels ? 0 : 1;
+            if (!native || title.bounds.size.height < 1) continue;
             title.center = CGPointMake(slotWidth / 2, kNativeTitleY + title.bounds.size.height / 2);
         }
     }
@@ -1584,12 +1587,12 @@ static void alignTabContent(UITabBar *bar) {
             syncBar(stockBar);
         }
         self.gestureStartItem = nil;
-    } else if (g.state == UIGestureRecognizerStateCancelled) {
+    } else if (g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
         setBarPressed(self, NO);
         // A cancelled drag (e.g. an incoming modal) must not leave Create
         // selected when its menu was never opened.
         if (self.gestureStartItem && !self.awaitingCreateClose) self.selectedItem = self.gestureStartItem;
-        [[self lens] endTouch];
+        [[self lens] cancelTouch];
         if (stockBar) syncBar(stockBar);
         self.gestureStartItem = nil;
     }
@@ -1946,15 +1949,15 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     CGFloat side = compact ? MIN(kNavCompactCircleSide, platter.size.height)
                            : MIN(CGRectIsNull(card) ? kNavCircleSide : card.size.height, platter.size.height);
     CGFloat circleY = platter.origin.y + (platter.size.height - side) / 2;
-    CGFloat compactMargin = compact ? kNavGlassMargin + 5 : kNavGlassMargin;
+    CGFloat compactMargin = compact ? 21 : kNavGlassMargin;
     sg_leadFrame = CGRectMake(compactMargin, circleY, side, side);
     // The disappearing control is still the compact control, not the
     // expanded split-tab geometry. In particular its center must not jump
     // toward the screen edge before the capsule starts opening.
     CGFloat leadSide = MIN(kNavCompactCircleSide, platter.size.height);
-    CGRect compactLead = CGRectMake(kNavGlassMargin + 5,
+    CGRect compactLead = CGRectMake(21,
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
-    CGRect quietCircle = CGRectInset(compactLead, 4, 4);
+    CGRect quietCircle = compactLead;
     if (!trailSource) sg_trailFrame = CGRectZero;
     else if (compact) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else sg_trailFrame = apartFrame;
@@ -2071,8 +2074,8 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         NSUInteger generation = ++sg_rollGeneration;
         CGRect full = (CGRect){CGPointZero, platter.size};
         // The circle in the glass's own coordinates, with the glass slid to it.
-        // Finish at the actual quiet-glass diameter (54pt), not the 62pt
-        // interactive slot; otherwise it visibly shrinks at completion.
+        // Finish at the actual 48pt compact diameter, not the 62pt
+        // expanded slot; otherwise it visibly shrinks at completion.
         CGRect dot = CGRectOffset(quietCircle, -platter.origin.x - slide, -platter.origin.y);
         UIView *glassMask = rollMask(navGlass, &kGlassMaskKey), *tintMask = rollMask(navTint, &kTintMaskKey);
         __block SGRRollRadius *follower;
@@ -2176,11 +2179,11 @@ static void setMinimized(BOOL minimized, BOOL animated) {
     }
     // Minimizing is SGRMotionBar's spring with no overshoot. The full bar coming back has a little: the capsule
     // grows out of the circle and settles, the card goes back above it on the same spring.
-    if (minimized || SGRReduceMotion()) {
+    if (SGRReduceMotion()) {
         SGRAnimate(SGRMotionBar, apply, nil);
         return;
     }
-    [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0
+    [UIView animateWithDuration:minimized ? 0.40 : 0.30 delay:0 usingSpringWithDamping:minimized ? 1.0 : 0.8 initialSpringVelocity:0
         options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
         animations:apply completion:nil];
 }
@@ -2298,7 +2301,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     UIView *apartSource = trailingSource(allSources);
     // With few tabs the apart one is not set apart while the bar is expanded: it is the capsule's last tab, and
     // only the minimized bar gives it its round button (placeCompact).
-    BOOL fold = apartSource && allSources.count <= SGRLegacyFoldLimit;
+    BOOL fold = SGEnabled(SGRKeyNavbarGroupShortTabs) && apartSource && allSources.count <= SGRLegacyFoldLimit;
     NSMutableArray<UIView *> *capsuleSources = [allSources mutableCopy];
     if (apartSource && !fold) [capsuleSources removeObject:apartSource];
     NSArray<UIView *> *sources = capsuleSources;
@@ -2469,7 +2472,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     if (selPill.superview != host) [host insertSubview:selPill aboveSubview:navTint];
     NSUInteger selIndex = bar.selectedItem ? [bar.items indexOfObject:bar.selectedItem] : NSNotFound;
     CGFloat pillInset = kSelPillInset;
-    selPill.heldOutset = pillInset + kLensOverhang;
+    selPill.heldOutset = SGRLegacyLensLiftOutset;
     // The pill follows bar.selectedItem, not Spotify's labels, which repaint late. syncBar is its only writer.
     if (selIndex != NSNotFound && selIndex < sources.count) {
         CGFloat pillWidth = restPillWidth(bar);

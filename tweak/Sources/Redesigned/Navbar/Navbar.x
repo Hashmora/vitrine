@@ -245,10 +245,12 @@ void SGRComposeTabBar(UIView *tabBar) {
     // Tabs of Spotify's the list does not name — or named before Spotify had built them — keep
     // Spotify's own place, at the end, shown.
     for (NSString *ident in sg_stockOrder) {
+        if (!layoutRank[ident]) layoutRank[ident] = @(layoutRank.count);
         UIView *item = stockViews[ident];
         if (!item || [wanted containsObject:item] || [splitStock containsObject:ident]) continue;
         item.hidden = NO;
         [wanted addObject:item];
+        [itemRank setObject:layoutRank[ident] forKey:item];
     }
     // The split tabs, from their own list: the mod's own are separate from the bar's, Spotify's are shown.
     NSMutableSet<NSString *> *placedApart = [NSMutableSet set];
@@ -298,7 +300,7 @@ void SGRComposeTabBar(UIView *tabBar) {
     // The fallback bar folds a short bar's split tab into its one capsule (TabBarLegacy.x), and there it is a tab
     // like the rest: it stands where the tab list in the settings puts it, not at the end. A split tab the list
     // does not name (one of the mod's own picked only for the split) has no place there and stays last.
-    BOOL fold = apartCount && SGRLegacyTabBarOn() && order.count + trailing.count <= SGRLegacyFoldLimit;
+    BOOL fold = apartCount && SGRLegacyTabBarOn() && SGEnabled(SGRKeyNavbarGroupShortTabs) && order.count + trailing.count <= SGRLegacyFoldLimit;
     NSSet<UIView *> *apartSet = [NSSet setWithArray:trailing];
     if (fold) {
         for (UIView *item in trailing) {
