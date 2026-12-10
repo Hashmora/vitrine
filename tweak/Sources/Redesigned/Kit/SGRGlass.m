@@ -124,6 +124,13 @@ static UIView *glassInside(UIView *control, const void *key, CGSize size, BOOL c
     return shape;
 }
 
+UIView *SGRExistingGlassInside(UIView *control) {
+    for (UIView *view in control.subviews) {
+        if (!view.hidden && objc_getAssociatedObject(view, &kInsideModeKey)) return view;
+    }
+    return nil;
+}
+
 UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {
     return glassInside(control, key, CGSizeMake(side, side), YES, NO);
 }

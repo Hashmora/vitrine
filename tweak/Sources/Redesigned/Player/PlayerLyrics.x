@@ -424,6 +424,8 @@ BOOL SGRPlayerLyricsFadeView(UIView *view, BOOL fits) {
 }
 
 static void fadeControls(BOOL faded) {
+    UIView *header = sg_header.viewIfLoaded;
+    CGFloat oldHeaderAlpha = header.alpha;
     if (!sg_faded) sg_faded = [NSHashTable weakObjectsHashTable];
     if (faded) {
         for (UIView *view in fadingViews()) {
@@ -434,6 +436,7 @@ static void fadeControls(BOOL faded) {
         for (UIView *view in sg_faded) view.alpha = 1;
         [sg_faded removeAllObjects];
     }
+    if (fabs(header.alpha - oldHeaderAlpha) > 0.001) SGRHeaderHostRefreshForPage(header);
 }
 
 // Where the lines go on their own: the whole safe area, kLyricsBottom in at both ends, over everything that

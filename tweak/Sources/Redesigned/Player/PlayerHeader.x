@@ -114,12 +114,50 @@ static void glassInside(UIViewController *unit, NSArray<NSArray<NSString *> *> *
 static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
     static const void *keys[] = {&kCloseKey, &kMoreKey};
     glassInside(unit, @[@[@"now-playing-minimize-button", @"mobile-nowplaying-close-button"], @[@"Context menu"]], keys, watchMenu);
+    if (!SGBelowiOS26()) return;
+    UIView *row = unit.viewIfLoaded;
+    UIView *back = SGRFindByIdentifier(row, @"now-playing-minimize-button", &kCloseKey) ?: SGRFindByIdentifier(row, @"mobile-nowplaying-close-button", &kCloseKey);
+    UIView *more = SGRFindByIdentifier(row, @"Context menu", &kMoreKey);
+    SGRHeaderHostSetLocalControls(row, back, more ? @[more] : @[]);
 }
+
+// Keep the player's route active when its header unit is replaced (DJ/modes)
+// or fades out in lyrics-only mode.
+%hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostSetPlayerRoute(((UIViewController *)self).viewIfLoaded, YES);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostSetPlayerRoute(((UIViewController *)self).viewIfLoaded, YES);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    SGRHeaderHostRefreshPlayerRoute(((UIViewController *)self).viewIfLoaded);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    SGRHeaderHostSetPlayerRoute(((UIViewController *)self).viewIfLoaded, NO);
+    %orig;
+}
+%end
 
 %hook _TtC20NowPlaying_ModesImpl18HeaderElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
     glassHeader((UIViewController *)self, SGRPlayerMenuWatch);
+}
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostBeginLocalControls(((UIViewController *)self).viewIfLoaded);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    SGRHeaderHostRetireLocalControls(((UIViewController *)self).viewIfLoaded);
+    %orig;
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostEndLocalControls(((UIViewController *)self).viewIfLoaded);
 }
 %end
 
@@ -131,6 +169,18 @@ static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
     %orig;
     glassHeader((UIViewController *)self, SGRDJPlayerMenuWatch);
 }
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostBeginLocalControls(((UIViewController *)self).viewIfLoaded);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    SGRHeaderHostRetireLocalControls(((UIViewController *)self).viewIfLoaded);
+    %orig;
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostEndLocalControls(((UIViewController *)self).viewIfLoaded);
+}
 %end
 %end
 
@@ -139,5 +189,5 @@ static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
     %init;
     Class djHeader = SGRDJClass(@"DJMHeaderElementsUnitViewController");
     if (djHeader) { %init(SGRDJHeaderHooks, SGRDJHeaderUnit = djHeader); }
-    SGRequireClasses(@[@"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit"]);
+    SGRequireClasses(@[@"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit", @"_TtC19NowPlaying_ViewImpl24NowPlayingViewController"]);
 }

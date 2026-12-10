@@ -151,8 +151,8 @@ static NSMutableArray<UIView *> *controlsIn(UIView *header, NSArray<NSString *> 
 
 // Puts the controls at the header's trailing edge, the last of them flush against it and each keeping the width
 // it has, and answers where the leading edge of the first of them fell.
-static CGFloat placeTrailing(UIView *header, NSArray<UIView *> *controls) {
-    CGFloat right = header.bounds.size.width - kRowInset;
+static CGFloat placeTrailing(UIView *header, NSArray<UIView *> *controls, CGFloat inset) {
+    CGFloat right = header.bounds.size.width - inset;
     for (UIView *control in controls.reverseObjectEnumerator) {
         CGFloat width = control.bounds.size.width;
         // The center is where Auto Layout put the control, whatever transform is on it; its frame is not.
@@ -245,7 +245,8 @@ static const CGFloat kGroupPad = -2;
 
 static NSArray<UIView *> *placeRoot(UIView *header) {
     UIView *spotifyTitle = SGRFindByIdentifier(header, @"YourLibraryHeader.title", &kHeaderTitleKey);
-    SGRWatchLibraryCreateMenu(SGRFindByIdentifier(header, @"YourLibraryHeader.plus", &kPlusKey));
+    UIView *plus = SGRFindByIdentifier(header, @"YourLibraryHeader.plus", &kPlusKey);
+    SGRWatchLibraryCreateMenu(plus);
     vanish(spotifyTitle);
     static const void *keys[] = {&kRecentsKey, &kSearchKey, &kPlusKey};
     NSMutableArray<UIView *> *trailing = controlsIn(header, @[
@@ -257,11 +258,13 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
     if (face) [trailing addObject:face];
     if (!trailing.count) return trailing;
 
-    CGFloat leading = placeTrailing(header, trailing);
     UIView *host = trailing.firstObject.superview;
     BOOL shared = YES;
     for (UIView *control in trailing) shared = shared && control.superview == host;
     BOOL grouped = shared && trailing.count > 1;
+    // Keep the glass on the same trailing edge as the playlist's pinned controls.
+    CGFloat inset = SGUseLegacyGlass() && grouped ? SGRSideMargin + kGroupPad : kRowInset;
+    CGFloat leading = placeTrailing(header, trailing, inset);
     UIView *pane = SGRGlassGroupPill(host, grouped ? trailing : @[], &kGroupGlassKey, 44, kGroupPad);
     if (pane && SGUseLegacyGlass()) SGRUnclipUpTo(pane.superview, ^BOOL(UIView *v) { return v == header; });
     for (UIView *control in trailing) {
@@ -270,6 +273,7 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
         else if (SGBelowiOS26()) SGRGlassInside(control, &kRoundGlassKey, 44);
     }
 
+    SGRHeaderHostSetControls(header, nil, trailing, pane.superview);
     CGRect row = SGFrameIn(trailing.firstObject, header);
     layoutTitle(header, spotifyTitle, SGRSideMargin, leading, CGRectGetMidY(row));
     for (UIView *control in trailing) watchRow(control.superview, header, placeRoot);
@@ -289,7 +293,7 @@ static NSArray<UIView *> *placeFolder(UIView *header) {
     ], keys, NO);
     if (!placed.count && !back) return placed;
 
-    CGFloat trailingEdge = placed.count ? placeTrailing(header, placed) : header.bounds.size.width - kRowInset;
+    CGFloat trailingEdge = placed.count ? placeTrailing(header, placed, kRowInset) : header.bounds.size.width - kRowInset;
     if (SGBelowiOS26() && back.bounds.size.width >= 1) SGRGlassInside(back, &kRoundGlassKey, 44);
     UIView *more = SGRFindByIdentifier(header, @"YourLibraryFolderHeader.contextMenu", &kMenuKey);
     UIView *plus = SGRFindByIdentifier(header, @"YourLibraryFolderHeader.plus", &kFolderPlusKey);
@@ -307,6 +311,7 @@ static NSArray<UIView *> *placeFolder(UIView *header) {
         else if (SGBelowiOS26()) SGRGlassInside(control, &kRoundGlassKey, 44);
     }
 
+    SGRHeaderHostSetControls(header, back, placed, pane.superview);
     if (back) [placed insertObject:back atIndex:0];
     CGRect rowFrame = SGFrameIn(placed.firstObject, header);
     CGFloat leading = back ? CGRectGetMaxX(rowFrame) + SGRGrid : SGRSideMargin;

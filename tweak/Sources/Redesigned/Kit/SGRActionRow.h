@@ -65,6 +65,19 @@
 - (void)feedFrom:(UIView *)source;
 @end
 
+// Report a layout to the window-level header motion coordinator.
+void SGRHeaderHostRefreshForPage(UIView *page);
+// Register the existing controls and their glass after laying out a page header.
+void SGRHeaderHostSetControls(UIView *page, UIView *back, NSArray<UIView *> *trailing, UIView *group);
+// A modal player publishes its root separately from its optional header rows.
+void SGRHeaderHostRefreshPlayerRoute(UIView *page);
+void SGRHeaderHostSetPlayerRoute(UIView *page, BOOL active);
+void SGRHeaderHostSetLocalControls(UIView *page, UIView *back, NSArray<UIView *> *trailing);
+void SGRHeaderHostBeginLocalControls(UIView *page);
+void SGRHeaderHostRetireLocalControls(UIView *page);
+void SGRHeaderHostEndLocalControls(UIView *page);
+BOOL SGRPinnedHeaderTrailing(UIView *view);
+
 // The ⋯ every redesigned entity page pins to its top trailing corner, level with the back button: one
 // button, one size, one place on the playlist, the album and the artist. It is added to `page` -- the
 // page's own root view, outside anything that scrolls -- so it stays where it is however far the page is

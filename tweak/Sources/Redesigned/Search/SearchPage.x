@@ -171,6 +171,7 @@ static void followScroll(UIScrollView *list) {
     BOOL shown = alpha > 0.5;
     UIView *glass = sg_headerPane;
     if (camera) glass.superview.transform = up;
+    SGRHeaderHostRefreshForPage(row);
     if (glass && shown != sg_faceGlassShown) {
         sg_faceGlassShown = shown;
         [UIView animateWithDuration:0.15 animations:^{ SGRShowGlass(glass, shown); }];
@@ -246,6 +247,8 @@ static void layoutHeader(UIStackView *row) {
         sg_faceGlassShown = YES;
         SGRShowGlass(pane, YES);
     }
+    if (SGBelowiOS26()) SGRHeaderHostSetControls(row, nil,
+        grouped ? @[camera, face] : (face ? @[face] : @[]), grouped ? pane.superview : nil);
     CGFloat trailing = face ? CGRectGetMinX(face.frame) - SGRGrid : row.bounds.size.width;
     if (camera && codesEnabled && face) trailing = MIN(trailing, CGRectGetMinX(camera.frame) - SGRGrid);
     CGFloat height = ceil(font.lineHeight);

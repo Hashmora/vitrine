@@ -20,7 +20,7 @@ static const CGFloat kGlyphSide = 44, kCapsuleLead = 4, kCapsuleTrail = 20;
 // The mirrored glyph, the size Spotify draws one inside a 48pt round button.
 static const CGFloat kMirrorGlyph = 24;
 
-static char kCapsuleGlassKey, kMirrorGlassKey, kMirrorDimKey;
+static char kCapsuleGlassKey, kMirrorGlassKey, kMirrorDimKey, kPinnedTrailingKey;
 
 // The glyph Spotify's button draws: an image view of the button's own size that nothing hidden is in the
 // way of. `side` is the size to match, 0 for any image view that is showing.
@@ -552,7 +552,13 @@ static BOOL inSheet(UIView *page) {
 // it, over the screen below, until the page was gone and took it along.
 static const CGFloat kCornerGap = 8;
 
+BOOL SGRPinnedHeaderTrailing(UIView *view) {
+    return [view isKindOfClass:SGRMirrorButton.class] && [objc_getAssociatedObject(view, &kPinnedTrailingKey) boolValue];
+}
+
 static void placeInCorner(UIView *page, UIView *button, BOOL leading, NSUInteger slot) {
+    if (!leading && !objc_getAssociatedObject(button, &kPinnedTrailingKey))
+        objc_setAssociatedObject(button, &kPinnedTrailingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIWindow *window = page.window;
     UIView *space = window ?: page;
     CGFloat side = SGRGlassCircleSize;
@@ -600,6 +606,7 @@ SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *source) {
     if (button.hidden != (source == nil)) button.hidden = source == nil;
     placeInCorner(page, button, NO, 0);
     if (SGRPinnedMoreHook && source) SGRPinnedMoreHook(button);
+    SGRHeaderHostRefreshForPage(page);
     return button;
 }
 
@@ -616,6 +623,7 @@ SGRMirrorButton *SGRPinnedTrailing(UIView *page, const void *key, UIView *source
     if (source) [button feedFrom:source];
     if (button.hidden != (source == nil)) button.hidden = source == nil;
     placeInCorner(page, button, NO, slot);
+    SGRHeaderHostRefreshForPage(page);
     return button;
 }
 
@@ -638,6 +646,7 @@ static SGRMirrorButton *pinBack(UIView *page, UIView *source) {
     if (source) [button feedFrom:source];
     if (button.hidden != (source == nil)) button.hidden = source == nil;
     placeInCorner(page, button, YES, 0);
+    SGRHeaderHostRefreshForPage(page);
     return button;
 }
 
@@ -654,6 +663,7 @@ void SGRPlacePinnedBack(UIView *page) {
     if (!button) return;
     keepOnTop(page, button);
     placeInCorner(page, button, YES, 0);
+    SGRHeaderHostRefreshForPage(page);
 }
 
 SGRMirrorButton *SGRPinnedBackIn(UIView *page) {
