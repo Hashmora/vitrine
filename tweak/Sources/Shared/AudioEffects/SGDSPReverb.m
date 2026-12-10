@@ -21,6 +21,12 @@ static const Preset kPresets[SGDSPReverbPresetCount] = {
     {30, 0.030f, 0.150f, 6.50f, 3.00f, 400},
 };
 
+double SGDSPReverbTailSeconds(int preset) {
+    const Preset *p = &kPresets[preset < 0 ? 0 : preset >= SGDSPReverbPresetCount ? SGDSPReverbPresetCount - 1 : preset];
+    // RT60, reflection delay and a small allowance for the DSP FIFO/last hardware slice.
+    return fmax(p->decay, p->decayHigh) + p->maxDelay + 0.15;
+}
+
 struct SGDSPReverb {
     AudioUnit unit;
     Float64 sampleTime;
