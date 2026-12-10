@@ -30,6 +30,7 @@
 #import "Settings/SGMarquee.h"
 #import "NowPlayingBar.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/Navbar/TabBarGeometry.h"
 #import "Redesigned/Pages/Pages.h"
 #import "Redesigned/Player/Player.h"
 
@@ -48,7 +49,7 @@ static __weak UIView *sg_cardArtwork;
 static __weak UIView *sg_progress;
 static __weak UIViewController *sg_container;
 // The container's view while it stands in the minimized tab bar's row, below the page that holds it.
-static __weak UIView *sg_inline;
+static __weak UIView *sg_inline, *sg_searchShift;
 
 UIView *SGRNowPlayingBarGlassPane(void) {
     return sg_cardGlass.window ? sg_cardGlass : nil;
@@ -509,10 +510,18 @@ static void placeInline(UIViewController *container) {
     if (!edgesTo(bar, slot, origin)) {
         if (sg_inline) tuckExtras(bar, NO);
         sg_inline = nil;
-        if (!CGAffineTransformIsIdentity(view.transform)) view.transform = CGAffineTransformIdentity;
-        // Above the bar the card takes the glass row's edges (SGRTabBarGlassRow).
+        // Search has a compact lower row; anchor the card to its actual top,
+        // not Spotify's reserved expanded-bar room. Keep its controls intact.
         CGRect row = bar && bar.superview == view ? SGRTabBarGlassRow(view.superview) : CGRectNull;
-        if (!edgesTo(bar, row, origin)) restoreEdges(bar);
+        BOOL search = SGRTabBarSearchMode() && !CGRectIsNull(row) && !CGRectIsNull(track);
+        // Only the lower search row is compact. Keep the player at its
+        // regular height and width above it, including its 8pt clearance.
+        CGFloat dy = search ? SGRTabSearchPlayerShift(CGRectGetMinY(row), SGRLegacySearchGap, track.size.height, origin.y, CGRectGetMidY(track)) : 0;
+        CGAffineTransform move = CGAffineTransformMakeTranslation(0, dy);
+        if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
+        sg_searchShift = search ? view : nil;
+        CGRect playerRow = search && SGRLegacyTabBarOn() ? SGRLegacyTabBarExpandedGlassRow(view.superview) : row;
+        if (!edgesTo(bar, playerRow, origin)) restoreEdges(bar);
         if (bar) placeTexts(bar);
         return;
     }
@@ -520,6 +529,7 @@ static void placeInline(UIViewController *container) {
     if (!CGAffineTransformEqualToTransform(view.transform, move)) view.transform = move;
     tuckExtras(bar, YES);
     sg_inline = view;
+    sg_searchShift = nil;
     placeTexts(bar);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -547,7 +557,7 @@ void SGRNowPlayingBarFollowTabBar(void) {
 }
 
 CGFloat SGRNowPlayingBarInlineShift(void) {
-    UIView *view = sg_inline;
+    UIView *view = sg_inline ?: sg_searchShift;
     return view ? view.transform.ty : 0;
 }
 
@@ -778,7 +788,7 @@ void SGRNowPlayingBarRestoreLegacyCard(void) {
 // bar's old place and took every touch there (#70), so a touch on nothing of the moved bar's goes through.
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = %orig;
-    UIView *moved = sg_inline;
+    UIView *moved = sg_inline ?: sg_searchShift;
     if (![moved isDescendantOfView:(UIView *)self] || (hit && [hit isDescendantOfView:moved])) return hit;
     UIView *inside = [moved hitTest:[(UIView *)self convertPoint:point toView:moved] withEvent:event];
     return inside && inside != moved ? inside : nil;
