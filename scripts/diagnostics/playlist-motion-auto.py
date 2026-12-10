@@ -74,6 +74,18 @@ def main():
             if v: return v
             time.sleep(.15)
         raise RuntimeError(f'{identifier} not visible after {seconds}s')
+    def shared_host_identity():
+        hosts = [v for v in req('find', id=HOST).get('views', []) if v.get('shown')]
+        if len(hosts) != 1:
+            raise RuntimeError(f'Expected exactly one visible window toolbar: {hosts}')
+        desc = req('get', id=HOST, index=hosts[0]['index'], path='description')
+        address = re.search(r'0x[0-9a-fA-F]+', str(desc.get('value')))
+        if not address:
+            raise RuntimeError(f'Cannot identify shared window host: {desc}')
+        return address.group(0)
+    def shared_header_residue():
+        return {identifier: [v for v in req('find', id=identifier).get('views', []) if v.get('shown')]
+                for identifier in ('Vitrine.SharedNavigationOutgoing', 'Vitrine.SharedNavigationTransitionLens')}
     def wait_gone(identifier, seconds=5):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
@@ -549,15 +561,13 @@ def main():
                 if not address: raise RuntimeError(f'Cannot identify shared pane: {desc}')
                 slots = req('find', **{'class':'SGRHeaderHostSlot'}).get('views', [])
                 slots = [v for v in slots if v.get('shown') and v.get('enabled')]
-                return {'pane':pane['frame'], 'identity':address.group(0), 'slots':slots}
+                return {'pane':pane['frame'], 'identity':address.group(0), 'host':shared_host_identity(), 'slots':slots}
             def sample_motion(name):
                 # Record the compositor without /find traversals on the app's
                 # main thread. The old 30 Hz polling could itself cause hitches.
                 time.sleep(.85)
                 after = header_state()
-                residue = {}
-                for identifier in ('Vitrine.SharedNavigationOutgoing', 'Vitrine.SharedNavigationTransitionLens'):
-                    residue[identifier] = [v for v in req('find', id=identifier).get('views', []) if v.get('shown')]
+                residue = shared_header_residue()
                 save(root/(name+'-frames.json'), {'mode':'video-only', 'after':after, 'residue':residue})
                 if any(residue.values()):
                     raise RuntimeError(f'Stale toolbar transition views after {name}: {residue}')
@@ -583,7 +593,7 @@ def main():
                 wait_id(LIST, 15)
             transition('shared_header_library_push', open_library_playlist)
             playlist_header = header_state()
-            if playlist_header['identity'] != initial_header['identity']:
+            if playlist_header['identity'] != initial_header['identity'] or playlist_header['host'] != initial_header['host']:
                 raise RuntimeError('Push replaced the shared glass')
             library_only = {'YourLibraryHeader.search', 'YourLibraryHeader.plus'}
             stale = [v for v in playlist_header['slots'] if v.get('id') in library_only]
@@ -598,7 +608,7 @@ def main():
             transition('shared_header_library_pop', pop_to_library)
             restored = header_state()
             save(root/'shared-header-roundtrip.json', {'initial':initial_header,'playlist':playlist_header,'restored':restored})
-            if restored['identity'] != initial_header['identity'] or len(restored['slots']) != len(initial_header['slots']):
+            if restored['identity'] != initial_header['identity'] or restored['host'] != initial_header['host'] or len(restored['slots']) != len(initial_header['slots']):
                 raise RuntimeError('Back failed to restore the Library toolbar')
             if any(abs(x-y)>3 for x,y in zip(initial_header['pane'],restored['pane'])):
                 raise RuntimeError('Back did not restore Library geometry')
@@ -606,6 +616,10 @@ def main():
             if abs(a_right-b_right)>3: raise RuntimeError(f'Trailing anchor moved: {a_right} -> {b_right}')
         if a.section == 'shared-header-coverage':
             results = {}
+            route_log_start = req('state').get('logSeq', 0)
+            window_hosts = set()
+            library_only = {'YourLibraryHeader.search', 'YourLibraryHeader.plus'}
+            player_only = {'now-playing-minimize-button', 'mobile-nowplaying-close-button'}
             def hosted_slot(identifiers, seconds=8):
                 end = time.monotonic()+seconds
                 while time.monotonic()<end:
@@ -618,7 +632,26 @@ def main():
             def record(name, run, check):
                 transition(name, run)
                 try:
-                    results[name] = {'status':'passed', 'slot':check()}
+                    slot = check()
+                    time.sleep(.45)
+                    host = shared_host_identity()
+                    window_hosts.add(host)
+                    slots = [v for v in req('find', **{'class':'SGRHeaderHostSlot'}).get('views', [])
+                             if v.get('shown') and v.get('enabled')]
+                    visible_ids = {v.get('id') for v in slots}
+                    forbidden = set()
+                    if name in ('header_home', 'header_search', 'header_folder', 'header_player'):
+                        forbidden |= library_only
+                    if name != 'header_player':
+                        forbidden |= player_only
+                    if visible_ids & forbidden:
+                        raise RuntimeError(f'Stale actions on {name}: {visible_ids & forbidden}')
+                    if len(window_hosts) != 1:
+                        raise RuntimeError(f'Toolbar recreated across routes: {window_hosts}')
+                    residue = shared_header_residue()
+                    if any(residue.values()):
+                        raise RuntimeError(f'Stale transition layers on {name}: {residue}')
+                    results[name] = {'status':'passed', 'slot':slot, 'host':host, 'slots':slots}
                 except RuntimeError as err:
                     results[name] = {'status':'failed','error':str(err)}
                 save(root/'shared-header-coverage.json', results)
@@ -649,6 +682,7 @@ def main():
                 record('header_player_back', lambda:action('player.close'),
                        lambda:hosted_slot(('YourLibraryHeader.search',)))
             save(root/'shared-header-coverage.json', results)
+            save(root/'shared-header-route-log.json', req('log', since=route_log_start))
             if any(v['status']=='failed' for v in results.values()):
                 raise RuntimeError('One or more toolbar coverage checks failed; see shared-header-coverage.json')
         if a.section == 'sort-more':
