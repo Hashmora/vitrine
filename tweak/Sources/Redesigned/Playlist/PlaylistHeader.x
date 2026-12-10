@@ -29,6 +29,7 @@
 // fire Spotify's own concealed controls, so every action, state and language stays Spotify's.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRSearchDock.h"
 #import "Playlist.h"
 #import <objc/message.h>
 
@@ -38,6 +39,9 @@ static const CGFloat kDissolve = 0.46, kTopScrim = 140, kTopScrimAlpha = 0.28;
 // A header whose cover square is smaller than this is one mid collapse or mid load, not one to measure
 // the hero from; and an artwork view narrower than this is a placeholder glyph rather than the cover.
 static const CGFloat kMinHero = 120, kMinCover = 80;
+// Give the native header rubber band a head start; the search is a separate gesture phase.
+static const CGFloat kFindPullLeadIn = 50, kFindPullDistance = 42;
+static char kFindPullKey;
 
 static char kCoverKey, kMetaKey, kPlayKey, kLayoutKey, kToolbarKey, kScrimKey, kBarScrimKey;
 static char kShuffleKey, kAddKey, kInfoKey, kBlockHeightKey, kBlockWatchedKey;
@@ -226,8 +230,8 @@ static void applyHero(UIView *layout, UIView *cover, UIView *plane, UIView *bloc
     if (height < kMinHero) return;
     // On past the block's top by `reach`, so the title sits on the bottom of the dissolve the way the Music app
     // sets it on the picture. `reach` comes from the block at rest (applyHeader).
+    // Keep main's artwork expansion even during the independent find preview.
     CGFloat bottom = MAX(kMinHero, round(height + reach)) + stretch;
-    // Flexible height as well, for a plane resized after this pass in the same frame.
     hero.autoresizingMask = UIViewAutoresizingFlexibleHeight;
     CGRect frame = CGRectMake(0, 0, plane.bounds.size.width, bottom);
     if (!CGRectEqualToRect(hero.frame, frame)) hero.frame = frame;
@@ -434,8 +438,394 @@ static SGRHeaderInfo *applyInfo(UIView *block, UIView *headerRoot, UIViewControl
 
 #pragma mark - the header's pass
 
-// Find on this page and Sort sit above the cover, shown as the page is pulled down. They stay Spotify's own
-// controls, so the tap opens Spotify's find page; only the grey box becomes glass.
+// A playlist's artwork and track list are siblings. Track the pull on their page,
+// but leave Spotify's scrolling and native search action in charge.
+static char kPullGlassKey, kPullDimKey, kPullPreviewKey;
+
+// A committed preview stays in the same window until the real playlist
+// search dock consumes it. If Spotify doesn't present the page, remove it.
+static void stagePullPreview(UIView *preview) {
+    UIWindow *window = preview.window;
+    if (!window) return;
+    UIView *old = objc_getAssociatedObject(window, &kPullPreviewKey);
+    if (old != preview) [old removeFromSuperview];
+    objc_setAssociatedObject(window, &kPullPreviewKey, preview, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIWindow *weakWindow = window;
+    __weak UIView *weakPreview = preview;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIWindow *live = weakWindow;
+        UIView *pending = weakPreview;
+        if (pending && objc_getAssociatedObject(live, &kPullPreviewKey) == pending) {
+            objc_setAssociatedObject(live, &kPullPreviewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [pending removeFromSuperview];
+        }
+    });
+}
+
+UIView *SGRPlaylistPendingPullPreview(UIWindow *window) {
+    return window ? objc_getAssociatedObject(window, &kPullPreviewKey) : nil;
+}
+
+void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview) {
+    if (window && preview && SGRPlaylistPendingPullPreview(window) == preview)
+        objc_setAssociatedObject(window, &kPullPreviewKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The backdrop lives in window coordinates, independently of the capsule.
+// A pending preview owns it until the dock takes over or the pull cancels.
+@interface SGRPlaylistPullPreview : UIView
+@property(nonatomic, strong) UIVisualEffectView *backdrop;
+@property(nonatomic, strong) UIViewPropertyAnimator *backdropAnimator;
+@property(nonatomic) CGFloat blurStrength;
+@property(nonatomic) BOOL holdsBackdrop;
+- (void)prepareBackdrop;
+@end
+@implementation SGRPlaylistPullPreview
+- (void)prepareBackdrop {
+    UIVisualEffectView *blur = self.backdrop;
+    if (!blur) return;
+    // Animate the effect itself; changing a visual effect view's alpha
+    // is not a reliable way of controlling backdrop blur on UIKit.
+    self.backdropAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:1 curve:UIViewAnimationCurveLinear animations:^{
+        blur.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
+    }];
+    self.backdropAnimator.pausesOnCompletion = YES;
+    [self.backdropAnimator startAnimation];
+    [self.backdropAnimator pauseAnimation];
+    self.backdropAnimator.fractionComplete = 0;
+}
+- (void)setBlurStrength:(CGFloat)strength {
+    _blurStrength = strength;
+    self.backdropAnimator.fractionComplete = strength;
+}
+- (void)setAlpha:(CGFloat)alpha {
+    [super setAlpha:alpha];
+    // The preview and its independent blur leave together on cancellation
+    // or when the real dock consumes this preview.
+    UIViewPropertyAnimator *animator = self.backdropAnimator;
+    if (!self.holdsBackdrop && alpha <= 0.001 && animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
+        animator.reversed = YES;
+        [animator continueAnimationWithTimingParameters:nil durationFactor:0.23];
+    }
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) {
+        if (self.backdropAnimator.state == UIViewAnimatingStateActive) [self.backdropAnimator stopAnimation:YES];
+        self.backdropAnimator = nil;
+        [self.backdrop removeFromSuperview];
+        self.backdrop = nil;
+    }
+}
+@end
+
+// Once the native controller is taking over, fading the preview capsule
+// must not uncover the old playlist. The search list releases the blur.
+void SGRPlaylistHoldPullBackdrop(UIView *view, BOOL hold) {
+    if ([view isKindOfClass:SGRPlaylistPullPreview.class])
+        ((SGRPlaylistPullPreview *)view).holdsBackdrop = hold;
+}
+void SGRPlaylistReleasePullBackdrop(UIView *view, BOOL animated) {
+    if (![view isKindOfClass:SGRPlaylistPullPreview.class]) { [view removeFromSuperview]; return; }
+    SGRPlaylistPullPreview *preview = (SGRPlaylistPullPreview *)view;
+    if (!preview.window || !animated || SGRReduceMotion()) { [preview removeFromSuperview]; return; }
+    preview.holdsBackdrop = NO;
+    UIViewPropertyAnimator *animator = preview.backdropAnimator;
+    if (animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
+        animator.reversed = YES;
+        [animator continueAnimationWithTimingParameters:nil durationFactor:0.12];
+    }
+    // The effect animator pauses at its endpoints. Always remove the
+    // temporary views, including on an interrupted navigation transition.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.16*NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [preview removeFromSuperview];
+    });
+}
+
+// The _contentViewContainer height collapses with every scroll. Its local
+// origin (the reserved chrome), unlike its height, is invariant. The outer
+// PL.Header retains the full header height. Recover the native resting
+// position without ever using the current collapsed/stretched content height.
+CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
+    static char kPullHeaderKey, kPullContentKey;
+    if (!list) return NAN;
+    UIView *page = SGRPlaylistPageOf(list);
+    if (!page) return NAN;
+    UIView *header = SGRFindByIdentifier(page, @"PL.Header", &kPullHeaderKey);
+    UIView *content = SGRFindByIdentifier(header, @"_contentViewContainer", &kPullContentKey);
+    if (!header || !content || ![content.superview.accessibilityIdentifier isEqualToString:@"_headerContentContainer"])
+        return NAN;
+    CGFloat full = CGRectGetHeight(header.bounds);
+    CGFloat reserved = CGRectGetMinY(content.frame);
+    CGFloat inset = list.adjustedContentInset.top;
+    if (!isfinite(full) || !isfinite(reserved) || full <= reserved || reserved < 0 ||
+        fabs(full - inset) > 2 || reserved > 200) return NAN;
+    return reserved - full;
+}
+
+@interface SGRPlaylistFindPull : NSObject
+@property(nonatomic, weak) UITextField *field;
+@property(nonatomic, weak) UIScrollView *list;
+@property(nonatomic, weak) UIView *accessory;
+@property(nonatomic, strong) SGRPlaylistPullPreview *preview;
+@property(nonatomic, strong) UIImageView *icon;
+@property(nonatomic, strong) UILabel *label;
+@property(nonatomic) CGFloat progress, startTranslation, restOffsetY;
+@property(nonatomic) BOOL armed, expanded, released, gestureCommitted, revealFinished;
+@property(nonatomic) NSUInteger revealGeneration;
+- (void)panChanged:(UIPanGestureRecognizer *)pan;
+- (CGFloat)restingOffsetForList:(UIScrollView *)list;
+- (void)restorePullRest;
+- (void)commitReveal;
+@end
+
+@implementation SGRPlaylistFindPull
+- (CGFloat)restingOffsetForList:(UIScrollView *)list {
+    return SGRPlaylistRestingOffset(list);
+}
+
+- (BOOL)canArm:(UIPanGestureRecognizer *)pan {
+    UIScrollView *list = self.list;
+    CGPoint velocity = [pan velocityInView:list];
+    CGPoint translation = [pan translationInView:list.window ?: list];
+    CGFloat rest = [self restingOffsetForList:list];
+    BOOL downward = velocity.y > fabs(velocity.x) || translation.y > fabs(translation.x);
+    return isfinite(rest) && list.window && self.field.window == list.window && !self.field.isFirstResponder &&
+           list.scrollEnabled && downward && list.contentOffset.y <= rest + 2;
+}
+
+// Do not write the list offset while tracking, decelerating, or cancelling.
+// Spotify owns the artwork stretch and its rubber-band return. Only a
+// committed search restores the starting geometry behind the preview blur.
+- (void)restorePullRest {
+    UIScrollView *list = self.list;
+    if (!list.window || !isfinite(self.restOffsetY) || list.contentOffset.y >= self.restOffsetY - 0.1) return;
+    CGPoint offset = list.contentOffset;
+    offset.y = self.restOffsetY;
+    [list setContentOffset:offset animated:NO];
+}
+
+- (void)removePreviewAnimated:(BOOL)animated committed:(BOOL)committed {
+    UIView *preview = self.preview;
+    self.preview = nil;
+    self.icon = nil;
+    self.label = nil;
+    self.progress = 0;
+    self.expanded = NO;
+    self.released = NO;
+    self.revealFinished = NO;
+    self.revealGeneration++;
+    if (!preview) return;
+    if (!animated || SGRReduceMotion()) { [preview removeFromSuperview]; return; }
+    [UIView animateWithDuration:committed ? 0.18 : 0.22 delay:0
+        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
+        animations:^{
+            preview.alpha = 0;
+            if (!committed) preview.transform = CGAffineTransformMakeTranslation(0, 18);
+        } completion:^(__unused BOOL finished) { [preview removeFromSuperview]; }];
+}
+
+- (void)showProgress:(CGFloat)progress {
+    UIWindow *window = self.field.window;
+    if (!window || window != self.list.window) { [self removePreviewAnimated:NO committed:NO]; return; }
+    // Keep one hint for the entire drag, even if it retreats through zero.
+    // Its effect animator must stay paused/scrubbable until actual release.
+    if (progress <= 0.001 && !self.preview) return;
+    CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+    CGFloat height = 48, bottom = CGRectGetMaxY(safe) - 8;
+    CGFloat smallWidth = MIN(82, CGRectGetWidth(safe) - 16);
+    BOOL created = !self.preview;
+    if (created) {
+        SGRPlaylistPullPreview *preview = [SGRPlaylistPullPreview new];
+        preview.userInteractionEnabled = NO;
+        preview.accessibilityElementsHidden = YES;
+        preview.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        preview.frame = CGRectMake(CGRectGetMidX(safe) - smallWidth / 2, bottom - height, smallWidth, height);
+        preview.alpha = 0;
+        UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:nil];
+        blur.frame = window.bounds;
+        blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        blur.userInteractionEnabled = NO;
+        blur.accessibilityElementsHidden = YES;
+        preview.backdrop = blur;
+        [window addSubview:blur];
+        self.preview = preview;
+        self.icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium]]];
+        self.icon.contentMode = UIViewContentModeCenter;
+        self.icon.tintColor = UIColor.whiteColor;
+        self.icon.frame = CGRectMake((smallWidth - 48) / 2, 0, 48, height);
+        [preview addSubview:self.icon];
+        self.label = [UILabel new];
+        self.label.font = [UIFont systemFontOfSize:16];
+        self.label.textColor = [UIColor colorWithWhite:1 alpha:0.72];
+        self.label.text = self.field.placeholder ?: self.field.accessibilityLabel ?: NSLocalizedString(@"Search", nil);
+        self.label.alpha = 0;
+        [preview addSubview:self.label];
+        [window addSubview:preview];
+        [preview prepareBackdrop];
+        SGRStyleSearchPullHint(preview, &kPullGlassKey, &kPullDimKey);
+    }
+    self.progress = progress;
+    BOOL full = progress >= 1;
+    // The gesture controls only the hint/backdrop before the threshold.
+    // Crossing it starts a single independent spring from the centre;
+    // holding or moving farther must not continuously resize the capsule.
+    self.preview.alpha = MAX(0.0011, SGRSearchPullHintAlpha(progress));
+    self.preview.blurStrength = full ? 1 : MIN(0.85, progress);
+    if (full == self.expanded && !created) return;
+    self.expanded = full;
+    self.revealFinished = NO;
+    NSUInteger generation = ++self.revealGeneration;
+    CGFloat width = full ? MAX(48, CGRectGetWidth(safe) - 16) : smallWidth;
+    CGFloat centre = CGRectGetMidX(safe);
+    SGRPlaylistPullPreview *preview = self.preview;
+    UIImageView *icon = self.icon;
+    UILabel *label = self.label;
+    void (^layout)(void) = ^{
+        preview.frame = CGRectMake(centre - width / 2, bottom - height, width, height);
+        SGRStyleSearchPullHint(preview, &kPullGlassKey, &kPullDimKey);
+        CGFloat glyphX = full ? 0 : (width - 48) / 2;
+        icon.frame = CGRectMake(glyphX, 0, 48, height);
+        label.frame = CGRectMake(42, 0, MAX(0, width - 54), height);
+        label.alpha = full ? 1 : 0;
+    };
+    void (^finished)(BOOL) = ^(BOOL completed) {
+        if (!completed || !full || self.revealGeneration != generation || self.preview != preview || !self.expanded) return;
+        self.revealFinished = YES;
+        [self commitReveal];
+    };
+    if (SGRReduceMotion() || (created && !full)) { layout(); finished(YES); return; }
+    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
+        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+        animations:layout completion:finished];
+}
+
+// Crossing the full-reveal threshold arms the native focus. Only a
+// released gesture commits; the already-running reveal is handed to the
+// keyboard transition rather than waiting at the bottom for its completion.
+- (void)commitReveal {
+    if (self.gestureCommitted || self.armed || !self.released || !self.expanded || self.progress < 1) return;
+    UITextField *field = self.field;
+    UIView *preview = self.preview;
+    UIWindow *window = preview.window;
+    if (!window || field.window != window || self.list.window != window) {
+        self.armed = NO;
+        [self removePreviewAnimated:NO committed:NO];
+        return;
+    }
+    self.gestureCommitted = YES;
+    self.armed = NO;
+    self.released = NO;
+    [self restorePullRest];
+    stagePullPreview(preview);
+    // Mark committed before the native action: it may cancel the current pan
+    // synchronously as the find controller is presented.
+    if ([field becomeFirstResponder]) {
+        self.preview = nil;
+        self.icon = nil;
+        self.label = nil;
+        self.progress = 0;
+        self.expanded = NO;
+        self.revealFinished = NO;
+    } else {
+        SGRPlaylistConsumePullPreview(window, preview);
+        [self removePreviewAnimated:YES committed:NO];
+    }
+}
+
+- (void)panChanged:(UIPanGestureRecognizer *)pan {
+    if (pan != self.list.panGestureRecognizer) return;
+    if (self.gestureCommitted && pan.state != UIGestureRecognizerStateBegan) return;
+    CGFloat translation = [pan translationInView:self.list.window ?: self.list].y;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        [self removePreviewAnimated:NO committed:NO];
+        self.gestureCommitted = NO;
+        self.armed = [self canArm:pan];
+        if (self.armed) self.restOffsetY = [self restingOffsetForList:self.list];
+        self.startTranslation = 0;
+    }
+    if (pan.state == UIGestureRecognizerStateChanged && !self.armed && [self canArm:pan]) {
+        self.armed = YES;
+        // A drag that began further down the list only counts after reaching
+        // its top. A recognizer that starts at the top counts from frame one.
+        self.restOffsetY = [self restingOffsetForList:self.list];
+        // The scroll to the top is not the pull. Count only translation
+        // after crossing the resting boundary.
+        self.startTranslation = translation;
+    }
+    if (self.armed && self.list.contentOffset.y > self.restOffsetY + 2) {
+        self.armed = NO;
+        [self removePreviewAnimated:YES committed:NO];
+    }
+    CGFloat progress = self.armed ? MAX(0, MIN(1, (translation - self.startTranslation - kFindPullLeadIn) / kFindPullDistance)) : 0;
+    switch (pan.state) {
+        case UIGestureRecognizerStateBegan:
+        case UIGestureRecognizerStateChanged:
+            if (self.armed) {
+                [self showProgress:progress];
+            }
+            break;
+        case UIGestureRecognizerStateEnded: {
+            BOOL reached = self.armed && progress >= 1 && self.field.window && self.field.window == self.list.window;
+            self.armed = NO;
+            if (reached) {
+                self.released = YES;
+                [self showProgress:1];
+                // Do not wait for the spring on a fast release. The dock
+                // takes over its presentation geometry.
+                [self commitReveal];
+            } else {
+                [self removePreviewAnimated:YES committed:NO];
+            }
+            break;
+        }
+        case UIGestureRecognizerStateCancelled:
+        case UIGestureRecognizerStateFailed: {
+            self.armed = NO;
+            [self removePreviewAnimated:YES committed:NO];
+            break;
+        }
+        default: break;
+    }
+}
+
+- (void)dealloc {
+    [_list.panGestureRecognizer removeTarget:self action:@selector(panChanged:)];
+    [_preview removeFromSuperview];
+}
+@end
+
+void SGRPlaylistFindDidReturn(UIView *page) {
+    if (!page) return;
+    SGRPlaylistFindPull *pull = objc_getAssociatedObject(page, &kFindPullKey);
+    if (!pull || !pull.gestureCommitted) return;
+    pull.gestureCommitted = NO;
+    pull.released = NO;
+}
+
+static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
+    if (!page || ![field isKindOfClass:UITextField.class] || page.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact)
+        return NO;
+    static char kListKey;
+    UIView *view = SGRFindByIdentifier(page, SGRPlaylistListIdentifier, &kListKey);
+    if (![view isKindOfClass:UIScrollView.class]) return NO;
+    SGRPlaylistFindPull *pull = objc_getAssociatedObject(page, &kFindPullKey);
+    if (!pull) {
+        pull = [SGRPlaylistFindPull new];
+        objc_setAssociatedObject(page, &kFindPullKey, pull, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (pull.list != view) {
+        [pull.list.panGestureRecognizer removeTarget:pull action:@selector(panChanged:)];
+        pull.list = (UIScrollView *)view;
+        pull.armed = NO;
+        [pull.list.panGestureRecognizer addTarget:pull action:@selector(panChanged:)];
+    }
+    pull.field = (UITextField *)field;
+    pull.accessory = accessory;
+    if (!isfinite([pull restingOffsetForList:pull.list])) return NO;
+    return YES;
+}
 static void glassUp(UIView *box, const void *key) {
     CGSize size = box.bounds.size;
     if (size.width < 1 || size.height < 1) return;
@@ -447,12 +837,26 @@ static void glassUp(UIView *box, const void *key) {
 static void applyToolbar(UIView *headerRoot) {
     static char kFieldKey, kSortBoxKey, kFieldGlassKey, kSortGlassKey;
     static char kFieldDimKey, kSortDimKey;
-    SGRPinnedBack(SGRPlaylistPageOf(headerRoot), headerRoot);
+    UIView *page = SGRPlaylistPageOf(headerRoot);
+    SGRPinnedBack(page, headerRoot);
     // A playlist's field and its Sort button share Components.Header.UI.Toolbar.Content. Your Episodes has the
     // field alone, straight in the header.
     UIView *toolbar = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.Content", &kToolbarKey);
     UIView *field = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
-    UIView *sort = toolbar ? SGRFindByIdentifier(toolbar, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey) : nil;
+    if (!field && toolbar) field = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.SearchField", NULL);
+    UIView *sort = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey);
+    static char kAccessoryKey;
+    UIView *accessory = SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey);
+    // Some playlist headers have a wrapper around the text field, or no accessory identifier at all.
+    // Only retire the old search UI after the replacement has a real native field and list to act on.
+    UIView *input = [field isKindOfClass:UITextField.class] ? field : firstOfClass(field, UITextField.class);
+    if (installFindPull(page, input, accessory ?: toolbar ?: field)) {
+        UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
+        SGRPlaylistTakeSort(page, nativeSort);
+        if (toolbar && !nativeSort && [field isDescendantOfView:toolbar]) conceal(toolbar);
+        else conceal(field);
+        return;
+    }
     if (SGBelowiOS26()) {
         UIView *searchGlass = SGRGlassFlatBox(field, &kFieldGlassKey, NO);
         UIView *sortGlass = SGRGlassFlatBox(sort, &kSortGlassKey, NO);
@@ -580,12 +984,12 @@ static void applyHeader(UIView *layout) {
     UIView *fullbleed = fullbleedIn(layout);
     UIView *cover = SGRFindByIdentifier(layout, @"Components.Header.UI.ArtworkImage", &kCoverKey) ?: fullbleed;
     UIView *block = blockIn(layout, cover, fullbleed);
-    if (!block) return;
+    if (!block) { applyToolbar(headerRoot); return; }
 
     UIView *plane = applyBackground(layout);
-    applyToolbar(headerRoot);
     applyScrims(headerRoot);
     SGRHeaderInfo *info = applyInfo(block, headerRoot, headerVC);
+    applyToolbar(headerRoot);
     fadeUnderBar(info, SGRPlaylistPageOf(headerRoot));
 
     // How far the page is pulled down past the top: the plane grows by that much and the block moves with it,

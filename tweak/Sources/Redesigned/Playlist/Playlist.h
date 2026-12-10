@@ -19,6 +19,9 @@
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
+@class SGRSearchDock;
+SGRSearchDock *SGRPlaylistSearchDock(UIViewController *controller);
+
 // The page's list (trees/clean/playlist/02.txt:23).
 extern NSString *const SGRPlaylistListIdentifier;
 // PlaylistMenu.x. The row of curation pills over the first track (own-playlist/01.txt:33).
@@ -29,6 +32,14 @@ void SGRPlaylistTakeCuration(UIView *cell);
 // And keeps Spotify's own Sort button from the header's find-on-page toolbar, which sorts the same list
 // and, unlike the pill, is in the header rather than in a cell the list reuses.
 void SGRPlaylistTakeSort(UIView *page, UIView *button);
+// Fully expanded header offset, or NAN if the native geometry is not known.
+CGFloat SGRPlaylistRestingOffset(UIScrollView *list);
+// An in-flight pull preview consumed only by the playlist's native find page.
+UIView *SGRPlaylistPendingPullPreview(UIWindow *window);
+void SGRPlaylistConsumePullPreview(UIWindow *window, UIView *preview);
+void SGRPlaylistHoldPullBackdrop(UIView *preview, BOOL hold);
+void SGRPlaylistReleasePullBackdrop(UIView *preview, BOOL animated);
+void SGRPlaylistFindDidReturn(UIView *page);
 
 // The playlist page `view` is on, or nil: SPTFreeTierPlaylistEncoreHeaderViewController's own view, the one
 // the tree names PL.Header, for anything under the header, and FTPViewController's view for the list.
