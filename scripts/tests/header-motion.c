@@ -3,20 +3,25 @@
 #include <stdio.h>
 #include "../../tweak/Sources/Redesigned/Pages/SGRHeaderMotion.h"
 int main(void) {
-    const double widths[] = {44, 92, 140, 188};
+    const double widths[] = {0, 44, 92, 140, 188};
+    const double right = 386;
     for (unsigned i=0;i<sizeof(widths)/sizeof(widths[0]);i++) {
-        double w=widths[i], right=386, travel=SGRHeaderMotionTravel(w);
-        assert(travel>=w);
-        for (int n=0;n<=100;n++) {
-            double p=n/100.0;
-            double x=right-w+travel*(1-p);
-            double visible=fmax(0,fmin(w,right-x));
-            assert(visible>=0 && visible<=w);
-            assert(fabs((x+w)-x-w)<1e-8);
-            if (n==0) assert(visible==0);
-            if (n==100) assert(visible==w && x+w==right);
+        for (unsigned j=1;j<sizeof(widths)/sizeof(widths[0]);j++) {
+            double old=widths[i], target=widths[j];
+            double peak=SGRHeaderMotionPeak(old,target,right-64);
+            double initial=SGRHeaderMotionStart(old,target);
+            assert(initial>0 && initial<=peak);
+            assert(peak>fmax(old,target) && peak<=right-64);
+            if (target>old) assert(initial<=target*0.28+1e-8);
+            if (old>target) assert(initial==old);
+            const double sizes[]={initial,peak,target*0.97,target};
+            for (unsigned k=0;k<4;k++) {
+                double left=right-sizes[k];
+                assert(left>=64 && fabs(left+sizes[k]-right)<1e-8);
+            }
         }
     }
-    assert(SGRHeaderMotionDuration>0 && SGRHeaderMotionDuration<0.6);
-    puts("header overlay: fixed geometry and trailing reveal OK");
+    assert(SGRHeaderOutgoingDuration<=0.15);
+    assert(SGRHeaderMotionDuration>SGRHeaderOutgoingDuration && SGRHeaderMotionDuration<=0.4);
+    puts("header fold: expansion, contraction, overshoot, right anchor, outgoing timing OK");
 }

@@ -554,7 +554,13 @@ def main():
                 # Record the compositor without /find traversals on the app's
                 # main thread. The old 30 Hz polling could itself cause hitches.
                 time.sleep(.85)
-                save(root/(name+'-frames.json'), {'mode':'video-only', 'after':header_state()})
+                after = header_state()
+                residue = {}
+                for identifier in ('Vitrine.SharedNavigationOutgoing', 'Vitrine.SharedNavigationTransitionLens'):
+                    residue[identifier] = [v for v in req('find', id=identifier).get('views', []) if v.get('shown')]
+                save(root/(name+'-frames.json'), {'mode':'video-only', 'after':after, 'residue':residue})
+                if any(residue.values()):
+                    raise RuntimeError(f'Stale toolbar transition views after {name}: {residue}')
             def playlist_rows():
                 rows = req('find', id='Playlist.Row.Library').get('views', [])
                 return [v for v in rows if v.get('shown') and v['frame'][1]>120 and v['frame'][1]+v['frame'][3]<650]
@@ -579,6 +585,9 @@ def main():
             playlist_header = header_state()
             if playlist_header['identity'] != initial_header['identity']:
                 raise RuntimeError('Push replaced the shared glass')
+            library_only = {'YourLibraryHeader.search', 'YourLibraryHeader.plus'}
+            stale = [v for v in playlist_header['slots'] if v.get('id') in library_only]
+            if stale: raise RuntimeError(f'Library-only actions survived playlist push: {stale}')
             def pop_to_library():
                 slots = header_state()['slots']
                 back = min(slots, key=lambda v:v['frame'][0])
