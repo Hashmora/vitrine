@@ -114,6 +114,35 @@ static void glassAction(UIView *row, const void *key) {
     SGRUnclipUpTo(box, ^BOOL(UIView *v) { return [v isKindOfClass:UICollectionView.class]; });
 }
 
+// New message is presented by UIKit, with no NavigationUI "sheet-view".
+// Find the full-size pane inside the presentation shadow, not the inner
+// SPNavigationController or the main window behind the side drawer.
+static UIView *nativeSharePane(UIView *root) {
+    UIView *sheet = SGRSheetPaneOf(root);
+    if (sheet) return sheet;
+    if (!root.window) return nil;
+    for (UIView *v = root; v && v != root.window; v = v.superview) {
+        if (![NSStringFromClass(v.superview.class) isEqualToString:@"UIDropShadowView"]) continue;
+        if (v.bounds.size.width < 1 || v.bounds.size.height < 1 || v.bounds.size.height >= root.window.bounds.size.height) continue;
+        if (fabs(v.bounds.size.width - root.bounds.size.width) <= 2) return v;
+    }
+    return nil;
+}
+
+static void clearNativeShareSurfaces(UIView *view, UIView *pane, NSUInteger depth) {
+    if (!view || depth > 12 || [view isKindOfClass:SGLegacyGlassView.class] ||
+        [view isKindOfClass:UIVisualEffectView.class]) return;
+    if (view.bounds.size.width < pane.bounds.size.width - 2) return;
+    BOOL surface = SGRIsSheetSurface(view.layer.backgroundColor) || SGRIsSheetSurface(view.backgroundColor.CGColor);
+    if (surface) {
+        view.backgroundColor = UIColor.clearColor; view.layer.backgroundColor = NULL;
+        SGRHoldClear(view);
+    }
+    if (view.opaque) { view.opaque = NO; view.layer.opaque = NO; }
+    if ([view isKindOfClass:UIScrollView.class]) return;
+    for (UIView *sub in view.subviews) clearNativeShareSurfaces(sub, pane, depth+1);
+}
+
 static void shareGlass(UIViewController *c) {
     UIView *root = c.viewIfLoaded;
     if (!root) return;
@@ -121,8 +150,19 @@ static void shareGlass(UIViewController *c) {
     // visible frame. Dress it then; requiring window caused a grey flash.
     UIView *pane = c.navigationController.presentationController.presentedView;
     if (!pane) pane = c.navigationController.view.superview;
-    UIView *outer = SGRSheetPaneOf(root);
-    if (outer && pane && pane != outer) {
+    BOOL legacy = SGUseLegacyGlass();
+    UIView *outer = legacy ? nativeSharePane(root) : SGRSheetPaneOf(root);
+    if (legacy && outer) {
+        if (pane && pane != outer && [pane isDescendantOfView:outer] && !objc_getAssociatedObject(pane, &kShareInnerPrepared)) {
+            SGRRemoveSheetGlass(pane);
+            objc_setAssociatedObject(pane, &kShareInnerPrepared, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        // The normal UIKit dimmer is already present (0.20 in the dump).
+        // Reuse the thick sheet material without an additional 52% dark film.
+        SGRGlassSheetView(outer);
+        outer.clipsToBounds = YES;
+        clearNativeShareSurfaces(outer, outer, 0);
+    } else if (!legacy && outer && pane && pane != outer) {
         // The sheet owns one glass pane. In Round 7 the inner navigation
         // container's glass was torn down on EVERY viewDidLayoutSubviews,
         // restoring its solid fill in between frames: light/dark flashing.
@@ -231,9 +271,15 @@ static void shareGlass(UIViewController *c) {
         cancel.backgroundColor = UIColor.clearColor;
         cancel.layer.backgroundColor = NULL;
         SGRHoldClear(cancel);
-        UIView *glass = SGRGlassCapsuleInside(cancel, &kCancel,
-            CGSizeMake(MAX(64, cancel.bounds.size.width + 16), 44), NO);
-        if (glass) SGRGlassSetFilm(glass, YES, 22);
+        if (legacy) {
+            UIView *old = objc_getAssociatedObject(cancel, &kCancel);
+            [old removeFromSuperview];
+            objc_setAssociatedObject(cancel, &kCancel, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else {
+            UIView *glass = SGRGlassCapsuleInside(cancel, &kCancel,
+                CGSizeMake(MAX(64, cancel.bounds.size.width + 16), 44), NO);
+            if (glass) SGRGlassSetFilm(glass, YES, 22);
+        }
     }
 }
 
