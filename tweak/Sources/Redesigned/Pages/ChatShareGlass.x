@@ -5,7 +5,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Pages.h"
 
-static char kShareSearch, kShareRow, kShareInvite, kGroupName, kCancel;
+static char kShareSearch, kShareRow, kShareInvite, kGroupName, kCancel, kSelfRecipient;
 static char kMoreAction, kCopyAction, kSearchAction;
 static char kShareInnerPrepared, kShareOuterPrepared;
 
@@ -157,9 +157,10 @@ static void shareGlass(UIViewController *c) {
             SGRRemoveSheetGlass(pane);
             objc_setAssociatedObject(pane, &kShareInnerPrepared, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        // The normal UIKit dimmer is already present (0.20 in the dump).
-        // Reuse the thick sheet material without an additional 52% dark film.
-        SGRGlassSheetView(outer);
+        // The user wants the same thick sheet with a 52% film inside the
+        // glass, below its rim (not a second full-screen UIKit dimmer).
+        UIView *glass = SGRGlassSheetView(outer);
+        if (glass) SGRDimSheetGlass(glass, 0.52);
         outer.clipsToBounds = YES;
         clearNativeShareSurfaces(outer, outer, 0);
     } else if (!legacy && outer && pane && pane != outer) {
@@ -254,13 +255,23 @@ static void shareGlass(UIViewController *c) {
     glassAction(SGRFindByIdentifier(root, @"CreateGroup.Row", &kShareRow), &kShareRow);
     glassAction(SGRFindByIdentifier(root, @"InviteLink.Row", &kShareInvite), &kShareInvite);
     glassNamedActions(root);
-    // Only the icon discs are glass here; avoid 402pt selected-looking rows.
+    // Create Group keeps its icon disc. The self-recipient is the explicit
+    // exception: an inset row capsule, not a full-width rectangular sheet.
     UIView *create = SGRFindByIdentifier(root, @"CreateGroup.Row", &kShareRow);
     removeWideGlassFromShareRow(create);
     SGForEachView(root, ^(UIView *v) {
-        if ([v.accessibilityIdentifier isEqualToString:@"User.Row.Chat"] &&
-            [v.accessibilityLabel containsString:@"(you)"])
-            removeWideGlassFromShareRow(v);
+        if (![v.accessibilityIdentifier isEqualToString:@"User.Row.Chat"]) return;
+        BOOL own = [v.accessibilityLabel containsString:@"(you)"];
+        UIView *old = objc_getAssociatedObject(v,&kSelfRecipient);
+        if (legacy && own && v.bounds.size.width > 40 && v.bounds.size.height > 8) {
+            if (!old) removeWideGlassFromShareRow(v);
+            SGRGlassCapsuleInside(v,&kSelfRecipient,
+                CGSizeMake(v.bounds.size.width-24, v.bounds.size.height-8),NO);
+        } else {
+            [old removeFromSuperview];
+            if (old) objc_setAssociatedObject(v,&kSelfRecipient,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (own) removeWideGlassFromShareRow(v);
+        }
     });
     // In Add people the Cancel navigation action is an Encore tertiary text
     // button, not the standard UIKit back control.
