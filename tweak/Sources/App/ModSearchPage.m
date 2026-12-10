@@ -2,9 +2,13 @@
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRSearchDock.h"
 
 static const CGFloat kSearchHeight = 38, kSearchHeaderHeight = 48, kRevealPull = 36;
-static char kSearchPane, kSearchDim, kCancelPane;
+static char kSearchPane, kSearchDim, kCancelPane, kPullHintPane, kPullHintDim;
+static NSString *const kSettingsSearchHistory = @"vitrine.settings.search.visitedSettings";
+static NSString *const kOldQueryHistory = @"vitrine.settings.search.history";
+static const CGFloat kSettingsPullLead = 50, kSettingsPullDistance = 42;
 
 // Compact field with Search's glass material. Like playlist Find, the inactive field
 // belongs to the scrolling content; the dismiss button belongs only to active search.
@@ -113,7 +117,8 @@ static char kSearchPane, kSearchDim, kCancelPane;
 @interface SGModSearchEntry : NSObject
 @property (nonatomic, copy) NSString *title, *breadcrumb, *text, *normalizedTitle, *normalizedEnglish;
 @property (nonatomic, copy) NSArray<SGModSearchStep *> *steps;
-@property (nonatomic, copy) NSString *symbol;
+@property (nonatomic, copy) NSString *symbol, *sectionSymbol;
+@property (nonatomic, strong) UIColor *sectionTint;
 @property (nonatomic, strong) UIColor *tint;
 @property (nonatomic) BOOL openPage;
 @property (nonatomic) NSInteger rank;
@@ -167,6 +172,8 @@ static void appendEntry(NSMutableArray<SGModSearchEntry *> *entries, SGModRow *r
     entry.steps = steps;
     entry.symbol = row.symbol ?: symbol;
     entry.tint = row.tint ?: tint;
+    entry.sectionSymbol = symbol ?: row.symbol;
+    entry.sectionTint = tint ?: row.tint;
     // A choice (unlike a page link) is a setting in its own right; show the original row first.
     entry.openPage = row.page != nil && (alias || !row.searchTerms.count);
     [entries addObject:entry];
@@ -254,11 +261,20 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 
 @implementation SGModSearchPage {
     SGModSearchHeader *_searchHeader;
+    SGRSearchDock *_searchDock;
     NSArray<SGModSection *> *_original;
     NSArray<SGModSearchEntry *> *_catalog, *_results;
     BOOL _searchOpen, _pullArmed, _revealOnRelease, _filtering, _changingHeader, _hideScheduled;
     CGFloat _keyboardBottom, _baseSearchTop, _baseIndicatorTop;
     UIEdgeInsets _searchCardInsets;
+    UIView *_pullHint;
+    UIImageView *_pullGlyph;
+    UILabel *_pullLabel;
+    UIVisualEffectView *_pullBlur;
+    UIViewPropertyAnimator *_pullBlurAnimator;
+    BOOL _pullExpanded;
+    CGFloat _pullOrigin;
+    NSArray<SGModSearchEntry *> *_historyRows;
 }
 
 - (void)viewDidLoad {
@@ -275,7 +291,150 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:) name:UIKeyboardWillHideNotification object:nil];
 }
 
-- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)dealloc {
+    if (_pullBlurAnimator.state == UIViewAnimatingStateActive) [_pullBlurAnimator stopAnimation:YES];
+    [_pullHint removeFromSuperview];
+    [_pullBlur removeFromSuperview];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)discardPullAnimated:(BOOL)animated {
+    UIView *hint = _pullHint; UIVisualEffectView *blur = _pullBlur;
+    UIViewPropertyAnimator *animator = _pullBlurAnimator;
+    _pullHint = nil; _pullBlur = nil; _pullBlurAnimator = nil;
+    _pullGlyph = nil; _pullLabel = nil; _pullExpanded = NO;
+    if (!hint && !blur) return;
+    if (!animated || UIAccessibilityIsReduceMotionEnabled()) {
+        if (animator.state == UIViewAnimatingStateActive) [animator stopAnimation:YES];
+        [hint removeFromSuperview]; [blur removeFromSuperview]; return;
+    }
+    if (animator.state == UIViewAnimatingStateActive && !animator.isRunning) {
+        animator.reversed = YES;
+        [animator continueAnimationWithTimingParameters:nil durationFactor:0.18];
+    }
+    [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        hint.alpha = 0;
+    } completion:^(__unused BOOL finished) {
+        if (animator.state == UIViewAnimatingStateActive) [animator stopAnimation:YES];
+        [hint removeFromSuperview]; [blur removeFromSuperview];
+    }];
+}
+
+- (CGFloat)pullProgress:(UIScrollView *)scroll {
+    CGFloat travel = [scroll.panGestureRecognizer translationInView:scroll.window ?: scroll].y - _pullOrigin;
+    return MIN(1, MAX(0, (travel-kSettingsPullLead)/kSettingsPullDistance));
+}
+
+- (void)updatePullHint:(CGFloat)progress {
+    UIWindow *window = self.view.window;
+    if (!window || (progress <= 0 && !_pullHint)) return;
+    CGRect safe = UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets);
+    CGFloat height = 48, small = MIN(82, CGRectGetWidth(safe)-16), wide = CGRectGetWidth(safe)-16;
+    CGFloat center = CGRectGetMidX(safe), y = CGRectGetMaxY(safe)-8-height;
+    BOOL created = !_pullHint;
+    if (created) {
+        _pullBlur = [[UIVisualEffectView alloc] initWithEffect:nil];
+        _pullBlur.frame = window.bounds;
+        _pullBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _pullBlur.userInteractionEnabled = NO; _pullBlur.accessibilityElementsHidden = YES;
+        [window addSubview:_pullBlur];
+        UIVisualEffectView *blur = _pullBlur;
+        _pullBlurAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:1 curve:UIViewAnimationCurveLinear animations:^{
+            blur.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
+        }];
+        _pullBlurAnimator.pausesOnCompletion = YES;
+        [_pullBlurAnimator startAnimation]; [_pullBlurAnimator pauseAnimation];
+        _pullBlurAnimator.fractionComplete = 0;
+        _pullHint = [[UIView alloc] initWithFrame:CGRectMake(center-small/2,y,small,height)];
+        _pullHint.alpha = 0; _pullHint.userInteractionEnabled = NO; _pullHint.accessibilityElementsHidden = YES;
+        _pullHint.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        _pullGlyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium]]];
+        _pullGlyph.contentMode = UIViewContentModeCenter; _pullGlyph.tintColor = UIColor.whiteColor;
+        _pullGlyph.frame = CGRectMake((small-48)/2,0,48,height);
+        [_pullHint addSubview:_pullGlyph];
+        _pullLabel = [UILabel new]; _pullLabel.font = [UIFont systemFontOfSize:16];
+        _pullLabel.textColor = [UIColor colorWithWhite:1 alpha:0.72]; _pullLabel.text = @"Search settings";
+        _pullLabel.alpha = 0; [_pullHint addSubview:_pullLabel];
+        [window addSubview:_pullHint];
+    }
+    BOOL full = progress >= 1;
+    _pullHint.alpha = SGRSearchPullHintAlpha(progress);
+    _pullBlurAnimator.fractionComplete = full ? 1 : MIN(0.85,progress);
+    if (!created && full == _pullExpanded) return;
+    _pullExpanded = full;
+    CGFloat width = full ? wide : small;
+    UIView *hint = _pullHint; UIImageView *glyph = _pullGlyph; UILabel *label = _pullLabel;
+    void (^layout)(void) = ^{
+        hint.frame = CGRectMake(center-width/2,y,width,height);
+        SGRStyleSearchPullHint(hint, &kPullHintPane, &kPullHintDim);
+        glyph.frame = CGRectMake(full ? 0 : (width-48)/2,0,48,height);
+        label.frame = CGRectMake(42,0,MAX(0,width-54),height); label.alpha = full ? 1 : 0;
+    };
+    if ((created && !full) || UIAccessibilityIsReduceMotionEnabled()) layout();
+    else [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
+        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:layout completion:nil];
+}
+
+// Save identities, not search strings or localized titles. Prefer the actual
+// preference key; for pages/actions without keys use the descriptor path.
+static NSArray<NSString *> *historyIdentity(SGModSearchEntry *entry) {
+    SGModSearchStep *last = entry.steps.lastObject;
+    NSMutableArray *parts = [NSMutableArray array];
+    if (last.key.length) [parts addObjectsFromArray:@[@"key", last.key]];
+    else {
+        [parts addObject:@"path"];
+        for (SGModSearchStep *step in entry.steps) {
+            [parts addObject:step.sectionTitle ?: @""];
+            [parts addObject:step.key.length ? step.key : step.title ?: @""];
+        }
+    }
+    // Aliases such as Equalizer are authored settings descriptors, not
+    // raw queries. Preserve the selected destination and its display title.
+    if (![entry.title isEqualToString:last.title]) [parts addObjectsFromArray:@[@"alias", entry.title]];
+    return parts;
+}
+
+- (void)ensureSearchCatalog {
+    if (_catalog) return;
+    NSMutableArray *catalog = [NSMutableArray array];
+    collectEntries(_original, @[@"Vitrine"], @[], nil, nil, catalog);
+    _catalog = [catalog copy];
+}
+
+- (void)rememberSetting:(SGModSearchEntry *)entry {
+    if (!entry.steps.count) return;
+    NSArray *identity = historyIdentity(entry);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableArray *history = [[defaults arrayForKey:kSettingsSearchHistory] mutableCopy] ?: [NSMutableArray new];
+    [history removeObject:identity];
+    [history insertObject:identity atIndex:0];
+    if (history.count > 12) [history removeObjectsInRange:NSMakeRange(12, history.count-12)];
+    [defaults setObject:history forKey:kSettingsSearchHistory];
+}
+
+- (void)showSearchHistory {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    // The old format held raw queries and cannot identify a selected row.
+    [defaults removeObjectForKey:kOldQueryHistory];
+    [self ensureSearchCatalog];
+    NSMutableArray<SGModSearchEntry *> *entries = [NSMutableArray new];
+    NSMutableArray *rows = [NSMutableArray new];
+    for (id identity in [defaults arrayForKey:kSettingsSearchHistory]) {
+        if (![identity isKindOfClass:NSArray.class]) continue;
+        for (SGModSearchEntry *entry in _catalog) {
+            if (![historyIdentity(entry) isEqual:identity]) continue;
+            [entries addObject:entry];
+            SGModRow *row = SGActionRow(entry.title, entry.breadcrumb, ^{});
+            row.symbol = entry.sectionSymbol ?: @"gearshape";
+            row.tint = entry.sectionTint;
+            [rows addObject:row];
+            break;
+        }
+    }
+    _historyRows = [entries copy];
+    if (rows.count) [rows addObject:SGActionRow(@"Clear recent searches", nil, ^{})];
+    [self replaceSettingsSections:rows.count ? @[SGSection(@"Recent searches", rows)] : @[]];
+}
 
 // Use the card's real outer edges when available, not the text-field's own fixed margins.
 // The cached geometry is also used for the empty black search page (which has no rows).
@@ -323,6 +482,8 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 }
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    [self discardPullAnimated:NO];
+    _pullOrigin = 0;
     _revealOnRelease = NO;
     _pullArmed = !_searchOpen && scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 2;
 }
@@ -373,7 +534,15 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
         return;
     }
     CGFloat pull = -offset;
-    if (_pullArmed && pull > 0) {
+    if ([self usesBottomSearch] && scrollView.dragging) {
+        if (!_pullArmed && offset <= 2 && [scrollView.panGestureRecognizer velocityInView:scrollView].y > 0) {
+            _pullArmed = YES;
+            _pullOrigin = [scrollView.panGestureRecognizer translationInView:scrollView.window ?: scrollView].y;
+        }
+        if (_pullArmed) [self updatePullHint:[self pullProgress:scrollView]];
+        return;
+    }
+    if (![self usesBottomSearch] && _pullArmed && pull > 0) {
         [self ensureSearchHeader];
         _searchHeader.hidden = NO;
         _searchHeader.alpha = MIN(1, pull / kRevealPull);
@@ -386,15 +555,18 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)target {
     CGFloat pull = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top);
-    _revealOnRelease = _pullArmed && !_searchOpen && pull >= kRevealPull;
+    _revealOnRelease = _pullArmed && !_searchOpen && ([self usesBottomSearch] ? [self pullProgress:scrollView] >= 1 : pull >= kRevealPull);
     if (_revealOnRelease) target->y = -scrollView.adjustedContentInset.top;
 }
 
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
     BOOL reveal = _revealOnRelease;
     _pullArmed = _revealOnRelease = NO;
-    if (reveal) [self openSearch];
-    else if (!_searchOpen) _searchHeader.hidden = YES;
+    if (reveal) {
+        if ([self usesBottomSearch]) [self accessibleSearch:nil];
+        else [self openSearch];
+    }
+    else if (!_searchOpen) { _searchHeader.hidden = YES; [self discardPullAnimated:YES]; }
     else if (!decelerate) [self hideScrolledSearch];
 }
 
@@ -432,8 +604,25 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     return YES;
 }
 
+- (BOOL)usesBottomSearch {
+    return SGRedesignedUI() &&
+        self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact;
+}
+
+- (void)showBottomSearchRestoring:(BOOL)restoring {
+    if (_searchDock || ![self usesBottomSearch]) return;
+    __weak typeof(self) weakSelf = self;
+    UIView *hint = _pullHint;
+    _searchDock = [SGRSearchDock showField:_searchHeader.field close:^{ [weakSelf closeSearch]; } fromPreview:hint handoff:^{
+        SGModSearchPage *page = weakSelf;
+        if (page && page->_pullHint == hint) [page discardPullAnimated:YES];
+    }];
+    if (_searchDock) [_searchDock enableSettingsKeyboardParkingForPage:self.view restoring:restoring];
+    else [self discardPullAnimated:YES];
+}
+
 - (void)placeActiveSearch {
-    if (!_filtering) return;
+    if (!_filtering || _searchDock) return;
     UITableView *table = self.tableView;
     CGFloat y = CGRectGetMinY(table.bounds) + table.adjustedContentInset.top - kSearchHeaderHeight;
     _searchHeader.frame = CGRectMake(0, y, table.bounds.size.width, kSearchHeaderHeight);
@@ -450,23 +639,43 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     UITableView *table = self.tableView;
     _baseSearchTop = table.contentInset.top;
     _baseIndicatorTop = table.verticalScrollIndicatorInsets.top;
+    // A pull has a live window preview. Let UIKit finish its current
+    // shouldBeginEditing call before the dock reparents/activates the field.
+    BOOL deferredPull = _pullHint != nil && [self usesBottomSearch];
+    if (!deferredPull) [self showBottomSearchRestoring:NO];
     table.tableHeaderView = nil;
-    _searchHeader.backgroundColor = UIColor.blackColor;
-    [table addSubview:_searchHeader];
+    _searchHeader.backgroundColor = _searchDock ? UIColor.clearColor : UIColor.blackColor;
+    if (!_searchDock) [table addSubview:_searchHeader];
     [self updateSettingsInsets];
     [self placeActiveSearch];
-    [self replaceSettingsSections:@[]];
+    [self showSearchHistory];
     [self.tableView setContentOffset:CGPointMake(0, -self.tableView.adjustedContentInset.top) animated:NO];
     [self.tableView layoutIfNeeded];
+    if (deferredPull) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGModSearchPage *page = weakSelf;
+            if (!page || !page->_filtering || !page->_searchHeader.field.isFirstResponder) {
+                [page discardPullAnimated:YES]; return;
+            }
+            [page showBottomSearchRestoring:NO];
+            if (page->_searchDock) [page->_searchHeader removeFromSuperview];
+            [page updateSettingsInsets];
+        });
+    }
     return YES;
 }
 
 - (void)closeSearch {
     if (!_searchOpen) return;
+    [self discardPullAnimated:NO];
+    [_searchDock restoreFieldVertically];
     [_searchHeader.field resignFirstResponder];
+    _searchDock = nil;
     _searchHeader.field.text = @"";
     BOOL wasActive = _filtering;
     _catalog = _results = nil;
+    _historyRows = nil;
     _filtering = _searchOpen = _pullArmed = _revealOnRelease = NO;
     _changingHeader = YES;
     _keyboardBottom = 0;
@@ -513,8 +722,21 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     if (_filtering) [self queryChanged];
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (_filtering && [self usesBottomSearch] && !_searchDock) {
+        [self.tableView addSubview:_searchHeader];
+        [self showBottomSearchRestoring:YES];
+        if (_searchDock) [_searchHeader removeFromSuperview];
+        [self updateSettingsInsets];
+    }
+}
+
 - (void)viewWillDisappear:(BOOL)animated {
+    [self discardPullAnimated:NO];
     [_searchHeader.field resignFirstResponder];
+    [_searchDock restoreField];
+    _searchDock = nil;
     _keyboardBottom = 0;
     [super viewWillDisappear:animated];
 }
@@ -534,15 +756,20 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 }
 
 - (void)updateSettingsInsets {
-    if (_keyboardBottom <= 0) [super updateSettingsInsets];
-    if (!_filtering) return;
+    if (!_filtering) { [super updateSettingsInsets]; return; }
     UITableView *table = self.tableView;
     UIEdgeInsets inset = table.contentInset;
-    inset.top = _baseSearchTop + kSearchHeaderHeight;
-    if (_keyboardBottom > 0) inset.bottom = _keyboardBottom;
+    inset.bottom = SGBarBottomInsetForView(table);
+    CGFloat headerRoom = _searchDock ? 0 : kSearchHeaderHeight;
+    inset.top = _baseSearchTop + headerRoom;
+    if (_searchDock) {
+        CGFloat clearance = MAX(0, [_searchDock bottomClearanceForView:table] - table.safeAreaInsets.bottom);
+        inset.bottom = MAX(inset.bottom, MAX(clearance, _keyboardBottom > 0 ? _keyboardBottom + 56 : 0));
+    }
+    else if (_keyboardBottom > 0) inset.bottom = _keyboardBottom;
     if (!UIEdgeInsetsEqualToEdgeInsets(table.contentInset, inset)) table.contentInset = inset;
     UIEdgeInsets indicator = table.verticalScrollIndicatorInsets;
-    indicator.top = _baseIndicatorTop + kSearchHeaderHeight;
+    indicator.top = _baseIndicatorTop + headerRoom;
     indicator.bottom = inset.bottom;
     if (!UIEdgeInsetsEqualToEdgeInsets(table.verticalScrollIndicatorInsets, indicator))
         table.verticalScrollIndicatorInsets = indicator;
@@ -559,15 +786,12 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     if (!_filtering) return;
     if (!words.count) {
         _results = nil;
-        [self replaceSettingsSections:@[]];
+        [self showSearchHistory];
         [self.tableView setContentOffset:CGPointMake(0, -self.tableView.adjustedContentInset.top) animated:NO];
         return;
     }
-    if (!_catalog) {
-        NSMutableArray *catalog = [NSMutableArray array];
-        collectEntries(_original, @[@"Vitrine"], @[], nil, nil, catalog);
-        _catalog = [catalog copy];
-    }
+    _historyRows = nil;
+    [self ensureSearchCatalog];
     NSString *phrase = normalized(query);
     NSMutableArray<SGModSearchEntry *> *matches = [NSMutableArray array];
     for (SGModSearchEntry *entry in _catalog) {
@@ -596,15 +820,22 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [super tableView:table cellForRowAtIndexPath:path];
-    if (_filtering && path.section == 0 && path.row < (NSInteger)_results.count) cell.accessoryView = SGChevronView();
+    if (_filtering && path.section == 0 && path.row < (NSInteger)(_historyRows ?: _results).count) cell.accessoryView = SGChevronView();
     return cell;
 }
 
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     if (!_filtering) { [super tableView:table didSelectRowAtIndexPath:path]; return; }
     [table deselectRowAtIndexPath:path animated:YES];
-    if (path.section != 0 || path.row >= (NSInteger)_results.count) return;
-    SGModSearchEntry *entry = _results[(NSUInteger)path.row];
+    if (path.section != 0) return;
+    if (_historyRows && path.row == (NSInteger)_historyRows.count) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:kSettingsSearchHistory];
+        [self showSearchHistory];
+        return;
+    }
+    NSArray<SGModSearchEntry *> *entries = _historyRows ?: _results;
+    if (path.row >= (NSInteger)entries.count) return;
+    SGModSearchEntry *entry = entries[(NSUInteger)path.row];
     SGModPage *owner = self;
     SGModRow *row = nil;
     BOOL waiting = NO;
@@ -622,6 +853,7 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
         owner = (SGModPage *)child;
     }
     if (!row) { _catalog = nil; [self queryChanged]; return; }
+    if (!waiting) [self rememberSetting:entry];
     [_searchHeader.field resignFirstResponder];
     if (entered) entered();
     if (!waiting && entry.openPage && row.page) {
