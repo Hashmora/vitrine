@@ -45,13 +45,15 @@ static CGAffineTransform dropdownExitingTransform(void) {
     return CGAffineTransformConcat(CGAffineTransformMakeScale(0.95, 0.95),
                                    CGAffineTransformMakeTranslation(0, 5));
 }
-// Offset the centre to keep the source-facing corner fixed during scaling.
-static CGAffineTransform chromeMenuTransform(CGSize size, CGPoint corner) {
-    if (UIAccessibilityIsReduceMotionEnabled()) return CGAffineTransformIdentity;
-    const CGFloat scale = 0.22;
-    return CGAffineTransformMake(scale, 0, 0, scale,
-                                 (1 - scale) * size.width * corner.x / 2,
-                                 (1 - scale) * size.height * corner.y / 2);
+// Map the resting panel to the actual button/row in overlay coordinates.
+// A corner of the final clamped menu is not the origin of its presentation.
+static CGAffineTransform chromeMenuTransform(CGSize size, CGPoint center, CGRect source) {
+    if (UIAccessibilityIsReduceMotionEnabled() || size.width <= 0 || size.height <= 0 ||
+        source.size.width <= 0 || source.size.height <= 0 ||
+        !isfinite(source.origin.x) || !isfinite(source.origin.y) ||
+        !isfinite(source.size.width) || !isfinite(source.size.height)) return CGAffineTransformIdentity;
+    return CGAffineTransformMake(source.size.width/size.width, 0, 0, source.size.height/size.height,
+                                 CGRectGetMidX(source)-center.x, CGRectGetMidY(source)-center.y);
 }
 static char kOwnedGlassKey;
 // The real UIEvent owns the contact, not the UIControl which opened the
@@ -678,7 +680,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
 @property (nonatomic) BOOL liveSourceRows;
 @property (nonatomic) BOOL morphing;
 @property (nonatomic) CGRect submenuSource;
-@property (nonatomic) CGPoint chromeCorner;
+@property (nonatomic) CGRect chromeSource;
 @property (nonatomic) CGFloat stackOffset;
 @property (nonatomic, weak) UIImageView *headerChevron;
 - (void)setStackDisplacement:(CGFloat)offset;
@@ -2331,6 +2333,7 @@ static __weak SGRDropdownPresentation *sg_hostedTransition;
 - (void)finishPlayerMorph;
 - (BOOL)beginCollapse:(SGRDropdownPanel *)panel to:(CGRect)destination popping:(BOOL)popping selection:(UIMenuElement *)selection;
 - (CGRect)currentAnchorFrame;
+- (CGRect)chromeSourceForPanel:(SGRDropdownPanel *)panel over:(SGRDropdownPanel *)parent;
 - (void)finishHostedOptics;
 - (void)applyStackParent:(SGRDropdownPanel *)parent child:(SGRDropdownPanel *)child offset:(CGFloat)offset rowAlpha:(CGFloat)rowAlpha;
 - (void)restoreStackAppearance;
@@ -2869,6 +2872,24 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     panel.chromeAnimating = NO;
     [CATransaction commit];
 }
+// Re-resolve the row after scrolling/deferred reloads, retaining the
+// captured origin if the original row is no longer visible.
+- (CGRect)chromeSourceForPanel:(SGRDropdownPanel *)panel over:(SGRDropdownPanel *)parent {
+    if (!parent) {
+        CGRect source = [self currentAnchorFrame];
+        return CGRectIsEmpty(source) || CGRectIsInfinite(source) ? panel.chromeSource : source;
+    }
+    for (SGRDropdownPress *press in parent.allButtons) {
+        UIMenuElement *item = press.element;
+        if (item != panel.menu && (![item isKindOfClass:UIMenu.class] ||
+            ![((UIMenu *)item).identifier isEqual:panel.menu.identifier] || ![item.title isEqual:panel.menu.title])) continue;
+        CGRect row = [press convertRect:press.bounds toView:self.root.view];
+        CGRect viewport = [parent.scroll convertRect:parent.scroll.bounds toView:self.root.view];
+        CGRect visible = CGRectIntersection(row,viewport);
+        if (!CGRectIsEmpty(visible) && !CGRectIsInfinite(visible)) return visible;
+    }
+    return !CGRectIsEmpty(panel.submenuSource) ? panel.submenuSource : panel.chromeSource;
+}
 - (void)popMenu {
     if (self.closing || self.popping) return;
     if (self.liveRowsBuilder || self.waitingForOwnedRows) { [self dismiss:nil]; return; }
@@ -2897,6 +2918,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         [self applyStackParent:under child:top offset:0 rowAlpha:1];
     }
     [self finishPlayerMorph];
+    CGRect chromeSource = self.chrome ? [self chromeSourceForPanel:top over:under] : CGRectZero;
     [UIView animateWithDuration:kSubmenuTime delay:0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn
                      animations:^{
@@ -2908,7 +2930,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
             top.center = CGPointMake(CGRectGetMidX(under.frame),y+h/2);
             [top layoutIfNeeded];
         } else {
-            top.transform = self.chrome ? chromeMenuTransform(top.bounds.size, top.chromeCorner) : dropdownExitingTransform();
+            top.transform = self.chrome ? chromeMenuTransform(top.bounds.size, top.center, chromeSource) : dropdownExitingTransform();
         }
         under.alpha = 1;
         under.transform = CGAffineTransformIdentity;
@@ -3283,16 +3305,14 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     }
     if (self.morphReversing) return;
     if (self.chrome) {
-        CGRect source = parent ? panel.submenuSource : [self currentAnchorFrame];
-        if (CGRectIsEmpty(source) && parent) source = parent.frame;
-        BOOL valid = !CGRectIsEmpty(source) && !CGRectIsNull(source) && !CGRectIsInfinite(source);
-        CGPoint corner = CGPointMake(!valid || CGRectGetMidX(source) >= panel.center.x ? 1 : -1,
-                                     valid && CGRectGetMidY(source) > panel.center.y ? 1 : -1);
-        if (parent) corner.x = parent.chromeCorner.x;
-        panel.chromeCorner = corner;
+        panel.chromeSource = [self chromeSourceForPanel:panel over:parent];
         panel.chromeAnimating = YES;
         panel.userInteractionEnabled = NO;
-        panel.transform = chromeMenuTransform(panel.bounds.size, corner);
+        // Install the source pose before the first visible frame. Scaling
+        // and translating in one compositor animation keeps the endpoint
+        // independent of safe-area clamping and the submenu stack bottom.
+        panel.transform = chromeMenuTransform(panel.bounds.size, panel.center, panel.chromeSource);
+        if (parent) parent.alpha = 1;
     }
     [UIView animateWithDuration:parent ? kSubmenuTime : kOpenTime delay:0
           usingSpringWithDamping:0.88 initialSpringVelocity:0
@@ -3300,7 +3320,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
                      animations:^{
         panel.alpha = 1;
         panel.transform = CGAffineTransformIdentity;
-        if (parent) parent.alpha = 0.55;
+        if (parent) parent.alpha = self.chrome ? 1 : 0.55;
     } completion:^(__unused BOOL finished) {
         if (self.chrome) {
             panel.chromeAnimating = NO;
@@ -4087,14 +4107,18 @@ static UIMenu *matchingSubmenu(UIMenu *root, NSString *identifier) {
         if ([self beginCollapse:front to:[self currentAnchorFrame] popping:NO selection:element]) return;
     }
     [self finishPlayerMorph];
-    if (self.chrome) for (SGRDropdownPanel *panel in self.panels) [self freezeChromePose:panel];
+    CGRect chromeSource = CGRectZero;
+    if (self.chrome) {
+        chromeSource = [self chromeSourceForPanel:self.panels.firstObject over:nil];
+        for (SGRDropdownPanel *panel in self.panels) [self freezeChromePose:panel];
+    }
     [UIView animateWithDuration:kDismissTime delay:0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn
                      animations:^{
         surface.alpha = 0;
         for (SGRDropdownPanel *panel in self.panels) {
             panel.alpha = 0;
-            panel.transform = self.chrome ? chromeMenuTransform(panel.bounds.size, panel.chromeCorner) : dropdownExitingTransform();
+            panel.transform = self.chrome ? chromeMenuTransform(panel.bounds.size, panel.center, chromeSource) : dropdownExitingTransform();
         }
     } completion:^(__unused BOOL finished) { [self finishDismiss:element]; }];
 }
