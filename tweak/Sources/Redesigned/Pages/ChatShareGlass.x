@@ -7,6 +7,8 @@
 
 static char kShareSearch, kShareRow, kShareInvite, kGroupName, kCancel, kSelfRecipient;
 static char kMoreAction, kCopyAction, kSearchAction;
+static char kSelfAvatarGlass, kSelfAvatarTransform, kLegacyShareMaterial;
+static Class chatShareClass;
 static char kShareInnerPrepared, kShareOuterPrepared;
 
 // These actions are not all in the same Encore hierarchy: some are icon
@@ -114,19 +116,113 @@ static void glassAction(UIView *row, const void *key) {
     SGRUnclipUpTo(box, ^BOOL(UIView *v) { return [v isKindOfClass:UICollectionView.class]; });
 }
 
-// New message is presented by UIKit, with no NavigationUI "sheet-view".
-// Find the full-size pane inside the presentation shadow, not the inner
-// SPNavigationController or the main window behind the side drawer.
-static UIView *nativeSharePane(UIView *root) {
-    UIView *sheet = SGRSheetPaneOf(root);
-    if (sheet) return sheet;
-    if (!root.window) return nil;
-    for (UIView *v = root; v && v != root.window; v = v.superview) {
-        if (![NSStringFromClass(v.superview.class) isEqualToString:@"UIDropShadowView"]) continue;
-        if (v.bounds.size.width < 1 || v.bounds.size.height < 1 || v.bounds.size.height >= root.window.bounds.size.height) continue;
-        if (fabs(v.bounds.size.width - root.bounds.size.width) <= 2) return v;
+// A User.Row.Chat elsewhere (for example a different Campfire screen) must
+// not inherit the share sheet's material when the common row class lays out.
+static BOOL isShareRecipientRow(UIView *row) {
+    if (![row.accessibilityIdentifier isEqualToString:@"User.Row.Chat"]) return NO;
+    for (UIView *v = row.superview; v; v = v.superview) {
+        if (SGClassNamed(v.class, @"Campfire_SharePageImpl") &&
+            SGClassNamed(v.class, @"ChatRowShareSheet")) return YES;
+        if ([v isKindOfClass:UICollectionViewCell.class]) break;
+    }
+    return NO;
+}
+
+// The self row has a 48pt FaceStackView containing its own AvatarView.
+// Keep the real image/initials, inset only that content so the same 48pt
+// material as Create group remains visible around it. Do not glass the row.
+static void dressSelfAvatar(UIView *stack) {
+    if (!SGUseLegacyGlass() || !stack) return;
+    UIView *row = nil;
+    for (UIView *v = stack.superview; v; v = v.superview) {
+        if ([v.accessibilityIdentifier isEqualToString:@"User.Row.Chat"]) { row = v; break; }
+        if ([v isKindOfClass:UICollectionViewCell.class]) break;
+    }
+    BOOL own = isShareRecipientRow(row) && [row.accessibilityLabel containsString:@"(you)"] &&
+        fabs(stack.bounds.size.width - 48) <= 2 && fabs(stack.bounds.size.height - 48) <= 2;
+    UIView *avatar = nil;
+    NSUInteger count = 0;
+    for (UIView *sub in stack.subviews) {
+        if (!SGClassEndsWith(sub.class, @"AvatarView")) continue;
+        avatar = sub; count++;
+    }
+    own = own && count == 1;
+    UIView *old = objc_getAssociatedObject(stack, &kSelfAvatarGlass);
+    if (!own) {
+        [old removeFromSuperview];
+        if (old) objc_setAssociatedObject(stack, &kSelfAvatarGlass, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (UIView *sub in stack.subviews) {
+        NSValue *saved = objc_getAssociatedObject(sub, &kSelfAvatarTransform);
+        if (!saved) continue;
+        if (own && sub == avatar) continue;
+        sub.layer.sublayerTransform = saved.CATransform3DValue;
+        objc_setAssociatedObject(sub, &kSelfAvatarTransform, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!own) return;
+    SGRGlassCapsuleInside(stack, &kSelfAvatarGlass, stack.bounds.size, NO);
+    // Scale the avatar's drawing, not its frame or its hit target. Its native
+    // background layer and photo stay together, and cell layout stays 48pt.
+    NSValue *saved = objc_getAssociatedObject(avatar, &kSelfAvatarTransform);
+    if (!saved) {
+        saved = [NSValue valueWithCATransform3D:avatar.layer.sublayerTransform];
+        objc_setAssociatedObject(avatar, &kSelfAvatarTransform, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CATransform3D inset = CATransform3DScale(saved.CATransform3DValue, 2.0/3.0, 2.0/3.0, 1);
+    if (!CATransform3DEqualToTransform(avatar.layer.sublayerTransform, inset)) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        avatar.layer.sublayerTransform = inset;
+        [CATransaction commit];
+    }
+}
+
+static void dressSelfRow(UIView *row) {
+    if (!SGUseLegacyGlass() || !isShareRecipientRow(row)) return;
+    UIView *old = objc_getAssociatedObject(row, &kSelfRecipient);
+    [old removeFromSuperview];
+    if (old) objc_setAssociatedObject(row, &kSelfRecipient, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([row.accessibilityLabel containsString:@"(you)"]) removeWideGlassFromShareRow(row);
+    SGForEachView(row, ^(UIView *v) {
+        if (SGClassEndsWith(v.class, @"FaceStackView")) dressSelfAvatar(v);
+    });
+}
+
+// The actual presented controller is the MusicAppPageHosting ancestor, not
+// the nested SPNavigationController. Scope early preparation to that UIKit
+// page-sheet so the drawer and main window never lose their background.
+static UIPresentationController *sharePresentation(UIViewController *c) {
+    for (UIViewController *v = c; v; v = v.parentViewController) {
+        UIPresentationController *pc = v.presentationController;
+        if (pc.presentedViewController == v && v.presentingViewController &&
+            [NSStringFromClass(pc.class) isEqualToString:@"_UIPageSheetPresentationController"]) return pc;
     }
     return nil;
+}
+
+static UIView *nativeSharePane(UIView *root, UIPresentationController *pc) {
+    UIView *sheet = SGRSheetPaneOf(root);
+    if (sheet) return sheet;
+    UIView *presented = pc.presentedViewController.viewIfLoaded;
+    UIView *container = pc.containerView;
+    if (!presented || !container || (root != presented && ![root isDescendantOfView:presented])) return nil;
+    // The wrapper exists before root.window is set. Use the actual presentation
+    // container as the boundary, not the window or a guessed sheet height.
+    for (UIView *v = presented; v && v != container; v = v.superview) {
+        if (![v isDescendantOfView:container]) break;
+        if (![NSStringFromClass(v.superview.class) isEqualToString:@"UIDropShadowView"]) continue;
+        if (v.bounds.size.width > 1 && v.bounds.size.height > 1) return v;
+    }
+    return nil;
+}
+
+static void holdShareBacking(UIView *view) {
+    if (!view) return;
+    SGRHoldClear(view);
+    if (view.backgroundColor && ![view.backgroundColor isEqual:UIColor.clearColor]) view.backgroundColor = UIColor.clearColor;
+    if (view.layer.backgroundColor) view.layer.backgroundColor = NULL;
+    if (view.opaque) view.opaque = NO;
+    if (view.layer.opaque) view.layer.opaque = NO;
 }
 
 static void clearNativeShareSurfaces(UIView *view, UIView *pane, NSUInteger depth) {
@@ -139,30 +235,65 @@ static void clearNativeShareSurfaces(UIView *view, UIView *pane, NSUInteger dept
         SGRHoldClear(view);
     }
     if (view.opaque) { view.opaque = NO; view.layer.opaque = NO; }
-    if ([view isKindOfClass:UIScrollView.class]) return;
+    if ([view isKindOfClass:UIScrollView.class]) {
+        // The full-width list can receive its native grey after viewDidLoad.
+        holdShareBacking(view);
+        return;
+    }
     for (UIView *sub in view.subviews) clearNativeShareSurfaces(sub, pane, depth+1);
+}
+
+// Run before UIKit commits the presentation's first frame, and again if the
+// wrapper's initial size was zero. Keep the known structural spine clear even
+// while the list is not yet attached. The glass belongs only to the outer pane.
+static void prepareLegacyShareSheet(UIViewController *c, UIPresentationController *pc) {
+    if (!SGUseLegacyGlass()) return;
+    UIView *root = c.viewIfLoaded;
+    if (!root) return;
+    if (!pc) pc = sharePresentation(c);
+    UIView *presented = pc.presentedViewController.viewIfLoaded;
+    UIView *outer = nativeSharePane(root, pc);
+    UIView *boundary = outer ?: presented;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    holdShareBacking(root);
+    if (boundary && (root == boundary || [root isDescendantOfView:boundary])) {
+        for (UIView *v = root; v; v = v.superview) {
+            holdShareBacking(v);
+            if (v == boundary) break;
+        }
+    }
+    if (root.bounds.size.width > 1) clearNativeShareSurfaces(root, root, 0);
+    if (outer) {
+        UIView *pane = c.navigationController.presentationController.presentedView;
+        if (!pane) pane = c.navigationController.view.superview;
+        if (pane && pane != outer && [pane isDescendantOfView:outer] && !objc_getAssociatedObject(pane, &kShareInnerPrepared)) {
+            SGRRemoveSheetGlass(pane);
+            objc_setAssociatedObject(pane, &kShareInnerPrepared, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            holdShareBacking(pane);
+        }
+        UIView *glass = objc_getAssociatedObject(outer, &kLegacyShareMaterial);
+        if (!glass || glass.superview != outer || sgr_sheetChromeRoot != outer ||
+            !CGRectEqualToRect(glass.frame, outer.bounds)) {
+            glass = SGRGlassSheetView(outer);
+            if (glass) objc_setAssociatedObject(outer, &kLegacyShareMaterial, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (glass) SGRDimSheetGlass(glass, 0.52);
+        if (!outer.clipsToBounds) outer.clipsToBounds = YES;
+        clearNativeShareSurfaces(outer, outer, 0);
+    }
+    [CATransaction commit];
 }
 
 static void shareGlass(UIViewController *c) {
     UIView *root = c.viewIfLoaded;
     if (!root) return;
-    // The modal's view is available in viewWillAppear:, before the first
-    // visible frame. Dress it then; requiring window caused a grey flash.
     UIView *pane = c.navigationController.presentationController.presentedView;
     if (!pane) pane = c.navigationController.view.superview;
     BOOL legacy = SGUseLegacyGlass();
-    UIView *outer = legacy ? nativeSharePane(root) : SGRSheetPaneOf(root);
-    if (legacy && outer) {
-        if (pane && pane != outer && [pane isDescendantOfView:outer] && !objc_getAssociatedObject(pane, &kShareInnerPrepared)) {
-            SGRRemoveSheetGlass(pane);
-            objc_setAssociatedObject(pane, &kShareInnerPrepared, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        // The user wants the same thick sheet with a 52% film inside the
-        // glass, below its rim (not a second full-screen UIKit dimmer).
-        UIView *glass = SGRGlassSheetView(outer);
-        if (glass) SGRDimSheetGlass(glass, 0.52);
-        outer.clipsToBounds = YES;
-        clearNativeShareSurfaces(outer, outer, 0);
+    UIView *outer = SGRSheetPaneOf(root);
+    if (legacy) {
+        prepareLegacyShareSheet(c, nil);
     } else if (!legacy && outer && pane && pane != outer) {
         // The sheet owns one glass pane. In Round 7 the inner navigation
         // container's glass was torn down on EVERY viewDidLayoutSubviews,
@@ -255,24 +386,10 @@ static void shareGlass(UIViewController *c) {
     glassAction(SGRFindByIdentifier(root, @"CreateGroup.Row", &kShareRow), &kShareRow);
     glassAction(SGRFindByIdentifier(root, @"InviteLink.Row", &kShareInvite), &kShareInvite);
     glassNamedActions(root);
-    // Create Group keeps its icon disc. The self-recipient is the explicit
-    // exception: an inset row capsule, not a full-width rectangular sheet.
+    // All list rows stay unglassed; the self recipient gets only its avatar disc.
     UIView *create = SGRFindByIdentifier(root, @"CreateGroup.Row", &kShareRow);
     removeWideGlassFromShareRow(create);
-    SGForEachView(root, ^(UIView *v) {
-        if (![v.accessibilityIdentifier isEqualToString:@"User.Row.Chat"]) return;
-        BOOL own = [v.accessibilityLabel containsString:@"(you)"];
-        UIView *old = objc_getAssociatedObject(v,&kSelfRecipient);
-        if (legacy && own && v.bounds.size.width > 40 && v.bounds.size.height > 8) {
-            if (!old) removeWideGlassFromShareRow(v);
-            SGRGlassCapsuleInside(v,&kSelfRecipient,
-                CGSizeMake(v.bounds.size.width-24, v.bounds.size.height-8),NO);
-        } else {
-            [old removeFromSuperview];
-            if (old) objc_setAssociatedObject(v,&kSelfRecipient,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if (own) removeWideGlassFromShareRow(v);
-        }
-    });
+    SGForEachView(root, ^(UIView *v) { dressSelfRow(v); });
     // In Add people the Cancel navigation action is an Encore tertiary text
     // button, not the standard UIKit back control.
     UIView *content = SGRChildNamed(bar, @"_UINavigationBarContentView");
@@ -298,7 +415,9 @@ static void shareGlass(UIViewController *c) {
 // the first layout, not after the share controller eventually lays out again.
 static void dressEarlyShareAction(UIView *view) {
     NSString *identifier = view.accessibilityIdentifier;
-    if ([identifier isEqualToString:@"CreateGroup.Row"])
+    if ([identifier isEqualToString:@"User.Row.Chat"])
+        dressSelfRow(view);
+    else if ([identifier isEqualToString:@"CreateGroup.Row"])
         glassAction(view, &kShareRow);
     else if ([identifier isEqualToString:@"InviteLink.Row"])
         glassAction(view, &kShareInvite);
@@ -307,9 +426,71 @@ static void dressEarlyShareAction(UIView *view) {
         glassNamedActions(view);
 }
 
+// UIKit owns the first frame; the page's viewDidLayoutSubviews can happen
+// only after the presentation has begun. Prepare after UIKit creates/positions
+// its wrapper, still in the same transaction, rather than a delayed retry.
+static UIViewController *chatShareIn(UIViewController *c) {
+    if (!c || !chatShareClass) return nil;
+    if ([c isKindOfClass:chatShareClass]) return c;
+    for (UIViewController *child in c.childViewControllers) {
+        UIViewController *found = chatShareIn(child);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void preparePresentedChatShare(UIPresentationController *pc, BOOL force) {
+    UIViewController *chat = chatShareIn(pc.presentedViewController);
+    UIView *root = chat.viewIfLoaded;
+    if (!root) return;
+    UIView *outer = nativeSharePane(root, pc);
+    UIView *glass = outer ? objc_getAssociatedObject(outer, &kLegacyShareMaterial) : nil;
+    // Presentation layout is also called while dragging a fully dressed sheet.
+    // The regular page pass and the material's autoresizing cover that case.
+    if (!force && glass && glass.superview == outer && CGRectEqualToRect(glass.frame, outer.bounds)) return;
+    prepareLegacyShareSheet(chat, pc);
+}
+
+%group SGRLegacyChatShareOpening
+%hook SGRChatShareOpeningPage
+- (void)viewDidLoad {
+    %orig;
+    prepareLegacyShareSheet((UIViewController *)self, nil);
+}
+%end
+%end
+
+%group SGRLegacyChatSharePresentation
+%hook SGRChatSharePresentationController
+- (void)presentationTransitionWillBegin {
+    preparePresentedChatShare((UIPresentationController *)self, YES);
+    %orig;
+    preparePresentedChatShare((UIPresentationController *)self, YES);
+}
+- (void)containerViewWillLayoutSubviews {
+    %orig;
+    preparePresentedChatShare((UIPresentationController *)self, NO);
+}
+- (void)containerViewDidLayoutSubviews {
+    %orig;
+    preparePresentedChatShare((UIPresentationController *)self, NO);
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI() || !SGBelowiOS26()) return;
     Class row = SGRSwiftClass(@"LegacyUI_ECMCoreKit", @"InteractableLayoutBackingButton");
     if (row) SGRPassView(row, ^(UIView *view) { dressEarlyShareAction(view); });
+    chatShareClass = SGRSwiftClass(@"Campfire_SharePageImpl", @"ChatSharePageViewController");
+    if (SGUseLegacyGlass() && chatShareClass) {
+        Class stack = NSClassFromString(@"_TtCE14Encore_FaceKitO16EncoreFoundation6Encore13FaceStackView");
+        if (stack) SGRPassView(stack, ^(UIView *view) { dressSelfAvatar(view); });
+        %init(SGRLegacyChatShareOpening, SGRChatShareOpeningPage = chatShareClass);
+        Class presentation = NSClassFromString(@"_UIPageSheetPresentationController");
+        if (presentation) {
+            %init(SGRLegacyChatSharePresentation, SGRChatSharePresentationController = presentation);
+        }
+    }
     SGRPassSwiftController(@"Campfire_SharePageImpl", @"ChatSharePageViewController", ^(UIViewController *c) { shareGlass(c); });
 }
