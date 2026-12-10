@@ -716,6 +716,13 @@ def main():
                     if len(added)==1:
                         address = next(iter(added))
                         time.sleep(.6)
+                        current = panel_map()
+                        parent_alphas = {key: float(field(current[key], 'alpha')) for key in before if key in current}
+                        if set(parent_alphas) != set(before) or any(abs(alpha-1)>0.01 for alpha in parent_alphas.values()):
+                            raise RuntimeError(f'Chrome parent lost opacity: {parent_alphas}')
+                        save(root/'chrome-more-anchors.json', {'parentAlphas':parent_alphas,
+                             'rootSources': {key: field(current[key], 'chromeSource') for key in parent_alphas},
+                             'submenuSource':field(current[address], 'chromeSource')})
                         return address
                     time.sleep(.15)
                 raise RuntimeError('No new More panel')

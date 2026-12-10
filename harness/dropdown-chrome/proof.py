@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Portable checks of the actual Chrome corner and shared selection poses.
+"""Portable checks of the actual Chrome source-rectangle and shared selection poses.
 Does not substitute for UIKit gesture or animation testing.
 """
 from pathlib import Path
@@ -29,6 +29,9 @@ shim = r'''
 typedef double CGFloat;
 typedef struct {double x,y;} CGPoint;
 typedef struct {double width,height;} CGSize;
+typedef struct {CGPoint origin;CGSize size;} CGRect;
+#define CGRectGetMidX(r) ((r).origin.x+(r).size.width/2)
+#define CGRectGetMidY(r) ((r).origin.y+(r).size.height/2)
 typedef struct {double a,b,c,d,tx,ty;} CGAffineTransform;
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define MIN(a,b) ((a)<(b)?(a):(b))
@@ -39,21 +42,30 @@ static CGAffineTransform CGAffineTransformMake(double a,double b,double c,double
 '''
 checks = r'''
 int main(void) {
-    unsigned corners=0,poses=0;
+    unsigned sources=0,poses=0;
     for(int w=200;w<=420;w+=10) for(int h=44;h<=800;h+=7)
-        for(int x=-1;x<=1;x+=2) for(int y=-1;y<=1;y+=2) {
-            CGSize size={w,h}; CGPoint corner={x,y};
+        for(int x=-1;x<=1;x+=2) for(int y=-1;y<=1;y+=2) for(int row=0;row<2;row++) {
+            CGSize size={w,h}; CGPoint center={201,437};
+            // Include anchors outside the final clamped rect and rows at
+            // different scroll offsets. The source and target need not overlap.
+            CGRect source={{201+x*140,437+y*340},{row?230:44,row?42:44}};
             reduce=0;
-            CGAffineTransform t=chromeMenuTransform(size,corner);
-            assert(t.a>0 && t.a<0.5 && t.a==t.d && t.b==0 && t.c==0);
-            // UIKit's transform is about the centre: the selected corner stays fixed.
-            assert(fabs(t.a*w*x/2+t.tx-w*x/2.0)<1e-8);
-            assert(fabs(t.d*h*y/2+t.ty-h*y/2.0)<1e-8);
+            CGAffineTransform t=chromeMenuTransform(size,center,source);
+            assert(t.a>0 && t.d>0 && t.b==0 && t.c==0);
+            assert(fabs(center.x+t.tx-t.a*w/2-source.origin.x)<1e-8);
+            assert(fabs(center.y+t.ty-t.d*h/2-source.origin.y)<1e-8);
+            assert(fabs(t.a*w-source.size.width)<1e-8);
+            assert(fabs(t.d*h-source.size.height)<1e-8);
             reduce=1;
-            t=chromeMenuTransform(size,corner);
+            t=chromeMenuTransform(size,center,source);
             assert(t.a==1 && t.d==1 && t.tx==0 && t.ty==0);
-            corners++;
+            sources++;
         }
+    reduce=0;
+    CGAffineTransform invalid=chromeMenuTransform((CGSize){250,520},(CGPoint){250,300},(CGRect){{0,0},{0,0}});
+    assert(invalid.a==1 && invalid.d==1 && invalid.tx==0 && invalid.ty==0);
+    invalid=chromeMenuTransform((CGSize){250,520},(CGPoint){250,300},(CGRect){{INFINITY,0},{44,44}});
+    assert(invalid.a==1 && invalid.d==1 && invalid.tx==0 && invalid.ty==0);
     for(int x=-1000;x<=1000;x+=20) for(int y=-1000;y<=1000;y+=20) {
         CGAffineTransform t=dropdownSelectionPose((CGPoint){x,y},(CGSize){250,520},(CGPoint){1,1});
         assert(t.a>=0.98 && t.a<=1.02 && t.d>=0.98 && t.d<=1.02);
@@ -61,7 +73,7 @@ int main(void) {
         assert(t.b==0 && t.c==0);
         poses++;
     }
-    printf("OK: %u fixed-corner / Reduce Motion combinations, %u bounded selection poses\n",corners,poses);
+    printf("OK: %u source-rectangle / Reduce Motion combinations, %u bounded selection poses\n",sources,poses);
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:
