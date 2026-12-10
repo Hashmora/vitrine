@@ -30,7 +30,8 @@ names = ('morphMix', 'morphClamp', 'morphSmooth', 'morphGeometry',
          'dropdownRootReverseLens', 'dropdownUsesHostedClose',
          'dropdownHostedCloseOpacity', 'dropdownHostedCloseBlur',
          'dropdownAnchorFaceOpacity', 'morphRect', 'dropdownSubmenuReturnProgress',
-         'dropdownCollapseFrame', 'dropdownStackClosingTransform', 'dropdownStackClosingOpacity')
+         'dropdownCollapseFrame', 'dropdownStackClosingTransform', 'dropdownStackClosingOpacity',
+         'dropdownSpringProgress', 'dropdownSubmenuProgress', 'dropdownSubmenuFrame', 'dropdownStackPose')
 shim = r'''
 #include <assert.h>
 #include <math.h>
@@ -119,7 +120,32 @@ int main(void) {
         }
         assert(lastAlpha<1e-9);
     }
-    printf("OK: 32 routing combinations, 1001 blur/fade samples, %d reverse poses, %d synchronized stack poses\n",poses,stackPoses);
+    int submenuSamples=0;
+    for(int h=44;h<=520;h+=7) for(int rowY=65;rowY<=600;rowY+=31) {
+        CGRect row=CGRectMake(144,rowY,230,42), settled=CGRectMake(132,70,250,h);
+        eq(dropdownSubmenuFrame(row,settled,0),row);
+        eq(dropdownSubmenuFrame(row,settled,1),settled);
+        eq(dropdownCollapseFrame(settled,row,0,1),settled);
+        eq(dropdownCollapseFrame(settled,row,1,1),row);
+        CGSize size={250,h};
+        for(int i=0;i<=100;i++) {
+            CGFloat t=i/100., offset=8*dropdownSubmenuProgress(t);
+            CGRect f=dropdownSubmenuFrame(row,settled,t);
+            assert(isfinite(f.origin.x)&&isfinite(f.origin.y)&&f.size.width>0&&f.size.height>0);
+            CGAffineTransform a=dropdownStackPose(size,offset);
+            // Right and top edges remain fixed; centre recedes up and right.
+            assert(a.a>=.955-1e-9&&a.a<=1&&a.d==a.a);
+            assert(a.tx>=0&&a.ty<=0);
+            assert(fabs(a.tx+a.a*size.width/2-size.width/2)<1e-8);
+            assert(fabs(a.ty-a.d*size.height/2+size.height/2)<1e-8);
+            CGAffineTransform r=dropdownStackPose(size,offset*(1-dropdownSubmenuReturnProgress(t)));
+            assert(r.a>=.955-1e-9&&r.a<=1);
+            submenuSamples++;
+        }
+        CGAffineTransform end=dropdownStackPose(size,8), back=dropdownStackPose(size,0);
+        assert(fabs(end.a-.955)<1e-9&&back.a==1&&back.tx==0&&back.ty==0);
+    }
+    printf("OK: 32 routing combinations, 1001 blur/fade samples, %d reverse poses, %d synchronized stack poses, %d submenu/parent poses\n",poses,stackPoses,submenuSamples);
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:

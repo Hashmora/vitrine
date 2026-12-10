@@ -704,11 +704,13 @@ def main():
                 reply = req('get', id=DROPDOWN, index=v['index'], path=path)
                 if not reply.get('ok'): raise RuntimeError(f'{path}: {reply}')
                 return reply.get('value')
+            chrome_parent = {}
             def open_chrome_more():
                 action('tap', id='Context menu')
                 wait_id('Vitrine.Dropdown.More', 10)
                 time.sleep(.45)
                 before = panel_map()
+                chrome_parent.update(before)
                 action('tap', id='Vitrine.Dropdown.More')
                 deadline = time.monotonic()+8
                 while time.monotonic() < deadline:
@@ -720,7 +722,14 @@ def main():
                         parent_alphas = {key: float(field(current[key], 'alpha')) for key in before if key in current}
                         if set(parent_alphas) != set(before) or any(abs(alpha-1)>0.01 for alpha in parent_alphas.values()):
                             raise RuntimeError(f'Chrome parent lost opacity: {parent_alphas}')
+                        offsets = {key: float(field(current[key], 'stackOffset')) for key in parent_alphas}
+                        borders = {key: float(field(v, 'layer.borderWidth')) for key,v in current.items()}
+                        if any(abs(v-8)>0.05 for v in offsets.values()) or not offsets:
+                            raise RuntimeError(f'Chrome parent did not recede: {offsets}')
+                        if any(abs(v-1)>0.01 for v in borders.values()):
+                            raise RuntimeError(f'Chrome perimeter missing: {borders}')
                         save(root/'chrome-more-anchors.json', {'parentAlphas':parent_alphas,
+                             'parentStackOffsets':offsets,'borderWidths':borders,
                              'rootSources': {key: field(current[key], 'chromeSource') for key in parent_alphas},
                              'submenuSource':field(current[address], 'chromeSource')})
                         return address
@@ -757,7 +766,22 @@ def main():
                 if down<=start+1 or back>=down-1:
                     raise RuntimeError(f'More did not scroll both ways: {start}, {down}, {back}')
             transition('chrome_more_scroll', check_scroll)
-            transition('chrome_more_close', dismiss_timed_menu)
+            def check_back():
+                wait_id('Vitrine.Dropdown.Back', 5)
+                action('tap', id='Vitrine.Dropdown.Back')
+                deadline=time.monotonic()+5
+                while time.monotonic()<deadline:
+                    current=panel_map()
+                    if set(current)==set(chrome_parent):
+                        offsets={key:float(field(v,'stackOffset')) for key,v in current.items()}
+                        alphas={key:float(field(v,'alpha')) for key,v in current.items()}
+                        if all(abs(v)<0.05 for v in offsets.values()) and all(abs(v-1)<0.01 for v in alphas.values()):
+                            save(root/'chrome-more-back.json', {'offsets':offsets,'alphas':alphas})
+                            return
+                    time.sleep(.15)
+                raise RuntimeError('Chrome parent did not restore after Back')
+            transition('chrome_more_back', check_back)
+            transition('chrome_root_close', dismiss_timed_menu)
         if a.section == 'sort-more':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
