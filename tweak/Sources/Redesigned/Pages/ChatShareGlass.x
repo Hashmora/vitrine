@@ -15,10 +15,22 @@ static CFTimeInterval pendingChatUntil;
 static NSHashTable<UITouch *> *chatOpeningTouches;
 
 // The destination's controller does not exist when the initial page loader
-// is presented. Identify the New message action before its native dispatch,
+// is presented. Identify New message or its Create group action before native dispatch,
 // and bind that one opening to the UIKit presentation (never all page sheets).
 // No extra recognizer, navigation request or artificial loading delay.
-static BOOL isNewMessageSource(UIView *view) {
+static BOOL isCreateGroupSource(UIView *view) {
+    BOOL row = NO;
+    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
+        if ([v.accessibilityIdentifier isEqualToString:@"CreateGroup.Row"]) row = YES;
+        if (row && SGClassNamed(v.class, @"Campfire_SharePageImpl") &&
+            SGClassNamed(v.class, @"CreateGroupElement")) return YES;
+        if ([v isKindOfClass:UIScrollView.class]) break;
+    }
+    return NO;
+}
+
+static BOOL isChatOpeningSource(UIView *view) {
+    if (isCreateGroupSource(view)) return YES;
     BOOL named = NO;
     for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
         if ([v.accessibilityIdentifier isEqualToString:@"Components.UI.ChatNewMessageRow"] ||
@@ -31,13 +43,14 @@ static BOOL isNewMessageSource(UIView *view) {
     return NO;
 }
 
-static BOOL isNewMessageTouch(UITouch *touch) {
+static BOOL isChatOpeningTouch(UITouch *touch) {
     UIView *view = touch.view;
     if (!view) return NO;
-    if (isNewMessageSource(view)) return YES;
+    if (isChatOpeningSource(view)) return YES;
     BOOL inDrawerOrMessages = NO;
     for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
-        if ([v.accessibilityIdentifier isEqualToString:@"SideDrawerView"] ||
+        if (objc_getAssociatedObject(v, &kLegacyShareMaterial) ||
+            [v.accessibilityIdentifier isEqualToString:@"SideDrawerView"] ||
             SGClassNamed(v.class, @"Campfire_RecentChatsPageImpl") ||
             SGClassNamed(v.class, @"Campfire_RecentsImpl")) { inDrawerOrMessages = YES; break; }
     }
@@ -47,7 +60,8 @@ static BOOL isNewMessageTouch(UITouch *touch) {
     for (UIView *v = view; v && v.bounds.size.height <= 90 &&
          ![v isKindOfClass:UIScrollView.class]; v = v.superview) {
         UIView *source = SGFirstView(v, ^BOOL(UIView *sub) {
-            return [sub.accessibilityIdentifier isEqualToString:@"Components.UI.ChatNewMessageRow"] &&
+            return ([sub.accessibilityIdentifier isEqualToString:@"Components.UI.ChatNewMessageRow"] ||
+                    isCreateGroupSource(sub)) &&
                 !sub.hidden && sub.alpha > 0.01 && CGRectContainsPoint(sub.bounds, [touch locationInView:sub]);
         });
         if (source) return YES;
@@ -309,6 +323,15 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
     NSNumber *stage = objc_getAssociatedObject(host, &kChatStage);
     NSInteger nextStage = root ? 2 : 1;
     BOOL sameStage = stage.integerValue == nextStage;
+    // UIKit can lay out the presenting sheet while its child animates. Each
+    // presentation owns a material; only the front sheet owns the global paint
+    // watcher. Never let a background sheet repeatedly claim that watcher.
+    UIViewController *childSheet = host.presentedViewController;
+    UIPresentationController *childPC = childSheet.presentationController;
+    BOOL coveredByChat = childPC && childPC != pc &&
+        [objc_getAssociatedObject(childPC, &kChatPresentation) boolValue] &&
+        !childSheet.isBeingDismissed;
+    BOOL ownsPaint = !coveredByChat;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     holdShareBacking(presented);
@@ -322,6 +345,16 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
         }
     }
     if (root) holdShareBacking(root);
+    // The loader and shadow wrapper may receive their opaque backing before
+    // the template has nonzero bounds. Hold their structural paint now.
+    if (!sameStage || force || nextStage == 1) {
+        UIView *loaderView = SGFirstView(presented, ^BOOL(UIView *v) {
+            return [v.accessibilityIdentifier isEqualToString:@"PageLoader.LoadingView"];
+        });
+        holdShareBacking(loaderView);
+    }
+    if (outer && [NSStringFromClass(outer.superview.class) isEqualToString:@"UIDropShadowView"])
+        holdShareBacking(outer.superview);
     UIView *boundary = outer ?: presented;
     UIView *spine = root ?: presented;
     if (spine == boundary || [spine isDescendantOfView:boundary]) {
@@ -333,7 +366,7 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
     // Even on an otherwise unchanged layout a new spinner can have joined
     // the host. Clear the structural roots above first, then skip the sweep.
     if (!force && sameStage && glass && glass.superview == outer &&
-        sgr_sheetChromeRoot == outer && CGRectEqualToRect(glass.frame, outer.bounds)) {
+        (coveredByChat || sgr_sheetChromeRoot == outer) && CGRectEqualToRect(glass.frame, outer.bounds)) {
         [CATransaction commit];
         return;
     }
@@ -346,10 +379,13 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
             objc_setAssociatedObject(pane, &kShareInnerPrepared, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             holdShareBacking(pane);
         }
-        if (!glass || glass.superview != outer || sgr_sheetChromeRoot != outer ||
+        if (!glass || glass.superview != outer || (ownsPaint && sgr_sheetChromeRoot != outer) ||
             !CGRectEqualToRect(glass.frame, outer.bounds)) {
+            UIView *priorPaintRoot = sgr_sheetChromeRoot;
             glass = SGRGlassSheetView(outer);
             if (glass) objc_setAssociatedObject(outer, &kLegacyShareMaterial, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (coveredByChat && priorPaintRoot && priorPaintRoot != outer)
+                sgr_sheetChromeRoot = priorPaintRoot;
         }
         if (glass) {
             SGRDimSheetGlass(glass, 0.52);
@@ -372,9 +408,11 @@ static void prepareLegacyShareSheet(UIViewController *c, UIPresentationControlle
     holdShareBacking(root);
     if (!pc) pc = sharePresentation(c);
     if (pc) {
+        BOOL alreadyMarked = [objc_getAssociatedObject(pc, &kChatPresentation) boolValue];
         objc_setAssociatedObject(pc, &kChatPresentation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UIWindow *window = pc.containerView.window ?: pc.presentingViewController.viewIfLoaded.window;
-        if (window && window == pendingChatWindow) { pendingChatWindow = nil; pendingChatUntil = 0; }
+        // A relayout of the parent must not consume the child opening token.
+        if (!alreadyMarked && window && window == pendingChatWindow) { pendingChatWindow = nil; pendingChatUntil = 0; }
         prepareLegacyShareHost(pc, c, NO);
         return;
     }
@@ -602,11 +640,11 @@ static void prepareChatLoader(UIViewController *controller) {
 - (void)sendEvent:(UIEvent *)event {
     if (event.type == UIEventTypeTouches) {
         for (UITouch *touch in event.allTouches) {
-            if (touch.phase == UITouchPhaseBegan && isNewMessageTouch(touch)) {
+            if (touch.phase == UITouchPhaseBegan && isChatOpeningTouch(touch)) {
                 if (!chatOpeningTouches) chatOpeningTouches = [NSHashTable weakObjectsHashTable];
                 [chatOpeningTouches addObject:touch];
             } else if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
-                if (touch.phase == UITouchPhaseEnded && [chatOpeningTouches containsObject:touch] && isNewMessageTouch(touch))
+                if (touch.phase == UITouchPhaseEnded && [chatOpeningTouches containsObject:touch] && isChatOpeningTouch(touch))
                     expectChatPresentation(touch.window);
                 [chatOpeningTouches removeObject:touch];
             }
@@ -619,11 +657,11 @@ static void prepareChatLoader(UIViewController *controller) {
 - (void)sendAction:(SEL)action to:(id)target forEvent:(UIEvent *)event {
     BOOL activation = !event;
     for (UITouch *touch in event.allTouches) if (touch.phase == UITouchPhaseEnded) { activation = YES; break; }
-    if (activation && isNewMessageSource((UIView *)self)) expectChatPresentation(((UIView *)self).window);
+    if (activation && isChatOpeningSource((UIView *)self)) expectChatPresentation(((UIView *)self).window);
     %orig;
 }
 - (void)sendAction:(UIAction *)action {
-    if (isNewMessageSource((UIView *)self)) expectChatPresentation(((UIView *)self).window);
+    if (isChatOpeningSource((UIView *)self)) expectChatPresentation(((UIView *)self).window);
     %orig;
 }
 %end
