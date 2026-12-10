@@ -37,7 +37,7 @@ def main():
     p.add_argument('--udid', default='ED66415E-FC8E-44EA-B306-33BB985B9CE8')
     p.add_argument('--port', type=int, default=8087)
     p.add_argument('--playlist-uri', help='Optional Spotify playlist URI to open automatically; otherwise use the current playlist.')
-    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview', 'library-search', 'shared-header', 'shared-header-coverage'), default='all')
+    p.add_argument('--section', choices=('all', 'playlist', 'queue', 'sort', 'library-create', 'sort-more', 'main-search', 'dj-preview', 'library-search', 'shared-header', 'shared-header-coverage', 'chrome-more'), default='all')
     p.add_argument('--library-tab-title', default='Your Library', help='Localized library tab title for the library-search check.')
     p.add_argument('--library-playlists-title', default='Playlists', help='Localized Library Playlists filter for shared-header capture.')
     p.add_argument('--home-tab-title', default='Home')
@@ -685,6 +685,72 @@ def main():
             save(root/'shared-header-route-log.json', req('log', since=route_log_start))
             if any(v['status']=='failed' for v in results.values()):
                 raise RuntimeError('One or more toolbar coverage checks failed; see shared-header-coverage.json')
+        if a.section == 'chrome-more':
+            # Run with Legacy Chrome selected and a playing track. The same
+            # actual finger swipe must scroll More without firing a row.
+            if shown(DROPDOWN): dismiss_timed_menu()
+            if not shown('Context menu'):
+                action('player.open')
+            wait_id('Context menu', 8)
+            def panel_map():
+                panels = {}
+                for v in req('find', id=DROPDOWN).get('views', []):
+                    if not v.get('shown'): continue
+                    desc = req('get', id=DROPDOWN, index=v['index'], path='description')
+                    address = re.search(r'0x[0-9a-fA-F]+', str(desc.get('value', '')))
+                    if address: panels[address.group(0)] = v
+                return panels
+            def field(v, path):
+                reply = req('get', id=DROPDOWN, index=v['index'], path=path)
+                if not reply.get('ok'): raise RuntimeError(f'{path}: {reply}')
+                return reply.get('value')
+            def open_chrome_more():
+                action('tap', id='Context menu')
+                wait_id('Vitrine.Dropdown.More', 10)
+                time.sleep(.45)
+                before = panel_map()
+                action('tap', id='Vitrine.Dropdown.More')
+                deadline = time.monotonic()+8
+                while time.monotonic() < deadline:
+                    added = set(panel_map())-set(before)
+                    if len(added)==1:
+                        address = next(iter(added))
+                        time.sleep(.6)
+                        return address
+                    time.sleep(.15)
+                raise RuntimeError('No new More panel')
+            more_address = []
+            transition('chrome_more_open', lambda: more_address.append(open_chrome_more()))
+            def check_scroll():
+                address = more_address[0]
+                def front():
+                    panel = panel_map().get(address)
+                    if not panel: raise RuntimeError('More panel was dismissed or recreated')
+                    return panel
+                v = front()
+                if str(field(v,'elasticEnabled')).lower() not in ('1','true','yes'):
+                    raise RuntimeError('Shared legacy gestures inactive; check mode and Reduce Motion')
+                if str(field(v,'scroll.scrollEnabled')).lower() not in ('1','true','yes'):
+                    save(root/'chrome-more-scroll.json', {'status':'not-tested','reason':'More content fits viewport'})
+                    return
+                def offset():
+                    val = field(front(),'scroll.contentOffset')
+                    nums = re.findall(r'[-+]?\d+(?:\.\d+)?', str(val))
+                    if len(nums)!=2: raise RuntimeError(f'Cannot read scroll offset: {val}')
+                    return float(nums[1])
+                x,y,w,h = v['frame']
+                sx=round(x+w*.5); upper=round(y+h*.28); lower=round(y+h*.78)
+                start=offset()
+                action('swipe', **{'from':f'{sx},{lower}','to':f'{sx},{upper}','duration':.55})
+                time.sleep(.8); down=offset()
+                action('swipe', **{'from':f'{sx},{upper}','to':f'{sx},{lower}','duration':.55})
+                time.sleep(.8); back=offset()
+                save(root/'chrome-more-scroll.json', {'status':'passed' if down>start+1 and back<down-1 else 'failed',
+                                                      'before':start,'scrolled':down,'returned':back,'panel':address})
+                if down<=start+1 or back>=down-1:
+                    raise RuntimeError(f'More did not scroll both ways: {start}, {down}, {back}')
+            transition('chrome_more_scroll', check_scroll)
+            transition('chrome_more_close', dismiss_timed_menu)
         if a.section == 'sort-more':
             if a.playlist_uri:
                 if not a.playlist_uri.startswith('spotify:playlist:'): raise RuntimeError('Expected spotify:playlist:… URI')
