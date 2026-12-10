@@ -121,13 +121,38 @@ static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
     SGRHeaderHostSetLocalControls(row, back, more ? @[more] : @[]);
 }
 
+// Keep the window toolbar owned by the player even while its header unit is
+// replaced (DJ/modes) or faded out (lyrics-only). No page-owned overlay.
+%hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostSetPlayerRoute(((UIViewController *)self).viewIfLoaded, YES);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostSetPlayerRoute(((UIViewController *)self).viewIfLoaded, YES);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    SGRHeaderHostRefreshPlayerRoute(((UIViewController *)self).viewIfLoaded);
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    SGRHeaderHostSetPlayerRoute(((UIViewController *)self).viewIfLoaded, NO);
+    %orig;
+}
+%end
+
 %hook _TtC20NowPlaying_ModesImpl18HeaderElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
     glassHeader((UIViewController *)self, SGRPlayerMenuWatch);
 }
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostBeginLocalControls(((UIViewController *)self).viewIfLoaded);
+}
 - (void)viewWillDisappear:(BOOL)animated {
-    SGRHeaderHostCaptureLocalControls(((UIViewController *)self).viewIfLoaded);
+    SGRHeaderHostRetireLocalControls(((UIViewController *)self).viewIfLoaded);
     %orig;
 }
 - (void)viewDidDisappear:(BOOL)animated {
@@ -144,8 +169,12 @@ static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
     %orig;
     glassHeader((UIViewController *)self, SGRDJPlayerMenuWatch);
 }
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    SGRHeaderHostBeginLocalControls(((UIViewController *)self).viewIfLoaded);
+}
 - (void)viewWillDisappear:(BOOL)animated {
-    SGRHeaderHostCaptureLocalControls(((UIViewController *)self).viewIfLoaded);
+    SGRHeaderHostRetireLocalControls(((UIViewController *)self).viewIfLoaded);
     %orig;
 }
 - (void)viewDidDisappear:(BOOL)animated {
@@ -160,5 +189,5 @@ static void glassHeader(UIViewController *unit, void (*watchMenu)(UIView *)) {
     %init;
     Class djHeader = SGRDJClass(@"DJMHeaderElementsUnitViewController");
     if (djHeader) { %init(SGRDJHeaderHooks, SGRDJHeaderUnit = djHeader); }
-    SGRequireClasses(@[@"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit"]);
+    SGRequireClasses(@[@"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit", @"_TtC19NowPlaying_ViewImpl24NowPlayingViewController"]);
 }
