@@ -40,7 +40,7 @@ static BOOL isPremiumBar(UIView *bar) {
 }
 
 
-static BOOL isLikedSongs(UIViewController *headerVC) {
+BOOL SGRPlaylistIsLikedSongs(UIViewController *headerVC) {
     SEL controllerSel = NSSelectorFromString(@"headerController"), modelSel = NSSelectorFromString(@"defaultHeaderViewModel"),
         typeSel = NSSelectorFromString(@"formatListType");
     if (![headerVC respondsToSelector:controllerSel]) return NO;
@@ -59,7 +59,7 @@ static BOOL isPageScrim(UIView *view) {
         if ([v isKindOfClass:UICollectionViewCell.class] || [v isKindOfClass:UITableViewCell.class]) return NO;
     }
     UIViewController *headerVC = SGRPlaylistHeaderOf(view);
-    if (headerVC) return !isLikedSongs(headerVC);
+    if (headerVC) return !SGRPlaylistIsLikedSongs(headerVC);
     // A dressed profile's wash (the HeaderView's GradientView, still #000 at 57% over the header) and the bar's scrim go
     // the same way, and so do the two of a Live Events gallery page (Pages/LiveEvents.x).
     return isDressedPage(view) || SGRGalleryPageOf(view) != nil;
@@ -89,7 +89,7 @@ static BOOL isDressedPage(UIView *bar) {
 
 static BOOL handles(UIView *bar) {
     UIViewController *headerVC = SGRPlaylistHeaderOf(bar);
-    return isPremiumBar(bar) || (headerVC ? !isLikedSongs(headerVC) : isDressedPage(bar));
+    return isPremiumBar(bar) || (headerVC ? !SGRPlaylistIsLikedSongs(headerVC) : isDressedPage(bar));
 }
 
 static void apply(UIView *bar) {

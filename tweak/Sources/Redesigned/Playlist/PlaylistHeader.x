@@ -472,7 +472,15 @@ static void applyToolbar(UIView *headerRoot) {
     // field alone, straight in the header.
     UIView *toolbar = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.Content", &kToolbarKey);
     UIView *field = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
-    UIView *sort = toolbar ? SGRFindByIdentifier(toolbar, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey) : nil;
+    UIView *sort = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey);
+    UIView *page = SGRPlaylistPageOf(headerRoot);
+    UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
+    UIView *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
+    if (page && nativeSort) {
+        SGRPlaylistPlaceSort(page, nativeSort, more);
+        conceal(sort);
+        sort = nil;
+    }
     if (SGBelowiOS26()) {
         UIView *searchGlass = SGRGlassFlatBox(field, &kFieldGlassKey, NO);
         UIView *sortGlass = SGRGlassFlatBox(sort, &kSortGlassKey, NO);
@@ -600,12 +608,12 @@ static void applyHeader(UIView *layout) {
     UIView *fullbleed = fullbleedIn(layout);
     UIView *cover = SGRFindByIdentifier(layout, @"Components.Header.UI.ArtworkImage", &kCoverKey) ?: fullbleed;
     UIView *block = blockIn(layout, cover, fullbleed);
-    if (!block) return;
+    if (!block) { applyToolbar(headerRoot); return; }
 
     UIView *plane = applyBackground(layout);
-    applyToolbar(headerRoot);
     applyScrims(headerRoot);
     SGRHeaderInfo *info = applyInfo(block, headerRoot, headerVC);
+    applyToolbar(headerRoot);
     fadeUnderBar(info, SGRPlaylistPageOf(headerRoot));
 
     // How far the page is pulled down past the top: the plane grows by that much and the block moves with it,
