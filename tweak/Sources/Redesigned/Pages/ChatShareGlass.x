@@ -615,16 +615,14 @@ static BOOL isPendingChatHost(UIPresentationController *pc) {
 
 static void preparePresentedChatShare(UIPresentationController *pc, BOOL force) {
     if (!SGUseLegacyGlass()) return;
-    UIViewController *chat = chatShareIn(pc.presentedViewController, 0);
     BOOL marked = [objc_getAssociatedObject(pc, &kChatPresentation) boolValue];
-    if (!marked && (chat || isPendingChatHost(pc))) {
+    if (!marked) {
+        if (!isPendingChatHost(pc)) return;
         objc_setAssociatedObject(pc, &kChatPresentation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         pendingChatWindow = nil;
         pendingChatUntil = 0;
-        marked = YES;
     }
-    if (!marked) return;
-    prepareLegacyShareHost(pc, chat, force);
+    prepareLegacyShareHost(pc, chatShareIn(pc.presentedViewController, 0), force);
 }
 
 // The host and the template are laid out independently from UIKit's wrapper,
@@ -684,10 +682,12 @@ static void prepareChatLoader(UIViewController *controller) {
     %orig;
     preparePresentedChatShare((UIPresentationController *)self, YES);
 }
-- (void)containerViewWillLayoutSubviews {
-    preparePresentedChatShare((UIPresentationController *)self, NO);
+- (void)dismissalTransitionDidEnd:(BOOL)completed {
     %orig;
-    preparePresentedChatShare((UIPresentationController *)self, NO);
+    if (completed) {
+        objc_setAssociatedObject(self, &kChatPresentation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &kChatStage, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 - (void)containerViewDidLayoutSubviews {
     %orig;
