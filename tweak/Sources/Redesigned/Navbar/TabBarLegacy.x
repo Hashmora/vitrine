@@ -2254,7 +2254,6 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     [searchPill updateSource:searchMode && !inputActive ? browseField : nil frame:sg_trailFrame from:inputActive ? CGRectZero : collapsed];
     // A focused controller temporarily covers Browse. Keep its original
     // top field suppressed until the bottom proxy can take over again.
-    UIView *selectedSource = bar.apartSelected ? bar.apartSource : sourceForItem(bar, bar.lastRealItem);
     if (searchMode && searchPill.superview == host && CGRectGetWidth(sg_trailFrame) >= 40 && browseField)
         SGRLegacySetBrowseSearchHosted(browseField);
     else if (!inputActive)

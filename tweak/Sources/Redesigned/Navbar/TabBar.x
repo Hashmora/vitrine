@@ -951,10 +951,10 @@ static void syncBarCore(UIView *stockBar, NSArray<UIView *> *sources, UIView *ac
         objc_setAssociatedObject(host, &kSearchPillKey, pill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [host addSubview:pill];
     }
-    CGRect slot = systemSearchSlot(host);
-    CGRect collapsed = CGRectMake(width - kPlatterInset - kSearchHeight, CGRectGetMinY(slot), kSearchHeight, kSearchHeight);
+    CGRect searchSlot = systemSearchSlot(host);
+    CGRect collapsed = CGRectMake(width - kPlatterInset - kSearchHeight, CGRectGetMinY(searchSlot), kSearchHeight, kSearchHeight);
     UIView *browse = search && !input ? browseForTab(stockBar, active) : nil;
-    [pill updateSource:browse frame:minimized ? collapsed : slot from:input ? CGRectZero : collapsed];
+    [pill updateSource:browse frame:minimized ? collapsed : searchSlot from:input ? CGRectZero : collapsed];
     if (browse && pill.superview == host) SGRLegacySetBrowseSearchHosted(browse);
     else if (!input) SGRLegacySetBrowseSearchHosted(nil);
 
