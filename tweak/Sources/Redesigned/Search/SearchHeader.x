@@ -363,10 +363,15 @@ static BOOL applyDockVertical(SGRLegacySearchDock *dock, BOOL park, CGFloat focu
     return changed;
 }
 
+static void undockSearch(UIViewController *header, BOOL animate);
+
 void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
     SGRLegacySearchDock *dock = sg_dock;
+    if (!dock) return;
+    UIViewController *header = dock.header;
+    if (!header) { undockSearch(nil, NO); return; }
     if (!dock.ready || !dock.window || dock.closeRequested ||
-        [objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue]) return;
+        [objc_getAssociatedObject(header, &kHeaderLeaving) boolValue]) return;
     // Some tab switches keep the header controller attached. Its window
     // overlay must follow the actual selected tab even without disappearance.
     if (!selected) {
@@ -382,7 +387,7 @@ void SGRLegacyMainSearchTabBarDidLayout(BOOL selected) {
             dock.cancelBacking.alpha = dock.closeButton.alpha = 0;
             [dock.insetText resignFirstResponder];
         }];
-        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     BOOL returning = dock.tabSuspended;
@@ -431,6 +436,9 @@ static void keyboardChanged(NSNotification *note) {
     sg_keyboardDuration = [note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue];
     sg_keyboardCurve = (UIViewAnimationOptions)([note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16);
     SGRLegacySearchDock *dock = sg_dock;
+    if (!dock) return;
+    UIViewController *header = dock.header;
+    if (!header) { undockSearch(nil, NO); return; }
     UIWindow *window = dock.window;
     if (!window || !dock.bottomConstraint || !dock.ready || dock.tabSuspended) return;
     CGFloat overlap = keyboardOverlap(window);
@@ -444,9 +452,9 @@ static void keyboardChanged(NSNotification *note) {
     if (hiding && !dock.softwareKeyboardSeen && !dock.keyboardParked) return;
     CGFloat constant = -kDockGap - overlap;
     if (park) {
-        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     } else if (overlap > 1) {
-        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (dock.floatingEntry) {
         if (park) finishFloatingEntry(dock);
@@ -793,7 +801,6 @@ static void adjustDockList(SGRLegacySearchDock *dock) {
     }
 }
 
-static void undockSearch(UIViewController *header, BOOL animate);
 
 @implementation SGRLegacySearchDock
 - (void)didMoveToWindow {
@@ -849,9 +856,10 @@ static void undockSearch(UIViewController *header, BOOL animate);
             dispatch_async(dispatch_get_main_queue(), ^{
                 SGRLegacySearchDock *dock = weakDock;
                 if (dock && sg_dock == dock && (!fieldFill(dock.nativeRow) || !namedIn(dock.nativeRow, @"SearchBarSearch.CancelButton"))) {
-                    objc_setAssociatedObject(dock.header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                    undockSearch(dock.header, NO);
-                    [dock.header.viewIfLoaded setNeedsLayout];
+                    UIViewController *header = dock.header;
+                    if (header) objc_setAssociatedObject(header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    undockSearch(header, NO);
+                    [header.viewIfLoaded setNeedsLayout];
                 }
             });
         }
@@ -960,8 +968,10 @@ static void undockSearch(UIViewController *header, BOOL animate);
     SGRSetTabBarMinimized(NO, YES);
     CGRect expanded = SGRSearchTabBarSlot(self.window);
     if (!CGRectIsNull(expanded) && CGRectGetWidth(expanded) > kDockHeight*2) sg_originSlot = expanded;
-    objc_setAssociatedObject(self.header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(self.header, &kHeaderParkedSlotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIViewController *header = self.header;
+    if (!header) { undockSearch(nil, NO); return; }
+    objc_setAssociatedObject(header, &kHeaderParkedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(header, &kHeaderParkedSlotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *native = namedIn(self.nativeRow, @"SearchBarSearch.CancelButton");
     if ([native isKindOfClass:UIControl.class]) SGRSendSearchAction((UIControl *)native);
     // If the original action did not dismiss, make the native Cancel
@@ -970,9 +980,10 @@ static void undockSearch(UIViewController *header, BOOL animate);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         SGRLegacySearchDock *dock = weakDock;
         if (!dock || sg_dock != dock) return;
-        objc_setAssociatedObject(dock.header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        undockSearch(dock.header, NO);
-        [dock.header.viewIfLoaded setNeedsLayout];
+        UIViewController *header = dock.header;
+        if (header) objc_setAssociatedObject(header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        undockSearch(header, NO);
+        [header.viewIfLoaded setNeedsLayout];
     });
 }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
@@ -996,12 +1007,13 @@ static void undockSearch(UIViewController *header, BOOL animate);
 static void undockSearch(UIViewController *header, BOOL animate) {
     SGRLegacySearchDock *dock = sg_dock;
     if (!dock || (header && dock.header != header)) return;
-    BOOL leaving = [objc_getAssociatedObject(dock.header, &kHeaderLeaving) boolValue];
+    UIViewController *owner = dock.header;
+    BOOL leaving = owner && [objc_getAssociatedObject(owner, &kHeaderLeaving) boolValue];
     if (leaving && !dock.closeRequested && (dock.keyboardParked || dock.softwareKeyboardSeen)) {
-        objc_setAssociatedObject(dock.header, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(owner, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         CGRect slot = parkedSlotForDock(dock);
         if (!CGRectIsNull(slot) && CGRectContainsRect(dock.window.bounds, slot))
-            objc_setAssociatedObject(dock.header, &kHeaderParkedSlotKey, [NSValue valueWithCGRect:slot], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(owner, &kHeaderParkedSlotKey, [NSValue valueWithCGRect:slot], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     // Switching tabs is not Cancel. Do not leave a window-level pill or a
     // pending reverse animation over the destination tab.
