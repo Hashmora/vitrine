@@ -1008,6 +1008,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
     SGRLegacySearchDock *dock = sg_dock;
     if (!dock || (header && dock.header != header)) return;
     UIViewController *owner = dock.header;
+    SGRFilterHitTest(owner.viewIfLoaded, nil);
     BOOL leaving = owner && [objc_getAssociatedObject(owner, &kHeaderLeaving) boolValue];
     if (leaving && !dock.closeRequested && (dock.keyboardParked || dock.softwareKeyboardSeen)) {
         objc_setAssociatedObject(owner, &kHeaderParkedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1182,6 +1183,18 @@ static BOOL dockSearch(UIViewController *header, UIView *row) {
             if (hadFocus && !text.isFirstResponder) [text becomeFirstResponder];
             return NO;
         }
+        // The header still reserves its old slot. Its empty area passes through
+        // to results while the native filter chips remain interactive.
+        __weak SGRLegacySearchDock *weakHitDock = dock;
+        if (!SGRFilterHitTest(root, ^UIView *(UIView *hit) {
+            UIView *filters = weakHitDock.filterRow;
+            return filters && hit && (hit == filters || [hit isDescendantOfView:filters]) ? hit : nil;
+        })) {
+            objc_setAssociatedObject(header, &kDockFailedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            undockSearch(header, NO);
+            if (hadFocus && !text.isFirstResponder) [text becomeFirstResponder];
+            return NO;
+        }
         // Measure the native row once in the normal configuration, then
         // seed Parked before the first rendered frame on a returning tab.
         if (resumeParked) {
@@ -1336,21 +1349,6 @@ static BOOL inSearchPage(UIView *container) {
 %end
 %end
 
-// The original header still reserves its layout slot. Its now empty part
-// must not eat taps on the list underneath. Keep filter chips interactive.
-%group SGRLegacySearchHeaderHitTesting
-%hook UIView
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = %orig;
-    if (sg_dock.ready && (UIView *)self == sg_dock.header.viewIfLoaded) {
-        UIView *filters = sg_dock.filterRow;
-        return filters && hit && (hit == filters || [hit isDescendantOfView:filters]) ? hit : nil;
-    }
-    return hit;
-}
-%end
-%end
-
 // Enforce the physical leading slot at the native Swift input's write
 // boundary, not by running another dock layout from inside a setter. The
 // container can write frame or center after its own layout pass; a late
@@ -1462,7 +1460,6 @@ static void recordInputSlotWrite(SGRLegacySearchDock *dock, UITextView *text, CG
     Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     if (header) {
         %init(SGRSearchHeaderLifecycle, _TtC18Search_FeatureImpl20HeaderViewController = header);
-        if (SGHidden(SGRKeyBottomSearch)) { %init(SGRLegacySearchHeaderHitTesting); }
     }
     Class container = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C084527MultilineSearchBarContainer");
     if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");

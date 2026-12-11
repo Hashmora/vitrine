@@ -5,7 +5,7 @@
 #import "SGRTokens.h"
 
 static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kSuppressedKey;
-static char kTemporaryAlphaGuardKey;
+static char kTemporaryAlphaGuardKey, kHitTestFilterKey;
 
 #pragma mark - instance subclasses
 
@@ -100,6 +100,24 @@ static void logWatch(UIView *view, SEL selector, BOOL kept, BOOL onClass) {
 }
 
 #pragma mark - views
+
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit)) {
+    if (!view) return NO;
+    if (filter && !objc_getAssociatedObject(view, &kHitTestFilterKey)) {
+        BOOL kept = adopt(view, "SGRHitTest_", ^(Class subclass, Class original) {
+            SEL selector = @selector(hitTest:withEvent:);
+            IMP replaced = class_getMethodImplementation(original, selector);
+            addOverride(subclass, original, selector, ^UIView *(UIView *self, CGPoint point, UIEvent *event) {
+                UIView *hit = ((UIView *(*)(id, SEL, CGPoint, UIEvent *))replaced)(self, selector, point, event);
+                UIView *(^apply)(UIView *) = objc_getAssociatedObject(self, &kHitTestFilterKey);
+                return apply ? apply(hit) : hit;
+            });
+        });
+        if (!kept) return NO;
+    }
+    objc_setAssociatedObject(view, &kHitTestFilterKey, filter, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    return YES;
+}
 
 // Share the class-level setter with permanent suppression, so the two features
 // cannot replace one another's hook on the same Encore class.
