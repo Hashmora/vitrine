@@ -240,15 +240,22 @@ static void dockPlaylistField(UIViewController *controller) {
                 if (live) objc_setAssociatedObject(live, &kDockCloseRequestKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             });
         }
-        UIBarButtonItem *item = nativeCancel;
-        if (item.action && [UIApplication.sharedApplication sendAction:item.action to:item.target from:item forEvent:nil]) return;
         if (liquid) {
-            // Dismiss UIKit's search overlay before popping its playlist page.
-            nativeSearch.active = NO;
-            UINavigationController *nav = page.navigationController;
-            if (page && nav.topViewController == page) [nav popViewControllerAnimated:YES];
+            // UIKit's Cancel only dismisses the search overlay. Close also
+            // returns from the playlist's dedicated search page.
+            UIViewController *overlay = page.presentedViewController;
+            if (![overlay isKindOfClass:UISearchController.class]) overlay = nativeSearch;
+            dispatch_block_t pop = ^{
+                UIViewController *live = weakController;
+                UINavigationController *nav = live.navigationController;
+                if (live && nav.topViewController == live) [nav popViewControllerAnimated:YES];
+            };
+            if (overlay.presentingViewController) [overlay dismissViewControllerAnimated:NO completion:pop];
+            else pop();
             return;
         }
+        UIBarButtonItem *item = nativeCancel;
+        if (item.action && [UIApplication.sharedApplication sendAction:item.action to:item.target from:item forEvent:nil]) return;
         UISearchBar *searchBar = nativeBar;
         if ([searchBar.delegate respondsToSelector:@selector(searchBarCancelButtonClicked:)]) {
             [searchBar.delegate searchBarCancelButtonClicked:searchBar];
