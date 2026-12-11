@@ -48,6 +48,7 @@ static const CGFloat kNavPlatterHeightIconOnly = 62;
 static const CGFloat kNavIconOnlyImageShift = 4; // adaptive (>4 tabs) fallback only
 static const CGFloat kNavItemSpacing = 0;
 static const CGFloat kNavCircleSide = 48;   // fallback size for an apart circle outside compact mode
+static const CGFloat kBottomSearchSide = 48, kBottomSearchMargin = 20;
 static const CGFloat kNavCompactCircleSide = 62; // native compact platter: 54pt rest / 70pt pressed
 
 static inline BOOL SGRIsSandwichCompact(void) {
@@ -300,6 +301,7 @@ static char kNavDimKey, kCircleDimKey;
 - (void)setHeld:(BOOL)held animated:(BOOL)animated;
 // Compact circles retain their 54pt glass; expanded Split Tabs uses 58pt.
 - (void)setCompactSizing:(BOOL)compact;
+- (void)setBottomSearchSizing:(BOOL)bottomSearch;
 // The two outside buttons guard only the OUTWARD backdrop edge.
 - (void)setOutwardRefractionGuardOnLeft:(BOOL)left;
 @end
@@ -320,7 +322,7 @@ static char kNavDimKey, kCircleDimKey;
     CAShapeLayer *_heldPerimeter;
     CAGradientLayer *_heldGlow;
     CAShapeLayer *_heldGlowMask;
-    BOOL _shown, _configured, _open, _compactSizing, _capsuleBacked;
+    BOOL _shown, _configured, _open, _compactSizing, _bottomSearchSizing, _capsuleBacked;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -419,8 +421,8 @@ static char kNavDimKey, kCircleDimKey;
     // Native compact platter is 62pt, its quiet glass inset 4pt: 54pt.
     // Compact: 62pt slot with 54pt glass, aligned with the mini-player.
     // Expanded Split Tabs: 58pt glass, closer to the 62pt full tab platter.
-    CGRect quiet = CGRectInset(bounds, _compactSizing ? 4 : 2,
-                              _compactSizing ? 4 : 2);
+    CGFloat inset = _bottomSearchSizing ? 0 : (_compactSizing ? 4 : 2);
+    CGRect quiet = CGRectInset(bounds, inset, inset);
     if (!CGRectEqualToRect(_pane.frame, quiet)) _pane.frame = quiet;
     CGFloat quietRadius = quiet.size.height / 2;
     SGShapeGlass(_pane, quietRadius, YES);
@@ -490,6 +492,12 @@ static char kNavDimKey, kCircleDimKey;
     [self setNeedsLayout];
 }
 
+- (void)setBottomSearchSizing:(BOOL)bottomSearch {
+    if (_bottomSearchSizing == bottomSearch) return;
+    _bottomSearchSizing = bottomSearch;
+    [self setNeedsLayout];
+}
+
 - (void)setOutwardRefractionGuardOnLeft:(BOOL)left {
     if (_outwardGuardLeft != left) {
         _outwardGuardLeft = left;
@@ -547,6 +555,7 @@ static char kNavDimKey, kCircleDimKey;
 // its own touch target, but uses the SAME legacy lift/release spring constants.
 - (CGAffineTransform)compactPoseForHeld:(BOOL)held {
     CGFloat restScale = _compactSizing ? 54.0 / 70.0 : 58.0 / 74.0;
+    if (_bottomSearchSizing) restScale = kBottomSearchSide / (kBottomSearchSide + 16);
     if (!held || SGRReduceMotion())
         return SGRLegacyGlassPoseTransform(0, restScale, restScale);
     // Keep the small folded/compact controls on their existing horizontal pose.
@@ -2052,9 +2061,10 @@ static CGRect tabOriginFrame(SGRLegacyTabBar *bar, UIView *source, CGRect platte
 // Calculate the wide slot from the composed platter, even before Search
 // becomes the selected mode. Both dock owners use the same coordinates.
 static CGRect wideSearchSlot(UIView *host, CGRect platter) {
-    CGFloat side = MIN(kNavCompactCircleSide, CGRectGetHeight(platter));
-    return CGRectMake(20 + side + 8, CGRectGetMidY(platter) - side/2,
-        SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), 20, side, 8), side);
+    CGFloat side = MIN(kBottomSearchSide, CGRectGetHeight(platter));
+    CGFloat leading = kBottomSearchMargin + side + SGRLegacySearchGap;
+    CGFloat width = SGRTabSearchFieldWidth(CGRectGetWidth(host.bounds), kBottomSearchMargin, side, SGRLegacySearchGap);
+    return CGRectMake(leading, CGRectGetMidY(platter) - side / 2, width, side);
 }
 
 static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, NSArray<UIView *> *sources, CGRect platter, CGRect apartFrame,
@@ -2082,8 +2092,10 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     // When compact mode is active on either the tab bar or mini player, match iOS 26's 48pt visible circle
     // (56pt hit target with 4pt quiet glass inset) at symmetric 28pt visual outer margins.
     BOOL compactSizing = SGRIsSandwichCompact();
-    CGFloat targetCompactSide = compactSizing ? 56 : kNavCompactCircleSide;
-    CGFloat compactEdge = compactSizing ? kNavGlassMargin + 8 : kNavGlassMargin + 5;
+    // Bottom Search owns its row; the general compact tab setting sizes the other tabs.
+    CGFloat targetCompactSide = searchMode ? kBottomSearchSide : (compactSizing ? 56 : kNavCompactCircleSide);
+    CGFloat normalCompactEdge = compactSizing ? kNavGlassMargin + 8 : kNavGlassMargin + 5;
+    CGFloat compactEdge = searchMode ? (sg_minimized ? 21 : kBottomSearchMargin) : normalCompactEdge;
     CGRect card = SGRNowPlayingCardFrameIn(host, NULL);
     CGFloat side = compact ? MIN(targetCompactSide, platter.size.height)
                            : MIN(CGRectIsNull(card) ? kNavCircleSide : card.size.height, platter.size.height);
@@ -2097,7 +2109,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     CGFloat leadSide = MIN(targetCompactSide, platter.size.height);
     CGRect compactLead = CGRectMake(compactEdge,
                                    CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
-    CGRect quietCircle = CGRectInset(compactLead, 4, 4);
+    CGRect quietCircle = searchMode ? compactLead : CGRectInset(compactLead, 4, 4);
     if (wideSearch) sg_trailFrame = wideSearchSlot(host, platter);
     else if (searchMode && sg_minimized) sg_trailFrame = CGRectMake(CGRectGetWidth(host.bounds) - compactMargin - side, circleY, side, side);
     else if (!trailSource) sg_trailFrame = CGRectZero;
@@ -2133,6 +2145,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         [trail setOutwardRefractionGuardOnLeft:NO];
     }
     [lead setCompactSizing:YES];
+    [lead setBottomSearchSizing:searchMode];
     [trail setCompactSizing:compact];
     UIView *leadSource = leavingSearch ? (sourceForItem(bar, lead.item) ?: bar.lastNonSearchSource) : bar.lastNonSearchSource;
     CGRect leadOrigin = tabOriginFrame(bar, leadSource, platter, apartFrame, leadSide);
@@ -2249,8 +2262,9 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         objc_setAssociatedObject(host, &kSearchPillKey, searchPill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [host addSubview:searchPill];
     }
-    CGRect collapsed = CGRectMake(CGRectGetWidth(host.bounds) - 20 - leadSide,
-                                     CGRectGetMidY(platter) - leadSide / 2, leadSide, leadSide);
+    CGFloat searchSide = MIN(kBottomSearchSide, platter.size.height);
+    CGRect collapsed = CGRectMake(CGRectGetWidth(host.bounds) - kBottomSearchMargin - searchSide,
+                                  CGRectGetMidY(platter) - searchSide / 2, searchSide, searchSide);
     [searchPill updateSource:searchMode && !inputActive ? browseField : nil frame:sg_trailFrame from:inputActive ? CGRectZero : collapsed];
     // A focused controller temporarily covers Browse. Keep its original
     // top field suppressed until the bottom proxy can take over again.
