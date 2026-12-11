@@ -115,7 +115,6 @@ static BOOL editable(NSDictionary *entry) {
     return entry[SGRNavbarURI] || !SGRLegacyTabBarOn();
 }
 
-// Takes a tab of Spotify's off the split list.
 static void hideFromSplit(NSString *ident) {
     if (![splitStockIDs() containsObject:ident]) return;
     NSMutableArray<NSDictionary *> *split = [NSMutableArray array];
@@ -771,7 +770,6 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGInsetForBars(self.tableView);
 }
 
-// The preview and the cards, from the list as it stands.
 - (void)showChoices {
     [_preview showEntries:_entries];
     NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
@@ -995,7 +993,6 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 
 - (NSIndexPath *)tableView:(UITableView *)table targetIndexPathForMoveFromRowAtIndexPath:(NSIndexPath *)from toProposedIndexPath:(NSIndexPath *)to {
     if (to.section == SGRNavbarSectionTabs) return to;
-    // Dragged past either end of the list, the tab stops at that end.
     return [NSIndexPath indexPathForRow:to.section < SGRNavbarSectionTabs ? 0 : (NSInteger)_entries.count - 1 inSection:SGRNavbarSectionTabs];
 }
 
@@ -1151,10 +1148,6 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
 @end
 
 UIViewController *SGRNavbarSettingsPage(void) {
-    return [SGRNavbarPage new];
-}
-
-UIViewController *SGRNavbarEditorPage(void) {
     return [SGRNavbarPage new];
 }
 
