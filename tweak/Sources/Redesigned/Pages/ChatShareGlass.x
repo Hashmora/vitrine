@@ -244,11 +244,12 @@ static void dressSelfAvatar(UIView *stack) {
 }
 
 static void dressSelfRow(UIView *row) {
-    if (!SGUseLegacyGlass() || !isShareRecipientRow(row)) return;
+    if (!isShareRecipientRow(row)) return;
     UIView *old = objc_getAssociatedObject(row, &kSelfRecipient);
     [old removeFromSuperview];
     if (old) objc_setAssociatedObject(row, &kSelfRecipient, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if ([row.accessibilityLabel containsString:@"(you)"]) removeWideGlassFromShareRow(row);
+    if (!SGUseLegacyGlass()) return;
     SGForEachView(row, ^(UIView *v) {
         if (SGClassEndsWith(v.class, @"FaceStackView")) dressSelfAvatar(v);
     });
@@ -262,7 +263,7 @@ static UIPresentationController *sharePresentation(UIViewController *c) {
         if (!v.presentingViewController && !v.isBeingPresented) continue;
         UIPresentationController *pc = v.presentationController;
         if (pc.presentedViewController == v &&
-            [NSStringFromClass(pc.class) isEqualToString:@"_UIPageSheetPresentationController"]) return pc;
+            SGClassIs(pc.class, @"_UIPageSheetPresentationController")) return pc;
     }
     return nil;
 }
@@ -276,7 +277,7 @@ static UIView *nativeSharePane(UIView *root, UIPresentationController *pc) {
     // container as the boundary, not the window or a guessed sheet height.
     for (UIView *v = presented; v && v != container; v = v.superview) {
         if (![v isDescendantOfView:container]) break;
-        if (![NSStringFromClass(v.superview.class) isEqualToString:@"UIDropShadowView"]) continue;
+        if (!SGClassIs(v.superview.class, @"UIDropShadowView")) continue;
         if (v.bounds.size.width > 1 && v.bounds.size.height > 1) return v;
     }
     return nil;
@@ -353,7 +354,7 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
         });
         holdShareBacking(loaderView);
     }
-    if (outer && [NSStringFromClass(outer.superview.class) isEqualToString:@"UIDropShadowView"])
+    if (outer && SGClassIs(outer.superview.class, @"UIDropShadowView"))
         holdShareBacking(outer.superview);
     UIView *boundary = outer ?: presented;
     UIView *spine = root ?: presented;
@@ -385,7 +386,7 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
             glass = SGRGlassSheetView(outer);
             if (glass) objc_setAssociatedObject(outer, &kLegacyShareMaterial, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if (coveredByChat && priorPaintRoot && priorPaintRoot != outer)
-                sgr_sheetChromeRoot = priorPaintRoot;
+                SGRSetSheetPaintRoot(priorPaintRoot);
         }
         if (glass) {
             SGRDimSheetGlass(glass, 0.52);
@@ -581,11 +582,11 @@ static void dressEarlyShareAction(UIView *view) {
 // UIKit owns the first frame; the page's viewDidLayoutSubviews can happen
 // only after the presentation has begun. Prepare after UIKit creates/positions
 // its wrapper, still in the same transaction, rather than a delayed retry.
-static UIViewController *chatShareIn(UIViewController *c) {
-    if (!c || !chatShareClass) return nil;
+static UIViewController *chatShareIn(UIViewController *c, NSUInteger depth) {
+    if (!c || !chatShareClass || depth > 6) return nil;
     if ([c isKindOfClass:chatShareClass]) return c;
     for (UIViewController *child in c.childViewControllers) {
-        UIViewController *found = chatShareIn(child);
+        UIViewController *found = chatShareIn(child, depth + 1);
         if (found) return found;
     }
     return nil;
@@ -614,7 +615,7 @@ static BOOL isPendingChatHost(UIPresentationController *pc) {
 
 static void preparePresentedChatShare(UIPresentationController *pc, BOOL force) {
     if (!SGUseLegacyGlass()) return;
-    UIViewController *chat = chatShareIn(pc.presentedViewController);
+    UIViewController *chat = chatShareIn(pc.presentedViewController, 0);
     BOOL marked = [objc_getAssociatedObject(pc, &kChatPresentation) boolValue];
     if (!marked && (chat || isPendingChatHost(pc))) {
         objc_setAssociatedObject(pc, &kChatPresentation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
