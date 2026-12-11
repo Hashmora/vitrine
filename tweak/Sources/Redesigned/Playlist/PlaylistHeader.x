@@ -542,6 +542,19 @@ void SGRPlaylistReleasePullBackdrop(UIView *view, BOOL animated) {
     });
 }
 
+// The concealed header field routes first-responder activation to Spotify's
+// playlist search controller. Keep its mask in place while allowing that call.
+static BOOL activatePlaylistFind(UITextField *field) {
+    BOOL hidden = field.layer.hidden;
+    BOOL interaction = field.userInteractionEnabled;
+    field.layer.hidden = NO;
+    field.userInteractionEnabled = YES;
+    BOOL activated = [field becomeFirstResponder];
+    field.layer.hidden = hidden;
+    field.userInteractionEnabled = interaction;
+    return activated;
+}
+
 @interface SGRPlaylistFindPull : NSObject
 @property(nonatomic, weak) UITextField *field;
 @property(nonatomic, weak) UIScrollView *list;
@@ -701,7 +714,7 @@ void SGRPlaylistReleasePullBackdrop(UIView *view, BOOL animated) {
     stagePullPreview(preview);
     // Mark committed before the native action: it may cancel the current pan
     // synchronously as the find controller is presented.
-    if ([field becomeFirstResponder]) {
+    if (activatePlaylistFind(field)) {
         self.preview = nil;
         self.icon = nil;
         self.label = nil;
@@ -818,7 +831,7 @@ static BOOL installFindPull(UIView *page, UIView *field, UIView *accessory) {
             actionHandler:^BOOL(__unused UIAccessibilityCustomAction *action) {
                 SGRPlaylistFindPull *live = weakPull;
                 if (!live.field.window || live.field.window != live.list.window) return NO;
-                return [live.field becomeFirstResponder];
+                return activatePlaylistFind(live.field);
             }];
         NSArray *actions = pull.list.accessibilityCustomActions ?: @[];
         pull.list.accessibilityCustomActions = [actions arrayByAddingObject:pull.findAction];
