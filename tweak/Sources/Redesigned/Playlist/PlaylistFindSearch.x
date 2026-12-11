@@ -8,6 +8,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRSearchDock.h"
 #import "Playlist.h"
+#import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Pages/Pages.h"
 
 static char kBoxKey, kGlassKey, kGlassDimKey, kCancelGlassKey, kCancelDimKey;
@@ -76,7 +77,12 @@ static void clearBackdrop(UIView *bar) {
 %end
 
 static char kDockKey, kSearchLeavingKey, kNativeBarStateKey, kDockCloseRequestKey, kPullHandoffKey;
-static Class sg_playlistFindController;
+static Class sg_playlistFindController, sg_liquidPlaylistFindController;
+
+static BOOL isPlaylistFindController(UIViewController *controller) {
+    return [controller isKindOfClass:sg_playlistFindController] ||
+        [controller isKindOfClass:sg_liquidPlaylistFindController];
+}
 
 // Spotify resets navigation.alpha while rebuilding the bar. Keep its rendering
 // and hit targets suppressed for exactly the lifetime of the relocated field,
@@ -187,6 +193,8 @@ static void finishPullHandoff(UIViewController *controller, UIView *preview, NSU
 }
 
 static void dockPlaylistField(UIViewController *controller) {
+    BOOL liquid = [controller isKindOfClass:sg_liquidPlaylistFindController];
+    if (liquid && !SGHidden(SGRKeyBottomSearch)) return;
     if ([objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue]) return;
     if (SGRPlaylistSearchDock(controller)) {
         hideNativeBar(controller, controller.navigationController.navigationBar);
@@ -195,7 +203,8 @@ static void dockPlaylistField(UIViewController *controller) {
     UINavigationController *stack = controller.navigationController;
     UINavigationBar *navigation = stack.navigationBar;
     UIView *title = controller.navigationItem.titleView;
-    UIView *source = SGRFindByIdentifier(title, @"PL.SearchViewController.SearchBar", NULL);
+    UISearchController *search = liquid ? controller.navigationItem.searchController : nil;
+    UIView *source = search.searchBar ?: SGRFindByIdentifier(title, @"PL.SearchViewController.SearchBar", NULL);
     if (!source) source = SGRFindByIdentifier(navigation, @"PL.SearchViewController.SearchBar", NULL);
     UISearchBar *bar = [source isKindOfClass:UISearchBar.class] ? (UISearchBar *)source : nil;
     UITextField *field = bar.searchTextField;
@@ -207,6 +216,7 @@ static void dockPlaylistField(UIViewController *controller) {
     __weak UIViewController *weakController = controller;
     __weak UIBarButtonItem *nativeCancel = cancel;
     __weak UISearchBar *nativeBar = bar;
+    __weak UISearchController *nativeSearch = search;
     UIWindow *window = field.window;
     UIView *preview = SGRPlaylistPendingPullPreview(window);
     if (preview) {
@@ -226,6 +236,13 @@ static void dockPlaylistField(UIViewController *controller) {
         }
         UIBarButtonItem *item = nativeCancel;
         if (item.action && [UIApplication.sharedApplication sendAction:item.action to:item.target from:item forEvent:nil]) return;
+        if (liquid) {
+            // Dismiss UIKit's search overlay before popping its playlist page.
+            nativeSearch.active = NO;
+            UINavigationController *nav = page.navigationController;
+            if (page && nav.topViewController == page) [nav popViewControllerAnimated:YES];
+            return;
+        }
         UISearchBar *searchBar = nativeBar;
         if ([searchBar.delegate respondsToSelector:@selector(searchBarCancelButtonClicked:)]) {
             [searchBar.delegate searchBarCancelButtonClicked:searchBar];
@@ -274,19 +291,33 @@ static void fadeFindPage(UIViewController *page, SGRSearchDock *dock) {
 %hook SPNavigationController
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     UINavigationController *nav = (UINavigationController *)self;
-    BOOL own = sg_playlistFindController && [controller isKindOfClass:sg_playlistFindController] &&
+    BOOL own = isPlaylistFindController(controller) &&
         SGRPlaylistPendingPullPreview(nav.viewIfLoaded.window) != nil;
     %orig(controller, own ? NO : animated);
 }
 - (UIViewController *)popViewControllerAnimated:(BOOL)animated {
     UIViewController *top = ((UINavigationController *)self).topViewController;
-    SGRSearchDock *dock = sg_playlistFindController && [top isKindOfClass:sg_playlistFindController] ? SGRPlaylistSearchDock(top) : nil;
+    SGRSearchDock *dock = isPlaylistFindController(top) ? SGRPlaylistSearchDock(top) : nil;
     BOOL own = dock.window && [objc_getAssociatedObject(top, &kDockCloseRequestKey) boolValue];
     if (own) fadeFindPage(top, dock);
     return %orig(own ? NO : animated);
 }
 %end
 %end
+
+static void playlistFindWillDisappear(UIViewController *controller) {
+    objc_setAssociatedObject(controller, &kSearchLeavingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *pending = objc_getAssociatedObject(controller, &kPullHandoffKey);
+    if (pending) {
+        objc_setAssociatedObject(controller, &kPullHandoffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGRPlaylistReleasePullBackdrop(pending, NO);
+    }
+    SGRSearchDock *dock = objc_getAssociatedObject(controller, &kDockKey);
+    if (dock) {
+        [dock restoreFieldVertically];
+        objc_setAssociatedObject(controller, &kDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
 
 %group SGRPlaylistFindDock
 %hook _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController
@@ -303,20 +334,27 @@ static void fadeFindPage(UIViewController *page, SGRSearchDock *dock) {
     dockPlaylistField((UIViewController *)self);
 }
 - (void)viewWillDisappear:(BOOL)animated {
-    objc_setAssociatedObject(self, &kSearchLeavingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    UIView *pending = objc_getAssociatedObject(self, &kPullHandoffKey);
-    if (pending) {
-        objc_setAssociatedObject(self, &kPullHandoffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        SGRPlaylistReleasePullBackdrop(pending, NO);
-    }
-    SGRSearchDock *dock = objc_getAssociatedObject(self, &kDockKey);
-    if (dock) {
-        [dock restoreFieldVertically];
-        objc_setAssociatedObject(self, &kDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    playlistFindWillDisappear((UIViewController *)self);
     %orig;
     // Do not expose the old field during the outgoing transition. On a
     // cancelled interactive pop, viewWillAppear and layout can dock it again.
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    restoreNativeBar((UIViewController *)self);
+}
+%end
+%end
+
+%group SGRLiquidPlaylistFindLifecycle
+%hook SGRLiquidPlaylistFindPage
+- (void)viewWillAppear:(BOOL)animated {
+    objc_setAssociatedObject(self, &kSearchLeavingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    %orig;
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    playlistFindWillDisappear((UIViewController *)self);
+    %orig;
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
@@ -331,15 +369,22 @@ static void fadeFindPage(UIViewController *page, SGRSearchDock *dock) {
         %init(SGRLegacyPlaylistFindStyle);
         SGRequireClasses(@[@"SPTSearchBar"]);
     }
-    Class search = SGRSwiftClass(@"ListUXPlatform_FreeTierPlaylistImpl", @"FTPSearchViewController");
-    if (search) {
-        sg_playlistFindController = search;
+    sg_playlistFindController = SGRSwiftClass(@"ListUXPlatform_FreeTierPlaylistImpl", @"FTPSearchViewController");
+    if (!SGBelowiOS26())
+        sg_liquidPlaylistFindController = SGRSwiftClass(@"ListUXPlatform_FreeTierPlaylistImpl", @"FTPLiquidGlassSearchViewController");
+    if (sg_playlistFindController) {
+        %init(SGRPlaylistFindDock, _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController = sg_playlistFindController);
+    }
+    if (sg_liquidPlaylistFindController) {
+        %init(SGRLiquidPlaylistFindLifecycle, SGRLiquidPlaylistFindPage = sg_liquidPlaylistFindController);
+        SGRPassController(sg_liquidPlaylistFindController, ^(UIViewController *c) { dockPlaylistField(c); });
+    }
+    if (sg_playlistFindController || sg_liquidPlaylistFindController) {
         if (NSClassFromString(@"SPNavigationController")) { %init(SGRPlaylistFindNavigation); }
-        %init(SGRPlaylistFindDock, _TtC35ListUXPlatform_FreeTierPlaylistImpl23FTPSearchViewController = search);
         SGRObserveBarPasses(^(UIView *view) {
             if (![view isKindOfClass:UINavigationBar.class]) return;
             UIViewController *top = SGRNavigationOf(view).topViewController;
-            if ([top isKindOfClass:search]) hideNativeBar(top, (UINavigationBar *)view);
+            if (isPlaylistFindController(top)) hideNativeBar(top, (UINavigationBar *)view);
         });
     }
 }
