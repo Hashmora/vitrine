@@ -76,7 +76,7 @@ static void clearBackdrop(UIView *bar) {
 %end
 %end
 
-static char kDockKey, kSearchLeavingKey, kNativeBarStateKey, kDockCloseRequestKey, kPullHandoffKey;
+static char kDockKey, kDockBuildingKey, kSearchLeavingKey, kNativeBarStateKey, kDockCloseRequestKey, kPullHandoffKey;
 static Class sg_playlistFindController, sg_liquidPlaylistFindController;
 
 static BOOL isPlaylistFindController(UIViewController *controller) {
@@ -195,7 +195,8 @@ static void finishPullHandoff(UIViewController *controller, UIView *preview, NSU
 static void dockPlaylistField(UIViewController *controller) {
     BOOL liquid = [controller isKindOfClass:sg_liquidPlaylistFindController];
     if (liquid && !SGHidden(SGRKeyBottomSearch)) return;
-    if ([objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue]) return;
+    if ([objc_getAssociatedObject(controller, &kSearchLeavingKey) boolValue] ||
+        objc_getAssociatedObject(controller, &kDockBuildingKey)) return;
     if (SGRPlaylistSearchDock(controller)) {
         hideNativeBar(controller, controller.navigationController.navigationBar);
         return;
@@ -204,8 +205,11 @@ static void dockPlaylistField(UIViewController *controller) {
     UINavigationBar *navigation = stack.navigationBar;
     UIView *title = controller.navigationItem.titleView;
     UISearchController *search = liquid ? controller.navigationItem.searchController : nil;
-    UIView *source = search.searchBar ?: SGRFindByIdentifier(title, @"PL.SearchViewController.SearchBar", NULL);
+    if (liquid && !search && [controller.presentedViewController isKindOfClass:UISearchController.class])
+        search = (UISearchController *)controller.presentedViewController;
+    UIView *source = SGRFindByIdentifier(title, @"PL.SearchViewController.SearchBar", NULL);
     if (!source) source = SGRFindByIdentifier(navigation, @"PL.SearchViewController.SearchBar", NULL);
+    if (!source) source = search.searchBar;
     UISearchBar *bar = [source isKindOfClass:UISearchBar.class] ? (UISearchBar *)source : nil;
     UITextField *field = bar.searchTextField;
     if ([source isKindOfClass:UITextField.class]) field = (UITextField *)source;
@@ -223,6 +227,8 @@ static void dockPlaylistField(UIViewController *controller) {
         SGRPlaylistHoldPullBackdrop(preview, YES);
         objc_setAssociatedObject(controller, &kPullHandoffKey, preview, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    // UIKit can lay out the search page again while the field is being moved.
+    objc_setAssociatedObject(controller, &kDockBuildingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     SGRSearchDock *dock = [SGRSearchDock showField:field close:^{
         UIViewController *page = weakController;
         // Only the explicit dock X requests our non-horizontal exit. Leave
@@ -255,6 +261,7 @@ static void dockPlaylistField(UIViewController *controller) {
         if (live) finishPullHandoff(live, preview, 0);
         else SGRPlaylistReleasePullBackdrop(preview, NO);
     }];
+    objc_setAssociatedObject(controller, &kDockBuildingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!dock) {
         if (preview) {
             SGRPlaylistHoldPullBackdrop(preview, NO);
@@ -263,8 +270,8 @@ static void dockPlaylistField(UIViewController *controller) {
         return;
     }
     SGRPlaylistConsumePullPreview(window, preview);
-    [dock enablePlaylistKeyboardParkingForPage:controller.viewIfLoaded];
     objc_setAssociatedObject(controller, &kDockKey, dock, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [dock enablePlaylistKeyboardParkingForPage:controller.viewIfLoaded];
     hideNativeBar(controller, navigation);
     [controller.viewIfLoaded setNeedsLayout];
 }
