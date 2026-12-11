@@ -801,7 +801,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
                 self.touchLight.zPosition = 1000;
                 [self.layer addSublayer:self.touchLight];
             }
-        } else if (!legacyScroll) [self.scroll addGestureRecognizer:self.selectionPan];
+        } else [self.scroll addGestureRecognizer:self.selectionPan];
         self.selectionFeedback = [UISelectionFeedbackGenerator new];
         self.layer.shadowOpacity = 0;
     }
