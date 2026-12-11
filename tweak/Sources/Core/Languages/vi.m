@@ -845,6 +845,7 @@ const char *const SGLanguage_vi[] = {
     "Search icons", "Tìm biểu tượng",
     "Search mod settings", "Tìm cài đặt mod",
     "Search results take the color of the first result", "Kết quả tìm kiếm lấy màu của kết quả đầu tiên",
+    "Bottom Search", "Tìm kiếm ở dưới cùng",
     "Search settings", "Tìm cài đặt",
     "Sections are told apart by their English names. With Spotify in another language, Everything else covers them all.", "Các mục được phân biệt theo tên tiếng Anh. Khi Spotify dùng ngôn ngữ khác, Mọi thứ khác sẽ bao gồm tất cả.",
     "Seek back", "Tua lùi",

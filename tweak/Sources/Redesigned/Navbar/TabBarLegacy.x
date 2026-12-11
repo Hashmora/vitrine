@@ -780,14 +780,23 @@ static BOOL isSearchIconView(UIView *live) {
     return matched;
 }
 
+BOOL SGRIsSearchTab(UIView *source) {
+    if (!source || SGClassIs(source.class, @"SGRTabItemView")) return NO;
+    static char kSearchTabKey;
+    NSNumber *cached = objc_getAssociatedObject(source, &kSearchTabKey);
+    if (cached) return cached.boolValue;
+    UIView *icon = iconIn(source);
+    BOOL found = isSearchIconView(icon)
+        || [labelIn(source).text.lowercaseString isEqualToString:@"search"]
+        || [source.accessibilityLabel.lowercaseString isEqualToString:@"search"];
+    if (found || icon) objc_setAssociatedObject(source, &kSearchTabKey, @(found), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return found;
+}
+
 static UIView *autoSplitTrailingSource(NSArray<UIView *> *items) {
     if (items.count < 2) return nil;
     for (UIView *item in [items reverseObjectEnumerator]) {
-        if (isSearchIconView(iconIn(item))) return item;
-        NSString *title = labelIn(item).text.lowercaseString;
-        if ([title isEqualToString:@"search"]) return item;
-        NSString *acc = item.accessibilityLabel.lowercaseString;
-        if ([acc isEqualToString:@"search"]) return item;
+        if (SGRIsSearchTab(item)) return item;
     }
     return items.lastObject;
 }
@@ -2248,7 +2257,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     UIView *selectedSource = bar.apartSelected ? bar.apartSource : sourceForItem(bar, bar.lastRealItem);
     if (searchMode && searchPill.superview == host && CGRectGetWidth(sg_trailFrame) >= 40 && browseField)
         SGRLegacySetBrowseSearchHosted(browseField);
-    else if (!inputActive && selectedSource && !SGRIsSearchTab(selectedSource))
+    else if (!inputActive)
         SGRLegacySetBrowseSearchHosted(nil);
     if (searchMode && searchPill.superview == host) [host bringSubviewToFront:searchPill];
 
@@ -2542,14 +2551,16 @@ static void syncBar(UIView *stockBar) {
         return;
     }
     void (^changes)(void) = ^{ syncBarCore(stockBar, NO); [host layoutIfNeeded]; };
-    BOOL wantsSearch = searchInputOwnsBar(stockBar) || (SGRIsSearchTab(activeStockSource(stockBar)) && SGRLegacyBrowseSearchField() != nil);
+    BOOL wantsSearch = SGHidden(SGRKeyBottomSearch) &&
+        (searchInputOwnsBar(stockBar) || (SGRIsSearchTab(activeStockSource(stockBar)) && SGRLegacyBrowseSearchField()));
     if (wantsSearch != sg_searchMode) animateSearchPresentation(changes);
     else SGRAnimate(SGRMotionBar, changes, nil);
 }
 
 static void syncBarExternalChange(UIView *stockBar) {
     UIView *search = searchSourceIn(tabItems(stockBar));
-    BOOL wantsSearch = searchInputOwnsBar(stockBar) || (search && isActive(search) && SGRLegacyBrowseSearchField() != nil);
+    BOOL wantsSearch = SGHidden(SGRKeyBottomSearch) &&
+        (searchInputOwnsBar(stockBar) || (search && isActive(search) && SGRLegacyBrowseSearchField()));
     if (wantsSearch != sg_searchMode && stockBar.window && UIView.areAnimationsEnabled && UIView.inheritedAnimationDuration <= 0 && !SGRReduceMotion()) {
         animateSearchPresentation(^{ syncBarCore(stockBar, YES); });
     } else syncBarCore(stockBar, YES);

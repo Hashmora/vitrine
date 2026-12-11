@@ -29,6 +29,7 @@ static __weak UIView *sg_browseField, *sg_hostedBrowseField;
 static CGFloat sg_browseOriginalAlpha;
 
 UIView *SGRLegacyBrowseSearchField(void) {
+    if (!SGHidden(SGRKeyBottomSearch)) return nil;
     UIView *field = sg_browseField;
     if (!field.window || field.hidden || field.bounds.size.width < 100) return nil;
     // The source is intentionally transparent while hosted. Spotify can also leave
@@ -231,18 +232,6 @@ static void styleSearchField(UIView *button) {
     if (!SGRedesignedUI()) return;
     %init;
     SGRequireClasses(@[@"_TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary", @"SPTEncoreIconView"]);
-}
-
-BOOL SGRIsSearchTab(UIView *source) {
-    if (!source || [NSStringFromClass(source.class) isEqualToString:@"SGRTabItemView"]) return NO;
-    __block BOOL matched = NO;
-    SGForEachView(source, ^(UIView *v) {
-        NSString *ident = v.accessibilityIdentifier.lowercaseString;
-        if ([ident hasPrefix:@"tabbar."] && [ident hasSuffix:@".search"]) matched = YES;
-    });
-    if (matched) return YES;
-    NSString *title = labelIn(source).text.lowercaseString;
-    return title && [@[@"search", @"поиск", @"suche", @"recherche", @"buscar", @"cerca"] containsObject:title];
 }
 
 // The field is a proxy for the existing native Browse button. Focus, query,

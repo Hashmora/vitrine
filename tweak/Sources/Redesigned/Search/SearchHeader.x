@@ -91,7 +91,7 @@ static UIView *dressField(UIView *container) {
     UIView *fill = fieldFill(container);
     if (!fill) return nil;
     if (sgr_searchFieldFill != fill) sgr_searchFieldFill = fill;
-    if (SGBelowiOS26()) {
+    if (SGBelowiOS26() || !SGHidden(SGRKeyBottomSearch)) {
         SGRGlassFlatBox(fill, &kFieldGlassKey, YES);
         glassCancel(container, fill);
     }
@@ -192,7 +192,7 @@ static void releaseStagedRow(UIViewController *header) {
 }
 
 static void stageNativeRow(UIViewController *header, UIView *row) {
-    if (!row || row == sg_dock.nativeRow ||
+    if (!SGHidden(SGRKeyBottomSearch) || !row || row == sg_dock.nativeRow ||
         header.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact ||
         [objc_getAssociatedObject(header, &kHeaderLeaving) boolValue] ||
         [objc_getAssociatedObject(header, &kDockFailedKey) boolValue] ||
@@ -1080,7 +1080,7 @@ static void undockSearch(UIViewController *header, BOOL animate) {
 }
 
 static BOOL dockSearch(UIViewController *header, UIView *row) {
-    if (!header.viewIfLoaded.window || [objc_getAssociatedObject(header, &kDockFailedKey) boolValue]) return NO;
+    if (!SGHidden(SGRKeyBottomSearch) || !header.viewIfLoaded.window || [objc_getAssociatedObject(header, &kDockFailedKey) boolValue]) return NO;
     UIView *root = header.viewIfLoaded;
     UIViewController *owner = header.parentViewController;
     while (owner && ![NSStringFromClass(owner.class) containsString:@"SearchUIContainerViewControllerImpl"]) owner = owner.parentViewController;
@@ -1462,7 +1462,7 @@ static void recordInputSlotWrite(SGRLegacySearchDock *dock, UITextView *text, CG
     Class header = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     if (header) {
         %init(SGRSearchHeaderLifecycle, _TtC18Search_FeatureImpl20HeaderViewController = header);
-        %init(SGRLegacySearchHeaderHitTesting);
+        if (SGHidden(SGRKeyBottomSearch)) { %init(SGRLegacySearchHeaderHitTesting); }
     }
     Class container = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C084527MultilineSearchBarContainer");
     if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");

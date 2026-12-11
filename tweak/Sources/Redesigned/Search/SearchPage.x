@@ -349,15 +349,10 @@ static void layoutHeader(UIStackView *row) {
         SGRFollowOffset(sg_list, &kFollowerKey, ^(UIScrollView *scroll) { followScroll(scroll); });
         if (!SGUseLegacyGlass()) followScroll(sg_list);
     } else layoutHeader(sg_row);
-    // The invisible native Browse button retains a 48pt slot and 12pt
-    // inter-row spacing in the measured header. Derive both from layout
-    // without waiting for the compact tab bar to install its proxy.
+    // The proxy releases the native Browse button's reserved slot.
     UIView *field = findOutsideList(view, @"SearchHeaderFind.SearchBar");
     CGFloat hostedGap = 0;
-    // Browse's reserved slot belongs to this page even before the tab
-    // proxy has synced, and survives the focused controller's transition.
-    if (field && (SGRLegacyBrowseSearchIsHosted(field) ||
-                  view.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact)) {
+    if (SGRLegacyBrowseSearchIsHosted(field)) {
         UIView *slot = field.superview;
         UIView *toolbar = sg_row;
         while (toolbar.superview && toolbar.superview != slot.superview) toolbar = toolbar.superview;
