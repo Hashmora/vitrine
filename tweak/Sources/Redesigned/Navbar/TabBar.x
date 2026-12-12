@@ -1070,14 +1070,14 @@ CGRect SGRSearchTabBarSlot(UIView *view) {
     if (SGRLegacyTabBarOn()) return SGRLegacySearchTabBarSlot(view);
     UIView *stock = sg_stockBar;
     UIView *host = objc_getAssociatedObject(stock, &kHostKey);
-    UIWindow *window = view.window;
+    UIWindow *window = [view isKindOfClass:UIWindow.class] ? (UIWindow *)view : view.window;
     if (!window || host.window != window || stock.hidden || stock.alpha < 0.01 ||
         stock.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact) return CGRectNull;
     CGRect slot = systemSearchSlot(host);
     CGRect inWindow = [host convertRect:slot toView:window];
     if (CGRectGetWidth(slot) < 80 || CGRectGetMinY(inWindow) < CGRectGetMidY(window.bounds) ||
         CGRectGetMaxY(inWindow) > CGRectGetMaxY(window.bounds) + 1) return CGRectNull;
-    return [host convertRect:slot toView:view];
+    return view == window ? inWindow : [window convertRect:inWindow toView:view];
 }
 
 #pragma mark - minimized
