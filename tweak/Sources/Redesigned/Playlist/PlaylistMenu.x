@@ -159,9 +159,10 @@ UIView *SGRPlaylistMoreSortSource(UIView *more, NSString **title, BOOL *visible)
 // Read the same normalized offset as the other redesigned pages. A small
 // hysteresis band avoids repeatedly starting a spring at the same scroll edge.
 static UIScrollView *sortList(UIView *page) {
+    static char kCollectionListKey;
     UIView *list = SGRFindByIdentifier(page, SGRPlaylistListIdentifier, &kPinnedSortListKey);
     if (![list isKindOfClass:UIScrollView.class])
-        list = SGRFindByIdentifier(page, @"CollectionArtistView.tableView", NULL);
+        list = SGRFindByIdentifier(page, @"CollectionArtistView.tableView", &kCollectionListKey);
     return [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
 }
 
@@ -198,14 +199,14 @@ static void sortVisibility(SGRMirrorButton *button, CGFloat alpha, BOOL animated
     else button.alpha = alpha;
 }
 
-static char kSortHeaderKey;
+static char kSortLikedSongsKey;
 
 static void layoutSort(UIView *page, SGRMirrorButton *pinned, SGRMirrorButton *more, CGFloat scrolled) {
     if (!pinned || SGRGlassGroupMenuOpen(more) || SGRGlassGroupMenuOpen(pinned)) return;
     BOOL hasMore = more && !more.hidden && more.superview == page;
     UIView *holder = objc_getAssociatedObject(page, &kPinnedGroupHolderKey);
-    UIView *header = SGRFindByIdentifier(page, @"PL.Header", &kSortHeaderKey);
-    BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden && !SGRPlaylistIsLikedSongs(SGRPlaylistHeaderOf(header));
+    BOOL grouped = SGBelowiOS26() && hasMore && !pinned.hidden &&
+        ![objc_getAssociatedObject(page, &kSortLikedSongsKey) boolValue];
     if (!grouped) {
         pinned.sharedGlass = NO;
         more.sharedGlass = NO;
@@ -293,14 +294,22 @@ static void placeSort(UIView *page, SGRMirrorButton *more, UIView *button) {
     });
 }
 
-void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton) {
-    if (!page) return;
+BOOL SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton, UIViewController *header) {
+    if (!page) return NO;
+    NSNumber *likedSongs = objc_getAssociatedObject(page, &kSortLikedSongsKey);
+    if (!likedSongs && header) {
+        likedSongs = @(SGRPlaylistIsLikedSongs(header));
+        objc_setAssociatedObject(page, &kSortLikedSongsKey, likedSongs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // Leave the native toolbar usable while More's source is arriving.
+    if (!likedSongs.boolValue && (moreButton.superview != page || moreButton.hidden)) return NO;
     SGRPlaylistTakeSort(page, headerButton);
     objc_setAssociatedObject(page, &kPinnedSortSlotKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(page, &kPinnedMoreForSortKey, moreButton, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *toolbar = objc_getAssociatedObject(page, &kToolbarKey);
     UIView *button = headerButton ?: objc_getAssociatedObject(page, &kSortKey) ?: objc_getAssociatedObject(toolbar, &kCurationSortKey);
     if (button || objc_getAssociatedObject(page, &kPinnedSortKey)) placeSort(page, (SGRMirrorButton *)moreButton, button);
+    return objc_getAssociatedObject(page, &kPinnedSortKey) != nil;
 }
 
 // The cell that carries the curation row, as it lays out. Held from the page rather than from the cell: the

@@ -464,7 +464,7 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
     return reserved - full;
 }
 
-static void applyToolbar(UIView *headerRoot) {
+static void applyToolbar(UIView *headerRoot, UIViewController *headerVC) {
     static char kFieldKey, kSortBoxKey, kFieldGlassKey, kSortGlassKey;
     static char kFieldDimKey, kSortDimKey;
     SGRPinnedBack(SGRPlaylistPageOf(headerRoot), headerRoot);
@@ -476,8 +476,7 @@ static void applyToolbar(UIView *headerRoot) {
     UIView *page = SGRPlaylistPageOf(headerRoot);
     UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
     UIView *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
-    if (page && nativeSort) {
-        SGRPlaylistPlaceSort(page, nativeSort, more);
+    if (nativeSort && SGRPlaylistPlaceSort(page, nativeSort, more, headerVC)) {
         conceal(sort);
         sort = nil;
     }
@@ -608,12 +607,12 @@ static void applyHeader(UIView *layout) {
     UIView *fullbleed = fullbleedIn(layout);
     UIView *cover = SGRFindByIdentifier(layout, @"Components.Header.UI.ArtworkImage", &kCoverKey) ?: fullbleed;
     UIView *block = blockIn(layout, cover, fullbleed);
-    if (!block) { applyToolbar(headerRoot); return; }
+    if (!block) { applyToolbar(headerRoot, headerVC); return; }
 
     UIView *plane = applyBackground(layout);
     applyScrims(headerRoot);
     SGRHeaderInfo *info = applyInfo(block, headerRoot, headerVC);
-    applyToolbar(headerRoot);
+    applyToolbar(headerRoot, headerVC);
     fadeUnderBar(info, SGRPlaylistPageOf(headerRoot));
 
     // How far the page is pulled down past the top: the plane grows by that much and the block moves with it,

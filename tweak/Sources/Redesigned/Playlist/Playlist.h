@@ -30,7 +30,7 @@ void SGRPlaylistTakeCuration(UIView *cell);
 // and, unlike the pill, is in the header rather than in a cell the list reuses.
 void SGRPlaylistTakeSort(UIView *page, UIView *button);
 UIView *SGRPlaylistMoreSortSource(UIView *more, NSString **title, BOOL *visible);
-void SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton);
+BOOL SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton, UIViewController *header);
 
 // The playlist page `view` is on, or nil: SPTFreeTierPlaylistEncoreHeaderViewController's own view, the one
 // the tree names PL.Header, for anything under the header, and FTPViewController's view for the list.
