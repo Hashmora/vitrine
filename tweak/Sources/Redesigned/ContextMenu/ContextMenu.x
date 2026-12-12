@@ -1487,7 +1487,7 @@ static void rememberPage(NSString *kind) {
             if (![title isKindOfClass:NSString.class]) continue;
             // Playback controls are transient, not borrowed from another
             // page's cache. Old caches may contain a stale Play row too.
-            if ([self.kind isEqualToString:@"dj"] && SGRContextMenuIsPlayTitle(title)) continue;
+            if ([self.kind isEqualToString:@"dj"] && [self usesDJPreviewRows] && SGRContextMenuIsPlayTitle(title)) continue;
             UIImage *image = SGRContextMenuStoredGlyph(title, row);
             BOOL picker = [self isDJPreviewPage:title];
             NSString *identifier = picker ? SGRDropdownDJPickerAction : nil;
