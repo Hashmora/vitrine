@@ -846,6 +846,7 @@ const char *const SGLanguage_nl[] = {
     "Search mod settings", "Zoek in modinstellingen",
     "Search results take the color of the first result", "Zoekresultaten nemen de kleur aan van het eerste resultaat",
     "Bottom Search", "Zoeken onderaan",
+    "Moves the search field to the bottom tab bar.", "Verplaatst het zoekveld naar de tabbladbalk onderaan.",
     "Search settings", "Zoek in instellingen",
     "Sections are told apart by their English names. With Spotify in another language, Everything else covers them all.", "Secties worden herkend aan hun Engelse namen. Als Spotify een andere taal heeft, dekt Al het andere ze allemaal.",
     "Seek back", "Terugspoelen",

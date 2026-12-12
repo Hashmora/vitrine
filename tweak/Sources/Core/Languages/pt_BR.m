@@ -846,6 +846,7 @@ const char *const SGLanguage_pt_BR[] = {
     "Search mod settings", "Buscar ajustes do mod",
     "Search results take the color of the first result", "Os resultados da busca assumem a cor do primeiro resultado",
     "Bottom Search", "Busca na parte inferior",
+    "Moves the search field to the bottom tab bar.", "Move o campo de busca para a barra de abas inferior.",
     "Search settings", "Buscar ajustes",
     "Sections are told apart by their English names. With Spotify in another language, Everything else covers them all.", "As seções são distinguidas pelos nomes em inglês. Com o Spotify em outro idioma, Todo o resto cobre todas elas.",
     "Seek back", "Retroceder",

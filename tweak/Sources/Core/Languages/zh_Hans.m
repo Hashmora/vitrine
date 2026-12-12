@@ -846,6 +846,7 @@ const char *const SGLanguage_zh_Hans[] = {
     "Search mod settings", "搜索模组设置",
     "Search results take the color of the first result", "搜索结果采用第一个结果的颜色",
     "Bottom Search", "底部搜索",
+    "Moves the search field to the bottom tab bar.", "将搜索框移到底部标签栏。",
     "Search settings", "搜索设置",
     "Sections are told apart by their English names. With Spotify in another language, Everything else covers them all.", "栏目通过其英文名称来区分。如果 Spotify 使用其他语言，“其他全部”会涵盖所有栏目。",
     "Seek back", "回退",
