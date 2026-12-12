@@ -412,6 +412,7 @@ static BOOL adFree(void) {
         _noteIcon.tintColor = SGGrey();
         _noteText.text = @"Apple Music style lyrics, the redesigned player and the glass tab bar come with the redesign only.";
     }
+    _report.hidden = !untested || !SGRepoURL;
     _note.hidden = _redesigned.selected && !untested;
     // The ads card stands apart from the look's cards and its note, whichever of those comes last.
     [_column setCustomSpacing:_note.hidden ? 32 : 12 afterView:_legacy];
@@ -474,7 +475,8 @@ static BOOL adFree(void) {
         BOOL supported = SGLegacyGlassAvailable();
         _legacyGlass = [UISwitch new];
         _legacyGlass.onTintColor = SGGreen();
-        _legacyGlass.on = supported && SGFlag(SGKeyLegacyGlass, YES);
+        // On a replay the switch shows what is stored (off unless set), so Finish changes nothing by itself.
+        _legacyGlass.on = supported && SGFlag(SGKeyLegacyGlass, !SGFlag(SGKeyOnboardingSeen, NO));
         _legacyGlass.enabled = supported;
         NSString *subtitle = supported ? @"Liquid Glass styling on older iOS versions." : @"Unavailable on this device. Plain blur will be used.";
         _legacyGlassCard = [[SGLookCard alloc] initWithSymbol:@"drop.fill" title:@"Liquid Glass" subtitle:subtitle accessory:_legacyGlass];
