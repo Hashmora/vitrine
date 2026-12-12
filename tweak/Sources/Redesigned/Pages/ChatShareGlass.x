@@ -5,7 +5,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Pages.h"
 
-static char kShareSearch, kShareRow, kShareInvite, kGroupName, kCancel, kSelfRecipient;
+static char kShareSearch, kShareRow, kShareInvite, kGroupName, kCancel;
 static char kMoreAction, kCopyAction, kSearchAction;
 static char kSelfAvatarGlass, kSelfAvatarTransform, kLegacyShareMaterial;
 static char kShareInnerPrepared, kShareOuterPrepared, kChatPresentation;
@@ -136,14 +136,11 @@ static void glassAction(UIView *row, const void *key) {
     SGRUnclipUpTo(box, ^BOOL(UIView *v) { return [v isKindOfClass:UICollectionView.class]; });
 }
 
-// A User.Row.Chat elsewhere (for example a different Campfire screen) must
-// not inherit the share sheet's material when the common row class lays out.
-static BOOL isShareRecipientRow(UIView *row) {
-    if (![row.accessibilityIdentifier isEqualToString:@"User.Row.Chat"]) return NO;
-    for (UIView *v = row.superview; v; v = v.superview) {
-        if (SGClassNamed(v.class, @"Campfire_SharePageImpl") &&
-            SGClassNamed(v.class, @"ChatRowShareSheet")) return YES;
-        if ([v isKindOfClass:UICollectionViewCell.class]) break;
+static Class sg_chatShareClass;
+
+static BOOL isOnSharePage(UIView *view) {
+    for (UIResponder *responder = view; responder; responder = responder.nextResponder) {
+        if ([responder isKindOfClass:sg_chatShareClass]) return YES;
     }
     return NO;
 }
@@ -151,14 +148,14 @@ static BOOL isShareRecipientRow(UIView *row) {
 // The self row has a 48pt FaceStackView containing its own AvatarView.
 // Keep the real image/initials, inset only that content so the same 48pt
 // material as Create group remains visible around it. Do not glass the row.
-static void dressSelfAvatar(UIView *stack) {
+static void dressSelfAvatar(UIView *stack, BOOL onSharePage) {
     if (!SGUseLegacyGlass() || !stack) return;
     UIView *row = nil;
     for (UIView *v = stack.superview; v; v = v.superview) {
         if ([v.accessibilityIdentifier isEqualToString:@"User.Row.Chat"]) { row = v; break; }
         if ([v isKindOfClass:UICollectionViewCell.class]) break;
     }
-    BOOL own = isShareRecipientRow(row) && [row.accessibilityLabel containsString:@"(you)"] &&
+    BOOL own = (onSharePage || (row && isOnSharePage(row))) && [row.accessibilityLabel containsString:@"(you)"] &&
         fabs(stack.bounds.size.width - 48) <= 2 && fabs(stack.bounds.size.height - 48) <= 2;
     UIView *avatar = nil;
     NSUInteger count = 0;
@@ -198,14 +195,11 @@ static void dressSelfAvatar(UIView *stack) {
 }
 
 static void dressSelfRow(UIView *row) {
-    if (!isShareRecipientRow(row)) return;
-    UIView *old = objc_getAssociatedObject(row, &kSelfRecipient);
-    [old removeFromSuperview];
-    if (old) objc_setAssociatedObject(row, &kSelfRecipient, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (![row.accessibilityIdentifier isEqualToString:@"User.Row.Chat"]) return;
     if ([row.accessibilityLabel containsString:@"(you)"]) removeWideGlassFromShareRow(row);
     if (!SGUseLegacyGlass()) return;
     SGForEachView(row, ^(UIView *v) {
-        if (SGClassEndsWith(v.class, @"FaceStackView")) dressSelfAvatar(v);
+        if (SGClassEndsWith(v.class, @"FaceStackView")) dressSelfAvatar(v, YES);
     });
 }
 
@@ -519,9 +513,9 @@ static void shareGlass(UIViewController *c) {
 // the first layout, not after the share controller eventually lays out again.
 static void dressEarlyShareAction(UIView *view) {
     NSString *identifier = view.accessibilityIdentifier;
-    if ([identifier isEqualToString:@"User.Row.Chat"])
-        dressSelfRow(view);
-    else if ([identifier isEqualToString:@"CreateGroup.Row"])
+    if ([identifier isEqualToString:@"User.Row.Chat"]) {
+        if (isOnSharePage(view)) dressSelfRow(view);
+    } else if ([identifier isEqualToString:@"CreateGroup.Row"])
         glassAction(view, &kShareRow);
     else if ([identifier isEqualToString:@"InviteLink.Row"])
         glassAction(view, &kShareInvite);
@@ -574,14 +568,15 @@ static void prepareChatHost(UIViewController *host, BOOL opening) {
 %end
 
 %ctor {
-    if (!SGRedesignedUI() || !SGBelowiOS26()) return;
+    if (!SGRedesignedUI()) return;
+    if (!SGBelowiOS26()) return;
     Class row = SGRSwiftClass(@"LegacyUI_ECMCoreKit", @"InteractableLayoutBackingButton");
     if (row) SGRPassView(row, ^(UIView *view) { dressEarlyShareAction(view); });
-    Class chatShareClass = SGRSwiftClass(@"Campfire_SharePageImpl", @"ChatSharePageViewController");
-    if (SGUseLegacyGlass() && chatShareClass) {
+    sg_chatShareClass = SGRSwiftClass(@"Campfire_SharePageImpl", @"ChatSharePageViewController");
+    if (SGUseLegacyGlass() && sg_chatShareClass) {
         Class stack = NSClassFromString(@"_TtCE14Encore_FaceKitO16EncoreFoundation6Encore13FaceStackView");
-        if (stack) SGRPassView(stack, ^(UIView *view) { dressSelfAvatar(view); });
-        %init(SGRLegacyChatShareOpening, SGRChatShareOpeningPage = chatShareClass);
+        if (stack) SGRPassView(stack, ^(UIView *view) { dressSelfAvatar(view, NO); });
+        %init(SGRLegacyChatShareOpening, SGRChatShareOpeningPage = sg_chatShareClass);
         Class host = SGRSwiftClass(@"Navigation_PageAPIIntegrationImpl", @"MusicAppPageHostingViewController");
         if (host) %init(SGRLegacyChatShareHost, SGRChatSharePageHost = host);
     }
