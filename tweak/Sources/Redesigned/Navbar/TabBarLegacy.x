@@ -61,6 +61,7 @@ static CGRect sg_leadFrame, sg_trailFrame;
 // Spotify's original full-width gradient is disabled in this fallback, and
 // this one stays behind the *whole* bar, never over its icons or player.
 @interface SGRLegacyBottomFade : UIView
+@property (nonatomic) BOOL endsAtMessageBar;
 @end
 @implementation SGRLegacyBottomFade
 + (Class)layerClass { return CAGradientLayer.class; }
@@ -69,10 +70,16 @@ static CGRect sg_leadFrame, sg_trailFrame;
 static void updateBottomFade(UIView *stockBar) {
     UIView *parent = stockBar.superview;
     SGRLegacyBottomFade *fade = objc_getAssociatedObject(stockBar, &kBottomFadeKey);
-    if (!parent || !stockBar.window) {
+    UIWindow *window = stockBar.window;
+    if (!parent.superview || !window) {
         fade.hidden = YES;
         return;
     }
+    // With a message bar, Spotify clips the content container above the
+    // window's bottom. Fade to black at that seam, as the message bar does.
+    CGRect container = [parent.superview convertRect:parent.superview.bounds toView:window];
+    BOOL endsAtMessageBar = CGRectGetMaxY(container) < CGRectGetMaxY(window.bounds) - 0.5;
+    BOOL needsColors = !fade || fade.endsAtMessageBar != endsAtMessageBar;
     if (!fade) {
         fade = [SGRLegacyBottomFade new];
         fade.userInteractionEnabled = NO;
@@ -81,13 +88,18 @@ static void updateBottomFade(UIView *stockBar) {
         CAGradientLayer *gradient = (CAGradientLayer *)fade.layer;
         gradient.startPoint = CGPointMake(0.5, 0);
         gradient.endPoint = CGPointMake(0.5, 1);
-        gradient.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor,
-                            (id)[UIColor colorWithWhite:0 alpha:0.045].CGColor,
-                            (id)[UIColor colorWithWhite:0 alpha:0.22].CGColor];
-        gradient.locations = @[@0, @0.50, @1];
         objc_setAssociatedObject(stockBar, &kBottomFadeKey, fade, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    CGFloat top = MAX(0, CGRectGetMinY(stockBar.frame) - 72);
+    if (needsColors) {
+        fade.endsAtMessageBar = endsAtMessageBar;
+        CAGradientLayer *gradient = (CAGradientLayer *)fade.layer;
+        gradient.colors = @[(id)UIColor.clearColor.CGColor,
+                            (id)[UIColor colorWithWhite:0 alpha:endsAtMessageBar ? 0.62 : 0.045].CGColor,
+                            (id)[UIColor colorWithWhite:0 alpha:endsAtMessageBar ? 1 : 0.22].CGColor];
+        gradient.locations = endsAtMessageBar ? @[@0, @0.40, @1] : @[@0, @0.50, @1];
+    }
+    CGFloat top = CGRectGetMinY(stockBar.frame) - (endsAtMessageBar ? 48 : 72);
+    if (!endsAtMessageBar) top = MAX(0, top);
     CGFloat bottom = CGRectGetHeight(parent.bounds);
     CGRect frame = CGRectMake(0, top, CGRectGetWidth(parent.bounds), MAX(0, bottom - top));
     if (!CGRectEqualToRect(fade.frame, frame)) fade.frame = frame;
@@ -1308,6 +1320,15 @@ static void alignTabContent(UITabBar *bar) {
 }
 
 @implementation SGRLegacyTabBar
+
+- (CGSize)sizeThatFits:(CGSize)size {
+    CGSize fitting = [super sizeThatFits:size];
+    // Spotify's message bar takes the bottom inset. UIKit can then offer
+    // only 49 pt, which does not fit the capsule and its top gap.
+    CGFloat platterHeight = MAX(kNavPlatterHeight, kNavPlatterHeightIconOnly);
+    fitting.height = MAX(fitting.height, platterHeight + kNavGlassBottomMargin);
+    return fitting;
+}
 
 - (void)layoutSubviews {
     [super layoutSubviews];
