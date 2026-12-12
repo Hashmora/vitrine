@@ -25,6 +25,9 @@ void SGRSuppress(UIView *view);
 // change current opacity, interaction, accessibility or direct layer animation.
 BOOL SGRSetTemporaryAlphaGuard(UIView *view, BOOL (^guard)(void));
 
+// Filter hits only on this view. Passing nil restores normal hit testing.
+BOOL SGRFilterHitTest(UIView *view, UIView *(^filter)(UIView *hit));
+
 // Digits of one width in the label, kept through Spotify's own setText:, setAttributedText: and
 // setFont: by a runtime subclass of the instance, like SGRSuppress. Idempotent.
 void SGRMonospacedDigits(UILabel *label);
