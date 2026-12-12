@@ -8,74 +8,28 @@
 static char kShareSearch, kShareRow, kShareInvite, kGroupName, kCancel, kSelfRecipient;
 static char kMoreAction, kCopyAction, kSearchAction;
 static char kSelfAvatarGlass, kSelfAvatarTransform, kLegacyShareMaterial;
-static Class chatShareClass;
-static char kShareInnerPrepared, kShareOuterPrepared, kChatPresentation, kChatStage;
-static __weak UIWindow *pendingChatWindow;
-static CFTimeInterval pendingChatUntil;
-static NSHashTable<UITouch *> *chatOpeningTouches;
+static char kShareInnerPrepared, kShareOuterPrepared, kChatPresentation;
 
-// The destination's controller does not exist when the initial page loader
-// is presented. Identify New message or its Create group action before native dispatch,
-// and bind that one opening to the UIKit presentation (never all page sheets).
-// No extra recognizer, navigation request or artificial loading delay.
-static BOOL isCreateGroupSource(UIView *view) {
-    BOOL row = NO;
-    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
-        if ([v.accessibilityIdentifier isEqualToString:@"CreateGroup.Row"]) row = YES;
-        if (row && SGClassNamed(v.class, @"Campfire_SharePageImpl") &&
-            SGClassNamed(v.class, @"CreateGroupElement")) return YES;
-        if ([v isKindOfClass:UIScrollView.class]) break;
+@interface SGRChatSheetState : NSObject
+@property (nonatomic, weak) UIViewController *page;
+@property (nonatomic) NSInteger stage;
+@end
+
+@implementation SGRChatSheetState
+@end
+
+@interface UIViewController (SGRChatSheetURI)
+- (id)URI;
+@end
+
+static SGRChatSheetState *chatSheetState(UIPresentationController *presentation, BOOL create) {
+    SGRChatSheetState *state = objc_getAssociatedObject(presentation, &kChatPresentation);
+    if (!state && create) {
+        state = [SGRChatSheetState new];
+        objc_setAssociatedObject(presentation, &kChatPresentation, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    return NO;
+    return state;
 }
-
-static BOOL isChatOpeningSource(UIView *view) {
-    if (isCreateGroupSource(view)) return YES;
-    BOOL named = NO;
-    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
-        if ([v.accessibilityIdentifier isEqualToString:@"Components.UI.ChatNewMessageRow"] ||
-            SGClassNamed(v.class, @"RedesignedHeaderNewMessageElement")) return YES;
-        if ([v.accessibilityLabel isEqualToString:@"New message"]) named = YES;
-        if (named && (SGClassNamed(v.class, @"Campfire_RecentChatsPageImpl") ||
-                      SGClassNamed(v.class, @"Campfire_RecentsImpl"))) return YES;
-        if ([v isKindOfClass:UIScrollView.class]) break;
-    }
-    return NO;
-}
-
-static BOOL isChatOpeningTouch(UITouch *touch) {
-    UIView *view = touch.view;
-    if (!view) return NO;
-    if (isChatOpeningSource(view)) return YES;
-    BOOL inDrawerOrMessages = NO;
-    for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
-        if (objc_getAssociatedObject(v, &kLegacyShareMaterial) ||
-            [v.accessibilityIdentifier isEqualToString:@"SideDrawerView"] ||
-            SGClassNamed(v.class, @"Campfire_RecentChatsPageImpl") ||
-            SGClassNamed(v.class, @"Campfire_RecentsImpl")) { inDrawerOrMessages = YES; break; }
-    }
-    if (!inDrawerOrMessages) return NO;
-    // Encore can assign the touch to the cell's backing rather than the
-    // ListRow itself. Search just that small hit area, not the entire drawer.
-    for (UIView *v = view; v && v.bounds.size.height <= 90 &&
-         ![v isKindOfClass:UIScrollView.class]; v = v.superview) {
-        UIView *source = SGFirstView(v, ^BOOL(UIView *sub) {
-            return ([sub.accessibilityIdentifier isEqualToString:@"Components.UI.ChatNewMessageRow"] ||
-                    isCreateGroupSource(sub)) &&
-                !sub.hidden && sub.alpha > 0.01 && CGRectContainsPoint(sub.bounds, [touch locationInView:sub]);
-        });
-        if (source) return YES;
-        if ([v isKindOfClass:UICollectionViewCell.class]) break;
-    }
-    return NO;
-}
-
-static void expectChatPresentation(UIWindow *window) {
-    if (!window) return;
-    pendingChatWindow = window;
-    pendingChatUntil = CACurrentMediaTime() + 1.5;
-}
-
 
 // These actions are not all in the same Encore hierarchy: some are icon
 // buttons, and others are tappable ListRow backings. Select the actual hit
@@ -313,24 +267,24 @@ static void clearNativeShareSurfaces(UIView *view, UIView *pane, NSUInteger dept
 // Save in attaches the material to the sheet container while its loader is
 // still present. New message uses a different UIKit wrapper but follows the
 // same ownership rule: one glass pane, independent of the content's lifetime.
-static void prepareLegacyShareHost(UIPresentationController *pc, UIViewController *chat, BOOL force) {
+static void prepareLegacyShareHost(UIPresentationController *pc, SGRChatSheetState *state) {
     if (!SGUseLegacyGlass() || !pc) return;
     UIViewController *host = pc.presentedViewController;
     UIView *presented = host.viewIfLoaded;
     if (!presented) return;
+    UIViewController *chat = state.page;
     UIView *root = chat.viewIfLoaded;
     UIView *outer = nativeSharePane(presented, pc);
     UIView *glass = outer ? objc_getAssociatedObject(outer, &kLegacyShareMaterial) : nil;
-    NSNumber *stage = objc_getAssociatedObject(host, &kChatStage);
     NSInteger nextStage = root ? 2 : 1;
-    BOOL sameStage = stage.integerValue == nextStage;
+    BOOL sameStage = state.stage == nextStage;
     // UIKit can lay out the presenting sheet while its child animates. Each
     // presentation owns a material; only the front sheet owns the global paint
     // watcher. Never let a background sheet repeatedly claim that watcher.
     UIViewController *childSheet = host.presentedViewController;
     UIPresentationController *childPC = childSheet.presentationController;
     BOOL coveredByChat = childPC && childPC != pc &&
-        [objc_getAssociatedObject(childPC, &kChatPresentation) boolValue] &&
+        chatSheetState(childPC, NO) &&
         !childSheet.isBeingDismissed;
     BOOL ownsPaint = !coveredByChat;
     [CATransaction begin];
@@ -348,7 +302,7 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
     if (root) holdShareBacking(root);
     // The loader and shadow wrapper may receive their opaque backing before
     // the template has nonzero bounds. Hold their structural paint now.
-    if (!sameStage || force || nextStage == 1) {
+    if (!sameStage || nextStage == 1) {
         UIView *loaderView = SGFirstView(presented, ^BOOL(UIView *v) {
             return [v.accessibilityIdentifier isEqualToString:@"PageLoader.LoadingView"];
         });
@@ -366,7 +320,7 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
     }
     // Even on an otherwise unchanged layout a new spinner can have joined
     // the host. Clear the structural roots above first, then skip the sweep.
-    if (!force && sameStage && glass && glass.superview == outer &&
+    if (sameStage && glass && glass.superview == outer &&
         (coveredByChat || sgr_sheetChromeRoot == outer) && CGRectEqualToRect(glass.frame, outer.bounds)) {
         [CATransaction commit];
         return;
@@ -391,7 +345,7 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
         if (glass) {
             SGRDimSheetGlass(glass, 0.52);
             if (!sameStage) {
-                objc_setAssociatedObject(host, &kChatStage, @(nextStage), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                state.stage = nextStage;
             }
         }
         if (!outer.clipsToBounds) outer.clipsToBounds = YES;
@@ -400,21 +354,18 @@ static void prepareLegacyShareHost(UIPresentationController *pc, UIViewControlle
     [CATransaction commit];
 }
 
-static void prepareLegacyShareSheet(UIViewController *c, UIPresentationController *pc) {
+static void prepareLegacyShareSheet(UIViewController *c) {
     if (!SGUseLegacyGlass()) return;
     UIView *root = c.viewIfLoaded;
     if (!root) return;
     // Before attachment there is no stable pane yet. Clear the page itself,
     // but do not create an inner temporary material that will be replaced.
     holdShareBacking(root);
-    if (!pc) pc = sharePresentation(c);
+    UIPresentationController *pc = sharePresentation(c);
     if (pc) {
-        BOOL alreadyMarked = [objc_getAssociatedObject(pc, &kChatPresentation) boolValue];
-        objc_setAssociatedObject(pc, &kChatPresentation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        UIWindow *window = pc.containerView.window ?: pc.presentingViewController.viewIfLoaded.window;
-        // A relayout of the parent must not consume the child opening token.
-        if (!alreadyMarked && window && window == pendingChatWindow) { pendingChatWindow = nil; pendingChatUntil = 0; }
-        prepareLegacyShareHost(pc, c, NO);
+        SGRChatSheetState *state = chatSheetState(pc, YES);
+        state.page = c;
+        prepareLegacyShareHost(pc, state);
         return;
     }
     // Some share entry points use Spotify's own sheet rather than UIKit's
@@ -445,7 +396,7 @@ static void shareGlass(UIViewController *c) {
     BOOL legacy = SGUseLegacyGlass();
     UIView *outer = SGRSheetPaneOf(root);
     if (legacy) {
-        prepareLegacyShareSheet(c, nil);
+        prepareLegacyShareSheet(c);
         if (root.bounds.size.width > 1) clearNativeShareSurfaces(root, root, 0);
     } else if (!legacy && outer && pane && pane != outer) {
         // The sheet owns one glass pane. In Round 7 the inner navigation
@@ -579,119 +530,45 @@ static void dressEarlyShareAction(UIView *view) {
         glassNamedActions(view);
 }
 
-// UIKit owns the first frame; the page's viewDidLayoutSubviews can happen
-// only after the presentation has begun. Prepare after UIKit creates/positions
-// its wrapper, still in the same transaction, rather than a delayed retry.
-static UIViewController *chatShareIn(UIViewController *c, NSUInteger depth) {
-    if (!c || !chatShareClass || depth > 6) return nil;
-    if ([c isKindOfClass:chatShareClass]) return c;
-    for (UIViewController *child in c.childViewControllers) {
-        UIViewController *found = chatShareIn(child, depth + 1);
-        if (found) return found;
-    }
-    return nil;
+// The page host already has its Spotify route when it presents the loader.
+static BOOL isChatShareRoute(UIViewController *host) {
+    if (![host respondsToSelector:@selector(URI)]) return NO;
+    id uri = [host URI];
+    if ([uri isKindOfClass:NSURL.class]) uri = [uri absoluteString];
+    if (![uri isKindOfClass:NSString.class]) return NO;
+    NSArray<NSString *> *parts = [uri componentsSeparatedByString:@":"];
+    if (parts.count < 2 || ![parts[0] isEqualToString:@"spotify"]) return NO;
+    return [parts[1] isEqualToString:@"chat-share"] || [parts[1] isEqualToString:@"chat-share-create-group"];
 }
 
-static BOOL isPendingChatHost(UIPresentationController *pc) {
-    UIViewController *host = pc.presentedViewController;
-    if (!pendingChatWindow || CACurrentMediaTime() > pendingChatUntil ||
-        !SGClassNamed(host.class, @"MusicAppPageHostingViewController")) return NO;
-    UIWindow *window = pc.containerView.window ?: pc.presentingViewController.viewIfLoaded.window;
-    if (window != pendingChatWindow) return NO;
-    // The only pre-content shape observed for this route is a page host
-    // containing a LoadableTemplate, with no destination yet (or a spinner).
-    for (UIViewController *child in host.childViewControllers) {
-        if (!SGClassNamed(child.class, @"LoadableTemplateViewController")) return NO;
-        for (UIViewController *loader in child.childViewControllers) {
-            if (SGClassNamed(loader.class, @"SpinnerLoadingView")) continue;
-            // UIKit may already have built the empty navigation stack, before
-            // the actual ChatShare page is attached to it.
-            if ([loader isKindOfClass:UINavigationController.class] && !loader.childViewControllers.count) continue;
-            return NO;
-        }
-    }
-    return YES;
+static void prepareChatHost(UIViewController *host, BOOL opening) {
+    if ((!host.isBeingPresented && !host.presentingViewController) || host.isBeingDismissed) return;
+    UIPresentationController *pc = host.presentationController;
+    if (pc.presentedViewController != host || !SGClassIs(pc.class, @"_UIPageSheetPresentationController")) return;
+    SGRChatSheetState *state = chatSheetState(pc, NO);
+    if (!state && (opening || host.isBeingPresented) && isChatShareRoute(host)) state = chatSheetState(pc, YES);
+    if (state) prepareLegacyShareHost(pc, state);
 }
-
-static void preparePresentedChatShare(UIPresentationController *pc, BOOL force) {
-    if (!SGUseLegacyGlass()) return;
-    BOOL marked = [objc_getAssociatedObject(pc, &kChatPresentation) boolValue];
-    if (!marked) {
-        if (!isPendingChatHost(pc)) return;
-        objc_setAssociatedObject(pc, &kChatPresentation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        pendingChatWindow = nil;
-        pendingChatUntil = 0;
-    }
-    prepareLegacyShareHost(pc, chatShareIn(pc.presentedViewController, 0), force);
-}
-
-// The host and the template are laid out independently from UIKit's wrapper,
-// especially when the loading view is replaced by SPNavigationController.
-static void prepareChatLoader(UIViewController *controller) {
-    UIPresentationController *pc = sharePresentation(controller);
-    if (pc && ([objc_getAssociatedObject(pc, &kChatPresentation) boolValue] ||
-               (pendingChatWindow && CACurrentMediaTime() <= pendingChatUntil)))
-        preparePresentedChatShare(pc, NO);
-}
-
-%group SGRLegacyChatShareSource
-%hook UIApplication
-- (void)sendEvent:(UIEvent *)event {
-    if (event.type == UIEventTypeTouches) {
-        for (UITouch *touch in event.allTouches) {
-            if (touch.phase == UITouchPhaseBegan && isChatOpeningTouch(touch)) {
-                if (!chatOpeningTouches) chatOpeningTouches = [NSHashTable weakObjectsHashTable];
-                [chatOpeningTouches addObject:touch];
-            } else if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
-                if (touch.phase == UITouchPhaseEnded && [chatOpeningTouches containsObject:touch] && isChatOpeningTouch(touch))
-                    expectChatPresentation(touch.window);
-                [chatOpeningTouches removeObject:touch];
-            }
-        }
-    }
-    %orig;
-}
-%end
-%hook UIControl
-- (void)sendAction:(SEL)action to:(id)target forEvent:(UIEvent *)event {
-    BOOL activation = !event;
-    for (UITouch *touch in event.allTouches) if (touch.phase == UITouchPhaseEnded) { activation = YES; break; }
-    if (activation && isChatOpeningSource((UIView *)self)) expectChatPresentation(((UIView *)self).window);
-    %orig;
-}
-- (void)sendAction:(UIAction *)action {
-    if (isChatOpeningSource((UIView *)self)) expectChatPresentation(((UIView *)self).window);
-    %orig;
-}
-%end
-%end
 
 %group SGRLegacyChatShareOpening
 %hook SGRChatShareOpeningPage
 - (void)viewDidLoad {
     %orig;
-    prepareLegacyShareSheet((UIViewController *)self, nil);
+    prepareLegacyShareSheet((UIViewController *)self);
 }
 %end
 %end
 
-%group SGRLegacyChatSharePresentation
-%hook SGRChatSharePresentationController
-- (void)presentationTransitionWillBegin {
-    preparePresentedChatShare((UIPresentationController *)self, YES);
+%group SGRLegacyChatShareHost
+%hook SGRChatSharePageHost
+- (void)viewWillAppear:(BOOL)animated {
+    prepareChatHost((UIViewController *)self, YES);
     %orig;
-    preparePresentedChatShare((UIPresentationController *)self, YES);
+    prepareChatHost((UIViewController *)self, YES);
 }
-- (void)dismissalTransitionDidEnd:(BOOL)completed {
+- (void)viewDidLayoutSubviews {
     %orig;
-    if (completed) {
-        objc_setAssociatedObject(self, &kChatPresentation, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(self, &kChatStage, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-}
-- (void)containerViewDidLayoutSubviews {
-    %orig;
-    preparePresentedChatShare((UIPresentationController *)self, NO);
+    prepareChatHost((UIViewController *)self, NO);
 }
 %end
 %end
@@ -700,19 +577,13 @@ static void prepareChatLoader(UIViewController *controller) {
     if (!SGRedesignedUI() || !SGBelowiOS26()) return;
     Class row = SGRSwiftClass(@"LegacyUI_ECMCoreKit", @"InteractableLayoutBackingButton");
     if (row) SGRPassView(row, ^(UIView *view) { dressEarlyShareAction(view); });
-    chatShareClass = SGRSwiftClass(@"Campfire_SharePageImpl", @"ChatSharePageViewController");
+    Class chatShareClass = SGRSwiftClass(@"Campfire_SharePageImpl", @"ChatSharePageViewController");
     if (SGUseLegacyGlass() && chatShareClass) {
         Class stack = NSClassFromString(@"_TtCE14Encore_FaceKitO16EncoreFoundation6Encore13FaceStackView");
         if (stack) SGRPassView(stack, ^(UIView *view) { dressSelfAvatar(view); });
         %init(SGRLegacyChatShareOpening, SGRChatShareOpeningPage = chatShareClass);
-        Class presentation = NSClassFromString(@"_UIPageSheetPresentationController");
-        if (presentation) {
-            %init(SGRLegacyChatShareSource);
-            %init(SGRLegacyChatSharePresentation, SGRChatSharePresentationController = presentation);
-            SGRPassSwiftController(@"Navigation_PageAPIIntegrationImpl", @"MusicAppPageHostingViewController", ^(UIViewController *c) { prepareChatLoader(c); });
-            SGRPassSwiftController(@"Tome_PageTemplateImpl", @"LoadableTemplateViewController", ^(UIViewController *c) { prepareChatLoader(c); });
-            SGRPassSwiftController(@"Tome_PageLoaderViewImpl", @"SpinnerLoadingView", ^(UIViewController *c) { prepareChatLoader(c); });
-        }
+        Class host = SGRSwiftClass(@"Navigation_PageAPIIntegrationImpl", @"MusicAppPageHostingViewController");
+        if (host) %init(SGRLegacyChatShareHost, SGRChatSharePageHost = host);
     }
     SGRPassSwiftController(@"Campfire_SharePageImpl", @"ChatSharePageViewController", ^(UIViewController *c) { shareGlass(c); });
 }
