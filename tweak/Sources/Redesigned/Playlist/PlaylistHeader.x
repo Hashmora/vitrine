@@ -867,7 +867,7 @@ CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
     return reserved - full;
 }
 
-static void applyToolbar(UIView *headerRoot) {
+static void applyToolbar(UIView *headerRoot, UIViewController *headerVC) {
     static char kFieldKey, kSortBoxKey, kFieldGlassKey, kSortGlassKey;
     static char kFieldDimKey, kSortDimKey;
     UIView *page = SGRPlaylistPageOf(headerRoot);
@@ -878,17 +878,21 @@ static void applyToolbar(UIView *headerRoot) {
     UIView *field = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
     if (!field && toolbar) field = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.SearchField", NULL);
     UIView *sort = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey);
+    UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
+    BOOL sortPinned = nativeSort && SGRPlaylistPlaceSort(page, nativeSort, objc_getAssociatedObject(page, &kPinnedMoreKey), headerVC);
+    if (sortPinned) {
+        conceal(sort);
+        sort = nil;
+    }
     static char kAccessoryKey;
     UIView *accessory = SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey);
-    // Some playlist headers have a wrapper around the text field, or no accessory identifier at all.
-    // Only retire the old search UI after the replacement has a real native field and list to act on.
+    // Retire the search field only once the pull can open its native search.
     UIView *input = [field isKindOfClass:UITextField.class] ? field : firstOfClass(field, UITextField.class);
     if (installFindPull(page, input, accessory ?: toolbar ?: field)) {
-        UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
-        SGRPlaylistTakeSort(page, nativeSort);
-        if (toolbar && !nativeSort && [field isDescendantOfView:toolbar]) conceal(toolbar);
+        if (toolbar && (!nativeSort || sortPinned) && [field isDescendantOfView:toolbar]) conceal(toolbar);
         else conceal(field);
-        return;
+        if (!sort) return;
+        field = nil;
     }
     if (SGBelowiOS26()) {
         UIView *searchGlass = SGRGlassFlatBox(field, &kFieldGlassKey, NO);
@@ -1017,12 +1021,12 @@ static void applyHeader(UIView *layout) {
     UIView *fullbleed = fullbleedIn(layout);
     UIView *cover = SGRFindByIdentifier(layout, @"Components.Header.UI.ArtworkImage", &kCoverKey) ?: fullbleed;
     UIView *block = blockIn(layout, cover, fullbleed);
-    if (!block) { applyToolbar(headerRoot); return; }
+    if (!block) { applyToolbar(headerRoot, headerVC); return; }
 
     UIView *plane = applyBackground(layout);
     applyScrims(headerRoot);
     SGRHeaderInfo *info = applyInfo(block, headerRoot, headerVC);
-    applyToolbar(headerRoot);
+    applyToolbar(headerRoot, headerVC);
     fadeUnderBar(info, SGRPlaylistPageOf(headerRoot));
 
     // How far the page is pulled down past the top: the plane grows by that much and the block moves with it,
