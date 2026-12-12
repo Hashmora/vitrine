@@ -200,6 +200,9 @@ BOOL SGRSendSearchAction(UIControl *control) {
     ]];
     [NSLayoutConstraint deactivateConstraints:constraints];
     [dock->_capsule addSubview:field];
+    // UIKit can stage its original search bar at zero alpha during presentation.
+    // The dock animates its own visibility and restores the original alpha on exit.
+    field.alpha = 1;
     field.translatesAutoresizingMaskIntoConstraints = YES;
     field.autoresizingMask = UIViewAutoresizingNone;
     sg_visibleDock = dock;
@@ -314,7 +317,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     [UIView animateWithDuration:MAX(0.01,duration) delay:0 options:curve | UIViewAnimationOptionBeginFromCurrentState |
         UIViewAnimationOptionAllowUserInteraction animations:^{
             [window layoutIfNeeded]; [self setNeedsLayout]; [self layoutIfNeeded];
-            self->_capsule.alpha = 1; self->_field.alpha = self->_originAlpha; self->_close.alpha = 1;
+            self->_capsule.alpha = 1; self->_field.alpha = 1; self->_close.alpha = 1;
             if (preview.superview == window) preview.frame = [self->_capsule convertRect:self->_capsule.bounds toView:window];
             preview.alpha = 0;
         } completion:^(__unused BOOL finished) {
@@ -497,7 +500,6 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
     if (!field) return;
     self.pullEntering = NO;
     self.pullHandoff = nil;
-    field.alpha = _originAlpha;
     UIWindow *window = self.window;
     BOOL animate = vertical && window && !SGRReduceMotion();
     // Keep a visual copy while restoring the real input to Spotify and
@@ -508,6 +510,7 @@ static void stylePane(UIView *host, const void *paneKey, const void *dimKey) {
         fieldSnapshot.userInteractionEnabled = NO;
         [_capsule addSubview:fieldSnapshot];
     }
+    field.alpha = _originAlpha;
     [self restoreNativeClear];
     [field removeTarget:self action:@selector(searchTextChanged:) forControlEvents:UIControlEventEditingChanged];
     _field = nil;
