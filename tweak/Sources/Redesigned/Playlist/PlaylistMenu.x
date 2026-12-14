@@ -557,7 +557,7 @@ static void install(UIViewController *menu) {
     UIView *sort = nil, *mix = nil;
     pillsIn(curationIn(page), &sort, &mix);
     sort = objc_getAssociatedObject(page, &kSortKey) ?: sort;
-    if (SGBelowiOS26() && separateSortVisible(page)) sort = nil;
+    if (separateSortVisible(page)) sort = nil;
     [block showSort:sort mix:mix];
     // Nothing to show yet is not an answer: the page fills in as it lays out, and the next pass is asked
     // again rather than the sheet being written off.
