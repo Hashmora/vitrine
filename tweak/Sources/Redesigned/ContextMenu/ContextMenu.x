@@ -779,10 +779,7 @@ static void raiseHost(UIWindow *window) {
 }
 
 - (BOOL)isMoreSortTitle:(NSString *)title identifier:(NSString *)identifier {
-    if (!self.moreSortSource) return NO;
-    if ([identifier isEqualToString:@"Vitrine.PlaylistMenu.Sort"]) return YES;
-    if (self.moreSortTitle.length && [title localizedCaseInsensitiveCompare:self.moreSortTitle] == NSOrderedSame) return YES;
-    return [identifier.lowercaseString containsString:@"sort"];
+    return self.moreSortSource && SGRPlaylistMatchesSortRow(self.moreSortTitle, title, identifier);
 }
 
 - (UIMenu *)ownedMenu {

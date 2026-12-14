@@ -142,6 +142,12 @@ static BOOL separateSortVisible(UIView *page) {
     SGRMirrorButton *sort = objc_getAssociatedObject(page, &kPinnedSortKey);
     return sort.window && sort.source && !sort.hidden && sort.alpha > 0.01;
 }
+BOOL SGRPlaylistMatchesSortRow(NSString *sortTitle, NSString *title, NSString *identifier) {
+    if ([identifier isEqualToString:@"Vitrine.PlaylistMenu.Sort"]) return YES;
+    if (sortTitle.length && title.length && [title localizedCaseInsensitiveCompare:sortTitle] == NSOrderedSame) return YES;
+    return [identifier.lowercaseString containsString:@"sort"];
+}
+
 UIView *SGRPlaylistMoreSortSource(UIView *more, NSString **title, BOOL *visible) {
     UIView *page = more.superview;
     if (!page || objc_getAssociatedObject(page, &kPinnedMoreForSortKey) != more) {
@@ -298,8 +304,11 @@ BOOL SGRPlaylistPlaceSort(UIView *page, UIView *headerButton, UIView *moreButton
     if (!page) return NO;
     NSNumber *likedSongs = objc_getAssociatedObject(page, &kSortLikedSongsKey);
     if (!likedSongs && header) {
-        likedSongs = @(SGRPlaylistIsLikedSongs(header));
-        objc_setAssociatedObject(page, &kSortLikedSongsKey, likedSongs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSString *type = SGRPlaylistFormatListType(header);
+        if (type.length) {
+            likedSongs = @([type isEqualToString:@"liked-songs"]);
+            objc_setAssociatedObject(page, &kSortLikedSongsKey, likedSongs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
     // Leave the native toolbar usable while More's source is arriving.
     if (!likedSongs.boolValue && (moreButton.superview != page || moreButton.hidden)) return NO;
