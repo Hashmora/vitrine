@@ -218,10 +218,12 @@ static void stageNativeRow(UIViewController *header, UIView *row) {
 }
 
 static UIViewController *headerForNativeRow(UIView *row) {
+    static Class headerClass;
+    if (!headerClass) headerClass = SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController");
     for (UIResponder *responder = row.nextResponder; responder; responder = responder.nextResponder) {
         if (![responder isKindOfClass:UIViewController.class]) continue;
         UIViewController *controller = (UIViewController *)responder;
-        if ([controller isKindOfClass:SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController")] &&
+        if ([controller isKindOfClass:headerClass] &&
             [row isDescendantOfView:controller.viewIfLoaded]) return controller;
     }
     return nil;

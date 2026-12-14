@@ -193,7 +193,7 @@ void SGRSearchCloseGap(UICollectionView *list) {
     lastSize = size;
 
     CGFloat gap = measure(list);
-    if (gap == sg_gap && !newList) return;
+    if (gap == sg_gap && (!newList || !SGHidden(SGRKeyBottomSearch))) return;
     sg_gap = gap;
     SGLog(@"redesign search: cards moved up %.0fpt, the spacing the collapsed sections above them leave", gap);
     shiftVisibleItems(list);
@@ -284,7 +284,7 @@ static void measureSoon(void) {
     if (!SGRedesignedUI()) return;
     %init;
     SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell"]);
-    if (NSClassFromString(@"_TtC12Element_List21SupplementaryItemView")) {
+    if (SGHidden(SGRKeyBottomSearch) && NSClassFromString(@"_TtC12Element_List21SupplementaryItemView")) {
         %init(SGRLegacyBrowseHeadings);
     }
 }
