@@ -6,7 +6,7 @@
 // the mixer's pull, so the engine can pull the mixer ahead of what plays. It takes Spotify's sound as Spotify
 // hands it to the music's output, whose format this file reads each time Shared/Player says that output changed,
 // started again or changed format (SGPlayerWatchMusicOutput; voice search's unit or a second chain's is not the
-// music's): Sing needs it at the model's 44.1 kHz, float, a buffer per channel, two channels, and otherwise passes
+// music's): Sing needs it at 44.1 or 48 kHz (SGSingEngineSetRate), float, a buffer per channel, two channels, and otherwise passes
 // it as it is. A new output or a new format drops the sound held ahead, which was in the old one.
 //
 // The lead is sound Spotify's decoder has handed over and the speaker has not played yet, and Spotify's clock
@@ -108,7 +108,6 @@ static SGSingSeparator *standIn(void) {
 }
 #endif
 
-// The separator the engine runs: the loader's, or a test build's stand-in.
 static SGSingSeparator *separatorNow(void) {
     return standIn() ?: SGSingLoaderSeparator();
 }
@@ -126,6 +125,7 @@ static const NSTimeInterval kNoOutputFor = 3;
 
 static _Atomic(SGSingEngine *) sg_engine;   // made the first time the mic is on, never freed
 static atomic_bool sg_formatTaken;          // Spotify's output is in a format Sing takes
+static _Atomic double sg_rate = kSGSingRate; // its rate, for an engine made after it was seen
 static atomic_bool sg_staged;               // the stage has run: Spotify's sound comes through the chain
 static atomic_bool sg_formatRefused;        // the stage was handed buffers it does not take
 static atomic_bool sg_outputStarted;        // Spotify has started or connected the music's output
@@ -182,15 +182,18 @@ static void musicOutputChanged(AudioUnit output) {
     AudioStreamBasicDescription format = {0};
     BOOL known = output && SGPlayerMusicClientFormat(&format);
     atomic_store_explicit(&sg_outputStarted, output != NULL, memory_order_relaxed);
-    BOOL takes = known && format.mFormatID == kAudioFormatLinearPCM && format.mSampleRate == kSGSingRate
+    BOOL takes = known && format.mFormatID == kAudioFormatLinearPCM && SGSingEngineTakesRate(format.mSampleRate)
                  && format.mChannelsPerFrame == 2 && format.mBitsPerChannel == 32 && (format.mFormatFlags & kAudioFormatFlagIsFloat)
                  && (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved);
     BOOL changed = output != last || memcmp(&format, &lastFormat, sizeof format) != 0;
     last = output;
     lastFormat = format;
     // The sound held ahead is the old output's or the old format's: dropped before the next render plays any of it.
-    SGSingEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
+    // The rate before the engine is read, and apply() the reverse: one of the two always sees the other's.
+    if (takes) atomic_store(&sg_rate, format.mSampleRate);
+    SGSingEngine *engine = atomic_load(&sg_engine);
     if (changed && engine) SGSingEngineFlush(engine);
+    if (takes && engine) SGSingEngineSetRate(engine, format.mSampleRate);
     if (takes != atomic_exchange(&sg_formatTaken, takes) || (changed && !takes)) {
         SGLog(@"sing: Spotify hands the music's output %.0f Hz, %u channels, %u bits, flags 0x%x: %@", format.mSampleRate,
               (unsigned)format.mChannelsPerFrame, (unsigned)format.mBitsPerChannel, (unsigned)format.mFormatFlags,
@@ -490,7 +493,13 @@ static void apply(void) {
         }
         SGSingEngineSetLevel(engine, SGSingLevel());
         applySpatialSound(engine);
-        atomic_store_explicit(&sg_engine, engine, memory_order_release);
+        atomic_store(&sg_engine, engine);
+        // musicOutputChanged may tell the engine a newer rate while this runs: told again until the rate is still sg_rate.
+        double rate;
+        do {
+            rate = atomic_load(&sg_rate);
+            SGSingEngineSetRate(engine, rate);
+        } while (atomic_load(&sg_rate) != rate);
     }
     BOOL held = sg_hot && !SGHidden(SGKeySingIgnoreHeat) && !standIn();
     // Off, the model is kept a minute for a quick off and on. Held for the heat, it is let go at once, which frees
@@ -743,7 +752,7 @@ NSString *SGSingStatusDetail(void) {
             if (error) return error;
             if (!sg_outputReachable) return @"Spotify's output could not be reached.";
             if (!atomic_load(&sg_staged) && !SGPlayerSpeedAllowed()) return @"Spotify's output could not be taken over, so Karaoke cannot reach its sound.";
-            return @"Spotify's output is not 44.1 kHz stereo, which the voice model needs, so the song plays as it is.";
+            return @"Spotify's output is not 44.1 or 48 kHz stereo, which the voice model needs, so the song plays as it is.";
         }
         default:
             return nil;
@@ -866,6 +875,7 @@ static void logClock(SGSingEngine *engine) {
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (!engine || now - last < 5) return;
     SGSingEngineStats stats = SGSingEngineReadStats(engine);
+    double rate = SGSingEngineRate(engine);
     if (stats.lead <= 0 && stats.dropped == before.dropped && last) {
         last = now;
         return;
@@ -873,8 +883,8 @@ static void logClock(SGSingEngine *engine) {
     NSMutableString *line = [NSMutableString stringWithFormat:@"sing: clock: lead %.2f s held, %.2f s dropped", stats.lead, stats.dropped];
     double elapsed = last ? now - last : 0;
     if (elapsed > 0) {
-        [line appendFormat:@"; over %.1f s Spotify's mixer gave %.2f s, %.2f s played", elapsed, (double)(stats.written - before.written) / kSGSingRate,
-                           (double)(stats.played - before.played) / kSGSingRate];
+        [line appendFormat:@"; over %.1f s Spotify's mixer gave %.2f s, %.2f s played", elapsed, (double)(stats.written - before.written) / rate,
+                           (double)(stats.played - before.played) / rate];
     }
     SPTPlayerState *reported = SGPlayerState();
     id player = SGKaraokePlayer();
@@ -890,7 +900,7 @@ static void logClock(SGSingEngine *engine) {
         if (i == 0 && rawBefore >= 0 && elapsed > 0) [line appendFormat:@", moved %.2f s", raw - rawBefore];
         if (i == 0) rawBefore = raw;
         if (i == 0 && sg_seekTarget >= 0) {
-            double heard = sg_seekTarget + ((double)stats.played - (double)sg_seekWritten) / kSGSingRate;
+            double heard = sg_seekTarget + ((double)stats.played - (double)sg_seekWritten) / rate;
             [line appendFormat:@", heard by the last seek %.2f s (Spotify's position less that: %.2f s)", heard, raw - heard];
         }
     }
@@ -1111,6 +1121,7 @@ static void tick(void) {
 static void watch(void) {
     if (sg_watch) return;
     sg_watch = [NSTimer scheduledTimerWithTimeInterval:kWatchEvery repeats:YES block:^(NSTimer *timer) { tick(); }];
+    sg_watch.tolerance = kWatchEvery / 10;
     tick();
 }
 
@@ -1161,7 +1172,6 @@ static void readHeat(void) {
     // A cooler iPhone runs the model faster.
     if (cooler) retry([NSString stringWithFormat:@"the iPhone is cooler (%s)", SGSingThermalName()], NO);
     if (cooler) prepareAhead();
-    // Serious and Critical hold; Fair lets it run again.
     BOOL hot = thermal >= NSProcessInfoThermalStateSerious;
     if (hot == sg_hot) return;
     sg_hot = hot;
@@ -1185,7 +1195,8 @@ static void readHeat(void) {
 // handed over than the lead holds, and its clock stays at 0 until its first frame plays rather than running on from the
 // title change.
 - (double)position {
-    if (sg_rawPosition) return %orig;
+    // With no engine there is no lead to take off, and this runs many times a second.
+    if (sg_rawPosition || !atomic_load_explicit(&sg_engine, memory_order_acquire)) return %orig;
     double position = rawPosition(self);
     if (position < 0) return position;
     double lead = SGSingLeadOf(self);
@@ -1281,7 +1292,6 @@ static void readHeat(void) {
         [center addObserverForName:NSProcessInfoThermalStateDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             dispatch_async(dispatch_get_main_queue(), ^{ readHeat(); });
         }];
-        // Headphones in or out, or iOS's own spatial audio switched.
         for (NSNotificationName name in @[AVAudioSessionRouteChangeNotification, AVAudioSessionSpatialPlaybackCapabilitiesChangedNotification]) {
             // Posted on the audio session's thread: handed to main without waiting, so it cannot deadlock against main.
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
@@ -1296,7 +1306,7 @@ static void readHeat(void) {
                 });
             }];
         }
-        // A call, Siri or another app's audio. Posted on the audio session's thread too.
+        // Posted on the audio session's thread too.
         [center addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             BOOL began = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan;
             BOOL resume = [note.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue] & AVAudioSessionInterruptionOptionShouldResume;

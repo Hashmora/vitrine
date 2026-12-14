@@ -16,6 +16,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
 #import "Player.h"
 
@@ -117,7 +118,6 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _cover.image = art;
     [self.view addSubview:_cover];
 
-    // A title or artist too long for the column scrolls, as the player's own do.
     _title = [SGMarqueeLabel new];
     _title.textColor = UIColor.whiteColor;
     _artist = [SGMarqueeLabel new];
@@ -388,13 +388,11 @@ static void reveal(UIWindow *window) {
 
 static void requestOrientations(UIWindowScene *scene, UIInterfaceOrientationMask mask) {
     __weak UIWindow *window = sg_window;
-    if (@available(iOS 16.0, *)) {
-        UIWindowSceneGeometryPreferencesIOS *preferences = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
-        [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
-            SGLog(@"redesign player: the scene did not turn: %@", error.localizedDescription);
-            dispatch_async(dispatch_get_main_queue(), ^{ reveal(window); });
-        }];
-    }
+    UIWindowSceneGeometryPreferencesIOS *preferences = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+    [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
+        SGLog(@"redesign player: the scene did not turn: %@", error.localizedDescription);
+        dispatch_async(dispatch_get_main_queue(), ^{ reveal(window); });
+    }];
 }
 
 void SGRPlayerLandscapeLinesChanged(void) {
@@ -424,7 +422,7 @@ void SGRPlayerShowLandscape(BOOL show) {
         window.userInteractionEnabled = NO;
         // A sheet up over the lines (a line's meanings) goes with them, or it would be left on a hidden window.
         [window.rootViewController dismissViewControllerAnimated:NO completion:nil];
-        if (@available(iOS 16.0, *)) [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+        [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
         requestOrientations(scene, UIInterfaceOrientationMaskPortrait);
         // Faded out as the scene turns back; the player is key again once it is gone, unless the lines came
         // back meanwhile.
@@ -447,7 +445,7 @@ void SGRPlayerShowLandscape(BOOL show) {
 static void orientationChanged(void) {
     UIDeviceOrientation orientation = UIDevice.currentDevice.orientation;
     if (UIDeviceOrientationIsLandscape(orientation)) {
-        if (!sg_shut && SGEnabled(SGRKeyLyricsLandscape) && SGRPlayerLyricsOpen()) SGRPlayerShowLandscape(YES);
+        if (!sg_shut && SGEnabled(SGRKeyLyricsLandscape) && SGPlayerIsOpen() && SGRPlayerLyricsOpen()) SGRPlayerShowLandscape(YES);
     } else if (orientation == UIDeviceOrientationPortrait) {
         sg_shut = NO;
         SGRPlayerShowLandscape(NO);
@@ -459,6 +457,9 @@ static void orientationChanged(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
         [NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:nil
-                                                    usingBlock:^(NSNotification *note) { orientationChanged(); }];
+                                                    usingBlock:^(NSNotification *note) {
+            if (NSThread.isMainThread) orientationChanged();
+            else dispatch_async(dispatch_get_main_queue(), ^{ orientationChanged(); });
+        }];
     });
 }

@@ -1,4 +1,3 @@
-// SGPlayLog.h says what the log holds and why it is a text file.
 #include <stdio.h>
 #include <time.h>
 #import "SGPlayLog.h"
@@ -217,6 +216,10 @@ static NSString *keyOf(SGPlay *play) {
 - (void)erase {
     [NSFileManager.defaultManager removeItemAtPath:_path error:nil];
     _plays = [NSMutableArray array];
+}
+
+- (void)forget {
+    _plays = nil;
 }
 
 @end
