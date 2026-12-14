@@ -364,10 +364,8 @@ static NSInteger score(SGModSearchEntry *entry, NSArray<NSString *> *words, NSSt
     CGFloat width = full ? wide : small;
     UIView *hint = _pullHint; UIImageView *glyph = _pullGlyph; UILabel *label = _pullLabel;
     void (^layout)(void) = ^{
-        hint.frame = CGRectMake(center-width/2,y,width,height);
-        SGRStyleSearchPullHint(hint, &kPullHintPane, &kPullHintDim);
-        glyph.frame = CGRectMake(full ? 0 : (width-48)/2,0,48,height);
-        label.frame = CGRectMake(42,0,MAX(0,width-54),height); label.alpha = full ? 1 : 0;
+        CGRect frame = CGRectMake(center - width / 2, y, width, height);
+        SGRLayoutSearchPullHint(hint, glyph, label, frame, full, &kPullHintPane, &kPullHintDim);
     };
     if ((created && !full) || UIAccessibilityIsReduceMotionEnabled()) layout();
     else [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.85 initialSpringVelocity:0
