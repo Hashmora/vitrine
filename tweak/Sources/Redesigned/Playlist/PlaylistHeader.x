@@ -676,12 +676,8 @@ static BOOL activatePlaylistFind(UITextField *field) {
     UIImageView *icon = self.icon;
     UILabel *label = self.label;
     void (^layout)(void) = ^{
-        preview.frame = CGRectMake(centre - width / 2, bottom - height, width, height);
-        SGRStyleSearchPullHint(preview, &kPullGlassKey, &kPullDimKey);
-        CGFloat glyphX = full ? 0 : (width - 48) / 2;
-        icon.frame = CGRectMake(glyphX, 0, 48, height);
-        label.frame = CGRectMake(42, 0, MAX(0, width - 54), height);
-        label.alpha = full ? 1 : 0;
+        CGRect frame = CGRectMake(centre - width / 2, bottom - height, width, height);
+        SGRLayoutSearchPullHint(preview, icon, label, frame, full, &kPullGlassKey, &kPullDimKey);
     };
     void (^finished)(BOOL) = ^(BOOL completed) {
         if (!completed || !full || self.revealGeneration != generation || self.preview != preview || !self.expanded) return;
