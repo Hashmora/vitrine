@@ -62,6 +62,7 @@ void SGDSPCrossfeedRun(void *crossfeed, float *left, float *right, uint32_t fram
 enum { SGDSPReverbPresetCount = 9 };
 typedef struct SGDSPReverb SGDSPReverb;
 // `amount` scales the room's wet mix: 50 is the room's own, 100 twice it.
+double SGDSPReverbTailSeconds(int preset);
 SGDSPReverb *SGDSPReverbCreate(double rate, int preset, float amount);
 void SGDSPReverbSet(SGDSPReverb *reverb, int preset, float amount);
 void SGDSPReverbRun(void *reverb, float *left, float *right, uint32_t frames);
