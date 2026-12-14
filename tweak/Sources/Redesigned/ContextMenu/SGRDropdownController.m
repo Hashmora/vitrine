@@ -735,7 +735,7 @@ static CGFloat contentHeight(UIMenu *menu, BOOL withHeader) {
         self.scroll.indicatorStyle = UIScrollViewIndicatorStyleWhite;
         self.scroll.showsHorizontalScrollIndicator = NO;
         self.scroll.alwaysBounceVertical = NO;
-        self.scroll.delaysContentTouches = self.elasticEnabled;
+        self.scroll.delaysContentTouches = self.elasticEnabled && SGUseLegacyGlass();
         if (legacyScroll) {
             self.scroll.canCancelContentTouches = YES;
             // Edge overscroll is supplied by the menu panel, not a second
