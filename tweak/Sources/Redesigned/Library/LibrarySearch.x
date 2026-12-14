@@ -289,11 +289,11 @@ static BOOL dockLibraryField(UIView *page, UIView *header, UIView *field, UIView
         restoreSearchList((UIScrollView *)SGRFindByIdentifier(page, SGRLibraryListIdentifier, &kSearchListKey));
         if (explicitClose) [dock restoreFieldVertically];
         else [dock restoreField];
+        objc_setAssociatedObject(page, &kSearchDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIView *header = childNamed(page, @"YourLibrarySearchHeaderView");
+        header.alpha = 1;
+        SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.ButtonContainer", &kCancelKey).alpha = 1;
     }
-    objc_setAssociatedObject(page, &kSearchDockKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    UIView *header = childNamed(page, @"YourLibrarySearchHeaderView");
-    header.alpha = 1;
-    SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.ButtonContainer", &kCancelKey).alpha = 1;
 }
 - (void)layoutSubviews {
     %orig;
