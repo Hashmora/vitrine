@@ -1264,7 +1264,9 @@ static void setCreateOpen(SGRLegacyTabBar *bar, BOOL open) {
         disc.bounds = CGRectMake(0, 0, discSize, discSize);
         disc.layer.cornerRadius = discSize / 2;
     }
-    if (!objc_getAssociatedObject(disc, &kCreateTargetKey)) disc.center = overlay.center;
+    // A closed disc can follow layout changes before the next opening spring.
+    if (![objc_getAssociatedObject(disc, &kCreateTargetKey) boolValue] && !disc.layer.animationKeys.count)
+        disc.center = overlay.center;
     // Join the label and vertical movement to the existing rotation/scale
     // spring. Repeated layouts no longer start a second layout animation.
     turnCreate(disc, overlay, open, ^{
