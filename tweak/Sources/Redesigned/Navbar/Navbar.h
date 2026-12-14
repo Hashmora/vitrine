@@ -96,6 +96,11 @@ BOOL SGRIsSearchTab(UIView *source);
 - (void)showGlyph:(BOOL)show;
 @end
 
+// Local search features register their dock when present.
+void SGRRegisterLocalSearchDock(BOOL (*active)(void), void (*layout)(void));
+BOOL SGRLocalSearchDockActive(void);
+void SGRLocalSearchDockDidLayout(void);
+
 BOOL SGRLegacySearchInputActive(void);
 // The real trailing search slot, in the requested view coordinate space.
 BOOL SGRSearchTabBarCanHost(UIView *view);

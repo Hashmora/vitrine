@@ -185,7 +185,38 @@ static void rise(UIView *view, CGAffineTransform transform, CGFloat alpha) {
     if (view.alpha != alpha) view.alpha = alpha;
 }
 
+static void followStockScroll(UIScrollView *list) {
+    UIStackView *row = sg_row;
+    if (!list || !row || !SGBelowiOS26()) return;
+    CGFloat height = MAX(1, row.bounds.size.height);
+    CGFloat scrolled = MAX(0, list.contentOffset.y + list.adjustedContentInset.top);
+    CGAffineTransform up = CGAffineTransformMakeTranslation(0, -MIN(scrolled, height));
+    CGFloat alpha = 1 - MIN(1, scrolled / height);
+    rise(objc_getAssociatedObject(row, &kTitleKey), up, alpha);
+    UIView *face = sg_face;
+    if (!face) return;
+    rise(face, up, alpha);
+    UIView *camera = sg_camera;
+    if (camera) {
+        CGAffineTransform position = camera.transform;
+        position.ty = up.ty;
+        rise(camera, position, alpha);
+    }
+    BOOL shown = alpha > 0.5;
+    UIView *glass = sg_headerPane;
+    if (camera) glass.superview.transform = up;
+    if (glass && shown != sg_faceGlassShown) {
+        sg_faceGlassShown = shown;
+        [UIView animateWithDuration:0.15 animations:^{ SGRShowGlass(glass, shown); }];
+    }
+}
+
 static void followScroll(UIScrollView *list) {
+    if (!SGHidden(SGRKeyBottomSearch)) {
+        restoreFaceContent();
+        followStockScroll(list);
+        return;
+    }
     UIStackView *row = sg_row;
     if (!list || !row || !SGBelowiOS26()) return;
     UILabel *title = objc_getAssociatedObject(row, &kTitleKey);
@@ -233,3 +264,172 @@ static void followScroll(UIScrollView *list) {
         SGRShowGlass(glass, shown);
     };
     if (shown != sg_faceGlassShown) {
+        sg_faceGlassShown = shown;
+        [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:apply completion:nil];
+    } else apply();
+}
+
+static void layoutHeader(UIStackView *row) {
+    vanish(sg_scrim);
+
+    UIView *face = nil;
+    UIView *camera = nil;
+    BOOL codesEnabled = SGFlag(SGRKeySearchSpotifyCodes, NO);
+    NSString *text = titleText(row);
+    for (UIView *part in row.arrangedSubviews) {
+        if (SGRIsAvatar(part) && !face) face = part;
+        else if ([part.accessibilityIdentifier isEqualToString:@"SearchToolBar.AccessoryItem.ScannablesButton"]) {
+            camera = part;
+            if (!codesEnabled) vanish(part);
+        } else vanish(part);
+    }
+    if (row.semanticContentAttribute != UISemanticContentAttributeForceRightToLeft) {
+        row.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        [row setNeedsLayout];
+    }
+    [row layoutIfNeeded];
+    sg_face = face;
+    if (SGBelowiOS26()) {
+        face.transform = CGAffineTransformIdentity;
+        if (face) face.alpha = 1;
+    }
+
+    UILabel *title = titleIn(row);
+    // Measure the resting title, not a frame already translated by followScroll.
+    if (SGBelowiOS26() && SGHidden(SGRKeyBottomSearch)) title.transform = CGAffineTransformIdentity;
+    if (![title.text isEqualToString:text]) {
+        title.text = text;
+        title.accessibilityLabel = text;
+    }
+    UIFont *font = SGRFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
+    if (![title.font isEqual:font]) title.font = font;
+
+    // Retain Spotify's original button and action. Its arranged slot is off
+    // the left edge after we reverse the row to put the avatar on the right;
+    // translate the *button* beside the avatar without altering the stack.
+    // A transform preserves hit testing and survives the next SwiftUI layout.
+    BOOL grouped = camera && codesEnabled && face;
+    if (camera) {
+        if (grouped) {
+            CGFloat x = CGRectGetMinX(face.frame) - 4 - camera.bounds.size.width;
+            // The arrangeable's own x remains stable before the transform.
+            // A different transform from a previous pass is not included in center.
+            CGFloat baseX = camera.center.x - camera.bounds.size.width / 2;
+            CGAffineTransform translation = CGAffineTransformMakeTranslation(x - baseX, 0);
+            if (!CGAffineTransformEqualToTransform(camera.transform, translation)) camera.transform = translation;
+            camera.alpha = 1;
+            camera.hidden = NO;
+            camera.userInteractionEnabled = YES;
+            camera.accessibilityElementsHidden = NO;
+            [row bringSubviewToFront:camera];
+        } else {
+            camera.transform = CGAffineTransformIdentity;
+        }
+    }
+    sg_camera = grouped ? camera : nil;
+    // The group helper measures in row coordinates. Clear its previous
+    // scroll transform BEFORE assigning its resting frame, not afterwards.
+    UIView *oldHolder = objc_getAssociatedObject(row, &kHeaderGroupKey);
+    if (SGBelowiOS26() && SGHidden(SGRKeyBottomSearch)) oldHolder.transform = CGAffineTransformIdentity;
+    UIView *pane = SGRGlassGroupPill(row, grouped ? @[camera, face] : @[], &kHeaderGroupKey, 44, 4);
+    UIView *facePane = objc_getAssociatedObject(face, &kFaceGlassKey);
+    if (pane) {
+        facePane.hidden = YES;
+        if (!SGHidden(SGRKeyBottomSearch) || pane.superview != row) pane.superview.transform = CGAffineTransformIdentity;
+    } else if (face && SGBelowiOS26()) {
+        pane = SGRGlassInside(face, &kFaceGlassKey, 44);
+    }
+    if (pane != sg_headerPane) {
+        restoreFaceContent();
+        sg_headerPane = pane;
+        sg_faceGlassShown = YES;
+        SGRShowGlass(pane, YES);
+    }
+    CGFloat trailing = face ? CGRectGetMinX(face.frame) - SGRGrid : row.bounds.size.width;
+    if (camera && codesEnabled && face) trailing = MIN(trailing, CGRectGetMinX(camera.frame) - SGRGrid);
+    CGFloat height = ceil(font.lineHeight);
+    CGRect frame = CGRectMake(0, round(CGRectGetMidY(row.bounds) - height / 2), MAX(0, trailing), height);
+    if (!CGRectEqualToRect(title.frame, frame)) title.frame = frame;
+
+    static BOOL logged;
+    if (!logged && row.window && CGRectGetMinX(row.frame) >= 0 && row.bounds.size.width > 0) {
+        logged = YES;
+        SGLog(@"redesign search: toolbar row %@, avatar %@, title %@ \"%@\", scrim %@", NSStringFromCGRect(row.frame),
+              face ? NSStringFromCGRect(face.frame) : @"not found", NSStringFromCGRect(frame), text, sg_scrim ? @"found" : @"not found");
+    }
+}
+
+%hook _TtC21Browse_BrowsePageImpl24BrowsePageViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    SGRRefreshSearchPresentation();
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *view = ((UIViewController *)self).viewIfLoaded;
+    if (!view || !findParts(view)) return;
+    if (!SGHidden(SGRKeyBottomSearch)) {
+        layoutHeader(sg_row);
+        if (SGBelowiOS26()) {
+            clearHeaderBlock(sg_row, view);
+            clearStatusPlate(view);
+            SGRFollowOffset(sg_list, &kFollowerKey, ^(UIScrollView *scroll) { followScroll(scroll); });
+            followStockScroll(sg_list);
+        }
+        SGRSearchCloseGap(sg_list);
+        SGRSearchSetHostedHeaderGap(sg_list, 0);
+        return;
+    }
+    if (SGBelowiOS26()) {
+        // Group geometry is measured untransformed by layoutHeader, then
+        // scroll appearance is reapplied in the same nonanimated pass.
+        [UIView performWithoutAnimation:^{
+            layoutHeader(sg_row);
+            if (SGUseLegacyGlass()) followScroll(sg_list);
+        }];
+        clearHeaderBlock(sg_row, view);
+        clearStatusPlate(view);
+        SGRFollowOffset(sg_list, &kFollowerKey, ^(UIScrollView *scroll) { followScroll(scroll); });
+        if (!SGUseLegacyGlass()) followScroll(sg_list);
+    } else layoutHeader(sg_row);
+    // The proxy releases the native Browse button's reserved slot.
+    UIView *field = SGHidden(SGRKeyBottomSearch) ? findOutsideList(view, @"SearchHeaderFind.SearchBar") : nil;
+    CGFloat hostedGap = 0;
+    if (SGRLegacyBrowseSearchIsHosted(field)) {
+        UIView *slot = field.superview;
+        UIView *toolbar = sg_row;
+        while (toolbar.superview && toolbar.superview != slot.superview) toolbar = toolbar.superview;
+        if (slot.superview && toolbar.superview == slot.superview) {
+            hostedGap = CGRectGetHeight(slot.frame) + MAX(0, CGRectGetMinY(slot.frame) - CGRectGetMaxY(toolbar.frame));
+        } else hostedGap = CGRectGetHeight(field.bounds);
+    }
+    SGRSearchCloseGap(sg_list);
+    SGRSearchSetHostedHeaderGap(sg_list, hostedGap);
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    %orig;
+    [((UIViewController *)self).viewIfLoaded setNeedsLayout];
+}
+%end
+
+%ctor {
+    if (!SGRedesignedUI()) return;
+    %init;
+    SGRequireClasses(@[
+        @"_TtC21Browse_BrowsePageImpl24BrowsePageViewController",
+        @"_TtC29ListeningActivity_ElementsKit21AdaptiveFaceContainer",
+    ]);
+}
+
+// The Search settings switch takes effect on the next Search layout.
+SGModRow *SGRSearchCodesRow(void) {
+    SGModRow *codes = SGOptionRow(@"Spotify Codes", @"Show Spotify's original camera action in Search", SGRKeySearchSpotifyCodes);
+    codes.changed = ^(BOOL enabled) {
+        (void)enabled;
+        SGPrefsChanged();
+        [sg_row setNeedsLayout];
+        [sg_row.superview setNeedsLayout];
+    };
+    return codes;
+}

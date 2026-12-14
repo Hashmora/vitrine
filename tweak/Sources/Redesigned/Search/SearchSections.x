@@ -95,7 +95,7 @@ static void restoreHeadingTransform(UIView *view) {
 }
 
 static void shiftHeading(UIView *view) {
-    CGFloat gap = (sg_list && view.superview == sg_list &&
+    CGFloat gap = (SGHidden(SGRKeyBottomSearch) && sg_list && view.superview == sg_list &&
                    [sg_list.accessibilityIdentifier isEqualToString:SGRSearchListIdentifier]) ? browseShift() : 0;
     if (gap == 0) {
         restoreHeadingTransform(view);
@@ -115,7 +115,7 @@ static void shiftHeading(UIView *view) {
 }
 
 static void shiftVisibleItems(UICollectionView *list) {
-    Class headingClass = NSClassFromString(@"_TtC12Element_List21SupplementaryItemView");
+    Class headingClass = SGHidden(SGRKeyBottomSearch) ? NSClassFromString(@"_TtC12Element_List21SupplementaryItemView") : Nil;
     for (UIView *sub in list.subviews) {
         if ([sub isKindOfClass:UICollectionViewCell.class] && isBrowseCell(((UICollectionViewCell *)sub).contentView)) {
             shift((UICollectionViewCell *)sub);
@@ -240,7 +240,7 @@ static void measureSoon(void) {
 - (void)applyLayoutAttributes:(UICollectionViewLayoutAttributes *)attributes {
     %orig;
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
-    if (isBrowseCell(cell.contentView)) shift(cell);
+    if (browseShift() > 0 && isBrowseCell(cell.contentView)) shift(cell);
 }
 
 // The cell's own passes may size the content to the cell again, and a cell laid out before the gap was known takes it here.
@@ -249,7 +249,7 @@ static void measureSoon(void) {
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
     NSNumber *natural = objc_getAssociatedObject(cell, &kCollapsedKey);
     if (natural) collapse(cell, natural.doubleValue);
-    if (isBrowseCell(cell.contentView)) shift(cell);
+    if (browseShift() > 0 && isBrowseCell(cell.contentView)) shift(cell);
 }
 
 - (void)prepareForReuse {
@@ -261,20 +261,20 @@ static void measureSoon(void) {
 %group SGRLegacyBrowseHeadings
 %hook _TtC12Element_List21SupplementaryItemView
 - (void)applyLayoutAttributes:(UICollectionViewLayoutAttributes *)attributes {
-    restoreHeadingTransform((UIView *)self);
+    if (SGHidden(SGRKeyBottomSearch)) restoreHeadingTransform((UIView *)self);
     %orig;
-    shiftHeading((UIView *)self);
+    if (SGHidden(SGRKeyBottomSearch)) shiftHeading((UIView *)self);
 }
 - (void)layoutSubviews {
     %orig;
-    shiftHeading((UIView *)self);
+    if (SGHidden(SGRKeyBottomSearch)) shiftHeading((UIView *)self);
 }
 - (void)didMoveToSuperview {
     %orig;
-    shiftHeading((UIView *)self);
+    if (SGHidden(SGRKeyBottomSearch)) shiftHeading((UIView *)self);
 }
 - (void)prepareForReuse {
-    restoreHeadingTransform((UIView *)self);
+    if (SGHidden(SGRKeyBottomSearch)) restoreHeadingTransform((UIView *)self);
     %orig;
 }
 %end

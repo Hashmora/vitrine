@@ -14,7 +14,6 @@
 #import "Core/SGCore.h"
 #import "Navbar.h"
 #import "TabBarGeometry.h"
-#import "Redesigned/Kit/SGRSearchDock.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Settings/SGPage.h"
@@ -506,7 +505,7 @@ static UIView *platterIn(UIView *bar) {
     if (!SGClassIs(source.class, @"SGRTabItemView")) SGRNavbarForgetTab();
     // Home tapped while on Home pops Spotify's stack, which would take Mod Settings straight off it.
     if (!self.holding) {
-        if (!SGRIsSearchTab(source) && !SGRPlaylistSearchTabBarActive()) sg_lastNonSearchTab = source;
+        if (SGHidden(SGRKeyBottomSearch) && !SGRIsSearchTab(source) && !SGRLocalSearchDockActive()) sg_lastNonSearchTab = source;
         forwardTap(source);
     }
     self.partner.selectedItem = nil;
@@ -844,6 +843,22 @@ static UIView *autoSplitTrailingSource(NSArray<UIView *> *sources) {
     return sources.lastObject;
 }
 
+static BOOL (*sg_localSearchActive)(void);
+static void (*sg_localSearchLayout)(void);
+
+void SGRRegisterLocalSearchDock(BOOL (*active)(void), void (*layout)(void)) {
+    sg_localSearchActive = active;
+    sg_localSearchLayout = layout;
+}
+
+BOOL SGRLocalSearchDockActive(void) {
+    return sg_localSearchActive && sg_localSearchActive();
+}
+
+void SGRLocalSearchDockDidLayout(void) {
+    if (sg_localSearchLayout) sg_localSearchLayout();
+}
+
 static const CGFloat kSearchHeight = 48;
 
 static CGRect systemSearchLead(void) {
@@ -870,7 +885,7 @@ static UIView *browseForTab(UIView *stockBar, UIView *active) {
 }
 
 static BOOL inputOwnsBar(UIView *active) {
-    return SGRPlaylistSearchTabBarActive() || (SGRLegacySearchInputActive() && (!active || SGRIsSearchTab(active)));
+    return SGRLocalSearchDockActive() || (SGRLegacySearchInputActive() && (!active || SGRIsSearchTab(active)));
 }
 
 static NSUInteger sg_searchTabCount;
@@ -917,7 +932,7 @@ static void syncBarCore(UIView *stockBar, NSArray<UIView *> *sources, UIView *ac
     BOOL hideLabels = SGHidden(SGRKeyNavbarHideLabels);
     BOOL input = search && inputOwnsBar(active);
     if (input) sg_minimized = NO;
-    if (active && !SGRIsSearchTab(active)) sg_lastNonSearchTab = active;
+    if (SGHidden(SGRKeyBottomSearch) && active && !SGRIsSearchTab(active)) sg_lastNonSearchTab = active;
 
     NSMutableArray<UIView *> *main = [NSMutableArray array], *apart = [NSMutableArray array];
     for (UIView *source in sources) [(SGRTabIsApart(source) ? apart : main) addObject:source];
@@ -1062,15 +1077,22 @@ static void syncBarCore(UIView *stockBar, NSArray<UIView *> *sources, UIView *ac
     }
     logBarOnce(bar);
     makeRoom(containerOf(stockBar));
-    SGRLegacyMainSearchTabBarDidLayout(!active || SGRIsSearchTab(active));
-    SGRPlaylistSearchTabBarDidLayout();
+    if (SGHidden(SGRKeyBottomSearch)) {
+        SGRLegacyMainSearchTabBarDidLayout(!active || SGRIsSearchTab(active));
+        SGRLocalSearchDockDidLayout();
+    }
 }
 
 static void syncBar(UIView *stockBar) {
     static BOOL syncing;
-    if (syncing) return;
-    syncing = YES;
+    BOOL bottomSearch = SGHidden(SGRKeyBottomSearch);
+    if (bottomSearch && syncing) return;
     NSArray<UIView *> *sources = tabItems(stockBar);
+    if (!bottomSearch && !sg_searchMode) {
+        syncBarCore(stockBar, sources, activeSource(stockBar, sources), NO);
+        return;
+    }
+    syncing = YES;
     sg_searchTabCount = sources.count;
     UIView *active = activeSource(stockBar, sources);
     BOOL search = canShowSearchRow(stockBar, sources.count) && (inputOwnsBar(active) || browseForTab(stockBar, active));
@@ -1089,6 +1111,7 @@ static void syncBar(UIView *stockBar) {
 }
 
 void SGRRefreshSearchPresentation(void) {
+    if (!SGHidden(SGRKeyBottomSearch)) return;
     if (SGRLegacyTabBarOn()) { SGRLegacyRefreshSearchPresentation(); return; }
     static BOOL pending;
     if (pending) return;

@@ -626,3 +626,13 @@ UICollectionView *SGRPageListIn(UIView *view, const void *key) {
         return [v isKindOfClass:UICollectionView.class] && v.bounds.size.width >= wide;
     });
 }
+
+BOOL SGRSendSearchAction(UIControl *control) {
+    for (NSNumber *event in @[@(UIControlEventTouchUpInside), @(UIControlEventPrimaryActionTriggered)]) {
+        if (control.allControlEvents & event.unsignedIntegerValue) {
+            [control sendActionsForControlEvents:event.unsignedIntegerValue];
+            return YES;
+        }
+    }
+    return NO;
+}

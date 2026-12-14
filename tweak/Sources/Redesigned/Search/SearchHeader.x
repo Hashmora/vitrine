@@ -29,7 +29,6 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Search.h"
 #import "Redesigned/Navbar/Navbar.h"
-#import "Redesigned/Kit/SGRSearchDock.h"
 
 static char kContainerKey, kFiltersKey, kFieldGlassKey, kCancelGlassKey;
 
@@ -222,8 +221,7 @@ static UIViewController *headerForNativeRow(UIView *row) {
     for (UIResponder *responder = row.nextResponder; responder; responder = responder.nextResponder) {
         if (![responder isKindOfClass:UIViewController.class]) continue;
         UIViewController *controller = (UIViewController *)responder;
-        if ([NSStringFromClass(controller.class) containsString:@"Search_FeatureImpl"] &&
-            [NSStringFromClass(controller.class) containsString:@"HeaderViewController"] &&
+        if ([controller isKindOfClass:SGRSwiftClass(@"Search_FeatureImpl", @"HeaderViewController")] &&
             [row isDescendantOfView:controller.viewIfLoaded]) return controller;
     }
     return nil;
@@ -487,7 +485,7 @@ BOOL SGRLegacySearchInputActive(void) {
         ![objc_getAssociatedObject(header, &kHeaderLeaving) boolValue];
 }
 BOOL SGRLegacySearchTransitionBlocksMinimize(void) {
-    return SGRPlaylistSearchTabBarActive() || (!sg_dock.tabSuspended && (SGRLegacySearchInputActive() || sg_originPill != nil));
+    return SGRLocalSearchDockActive() || (!sg_dock.tabSuspended && (SGRLegacySearchInputActive() || sg_originPill != nil));
 }
 
 BOOL SGRLegacySearchTransitionOwnsPill(UIView *pill) {
