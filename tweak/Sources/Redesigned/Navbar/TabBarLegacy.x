@@ -22,6 +22,7 @@
 #import "TabBarGeometry.h"
 #import "TabBarLensStyle.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Home/Home.h"
@@ -80,6 +81,9 @@ static BOOL legacyContainerEndsAboveWindow(UIView *stockBar) {
 
 CGFloat SGRLegacyTabBarMinimumHeight(UIView *stockBar) {
     if (!legacyContainerEndsAboveWindow(stockBar)) return 0;
+    static char kMessageBarKey;
+    UIView *banner = SGRFindByIdentifier(stockBar.window, @"LimitedExperienceIndicatorBar", &kMessageBarKey);
+    if (!banner || banner.hidden || banner.alpha < 0.01 || CGRectIsEmpty(banner.bounds)) return 0;
     return MAX(kNavPlatterHeight, kNavPlatterHeightIconOnly) + kNavGlassBottomMargin;
 }
 
