@@ -1717,6 +1717,7 @@ static void rememberPage(NSString *kind) {
         }
         [session readNativePlaySlots];
     }];
+    _nativePlayPoll.tolerance = 0.01;
     [NSRunLoop.mainRunLoop addTimer:_nativePlayPoll forMode:NSRunLoopCommonModes];
 }
 
