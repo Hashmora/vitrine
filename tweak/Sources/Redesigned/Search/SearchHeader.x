@@ -1313,7 +1313,7 @@ static void dress(UIViewController *controller) {
     }
 }
 
-static void dress(UIView *root) {
+static void dressDefaultHeader(UIView *root) {
     if (!root || root.bounds.size.width < 1) return;
     if (sgr_searchHeaderRoot != root) sgr_searchHeaderRoot = root;
     if (root.layer.backgroundColor) root.layer.backgroundColor = NULL;
@@ -1473,7 +1473,7 @@ static void recordInputSlotWrite(SGRLegacySearchDock *dock, UITextView *text, CG
     if (!SGHidden(SGRKeyBottomSearch)) {
         if (!SGBelowiOS26()) return;
         // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
-        SGRPassControllersNamed(@[@"_TtC18Search_FeatureImpl20HeaderViewController"], ^(UIViewController *c) { dress(c.viewIfLoaded); });
+        SGRPassControllersNamed(@[@"_TtC18Search_FeatureImpl20HeaderViewController"], ^(UIViewController *c) { dressDefaultHeader(c.viewIfLoaded); });
         Class container = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C084527MultilineSearchBarContainer");
         if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");
         SGRPassView(container, ^(UIView *v) { if (v.window && inSearchPage(v)) dressField(v); });
