@@ -184,6 +184,7 @@ static void styleSearchField(UIView *button) {
     traceField(button, @"styled");
 }
 
+%group SGRBottomSearchBrowseField
 %hook _TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary
 - (void)setAlpha:(CGFloat)alpha {
     if ((UIView *)self == sg_hostedBrowseField) {
@@ -193,6 +194,10 @@ static void styleSearchField(UIView *button) {
     }
     %orig;
 }
+%end
+%end
+
+%hook _TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary
 - (void)layoutSubviews {
     %orig;
     styleSearchField((UIView *)self);
@@ -231,6 +236,7 @@ static void styleSearchField(UIView *button) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    if (SGHidden(SGRKeyBottomSearch)) { %init(SGRBottomSearchBrowseField); }
     SGRequireClasses(@[@"_TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary", @"SPTEncoreIconView"]);
 }
 

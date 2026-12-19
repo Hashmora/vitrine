@@ -39,16 +39,18 @@ static const CGFloat kCancelPadding = 12;
 // again once it is ours (its corners stay, its paint is gone).
 static UIView *fieldFill(UIView *container) {
     if (!container) return nil;
-    UIView *named = SGFirstView(container, ^BOOL(UIView *view) {
-        return [view.accessibilityIdentifier isEqualToString:@"SearchBarSearch.SearchField"] &&
-            view.bounds.size.width >= 100 && view.bounds.size.height >= 20;
-    });
-    if (named) return named;
+    if (SGHidden(SGRKeyBottomSearch)) {
+        UIView *named = SGFirstView(container, ^BOOL(UIView *view) {
+            return [view.accessibilityIdentifier isEqualToString:@"SearchBarSearch.SearchField"] &&
+                view.bounds.size.width >= 100 && view.bounds.size.height >= 20;
+        });
+        if (named) return named;
+    }
     for (UIView *wrapper in container.subviews) {
         for (UIView *sub in wrapper.subviews) {
             if (![sub isMemberOfClass:UIView.class]) continue;
             if (sub.bounds.size.width < 100 || sub.bounds.size.height < 20) continue;
-            if ([sub.accessibilityIdentifier isEqualToString:@"SearchBarSearch.SearchField"] || sub == sgr_searchFieldFill || sub.layer.cornerRadius > 0) return sub;
+            if (sub == sgr_searchFieldFill || sub.layer.cornerRadius > 0) return sub;
         }
     }
     return nil;
@@ -1311,6 +1313,22 @@ static void dress(UIViewController *controller) {
     }
 }
 
+static void dress(UIView *root) {
+    if (!root || root.bounds.size.width < 1) return;
+    if (sgr_searchHeaderRoot != root) sgr_searchHeaderRoot = root;
+    if (root.layer.backgroundColor) root.layer.backgroundColor = NULL;
+
+    UIView *container = SGRFindByIdentifier(root, @"SearchBarSearch", &kContainerKey);
+    UIView *fill = dressField(container);
+
+    static BOOL logged;
+    if (!logged && root.window && fill) {
+        logged = YES;
+        SGLog(@"redesign search: results header %@, field %@, chips %@", NSStringFromCGRect(root.frame),
+              NSStringFromCGRect(fill.frame), SGRFindByIdentifier(root, SGRSearchFiltersIdentifier, &kFiltersKey) ? @"found" : @"not shown");
+    }
+}
+
 // Whether the container is the search page's own: the same class holds the field wherever Spotify's search results header is used.
 static BOOL inSearchPage(UIView *container) {
     for (UIResponder *r = container.nextResponder; r; r = r.nextResponder) {
@@ -1452,6 +1470,15 @@ static void recordInputSlotWrite(SGRLegacySearchDock *dock, UITextView *text, CG
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    if (!SGHidden(SGRKeyBottomSearch)) {
+        if (!SGBelowiOS26()) return;
+        // Spotify builds the field's content again once the page is up; the passes after it dress what it built.
+        SGRPassControllersNamed(@[@"_TtC18Search_FeatureImpl20HeaderViewController"], ^(UIViewController *c) { dress(c.viewIfLoaded); });
+        Class container = NSClassFromString(@"_TtC13Search_ECMKitP33_4AAD529A9116A2BD7185A1FC1B0C084527MultilineSearchBarContainer");
+        if (!container) SGLog(@"class Search_ECMKit MultilineSearchBarContainer not found, the results header's field is dressed from the header's passes only");
+        SGRPassView(container, ^(UIView *v) { if (v.window && inSearchPage(v)) dressField(v); });
+        return;
+    }
     for (NSNotificationName name in @[UIKeyboardWillChangeFrameNotification, UIKeyboardWillHideNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
                                                    usingBlock:^(NSNotification *note) {

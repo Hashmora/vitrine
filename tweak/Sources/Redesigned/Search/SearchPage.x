@@ -204,7 +204,8 @@ static void followStockScroll(UIScrollView *list) {
     }
     BOOL shown = alpha > 0.5;
     UIView *glass = sg_headerPane;
-    if (camera) glass.superview.transform = up;
+    UIView *pane = glass.superview;
+    if (camera && pane && !CGAffineTransformEqualToTransform(pane.transform, up)) pane.transform = up;
     if (glass && shown != sg_faceGlassShown) {
         sg_faceGlassShown = shown;
         [UIView animateWithDuration:0.15 animations:^{ SGRShowGlass(glass, shown); }];
@@ -359,11 +360,16 @@ static void layoutHeader(UIStackView *row) {
     }
 }
 
+%group SGRBottomSearchBrowseLifecycle
 %hook _TtC21Browse_BrowsePageImpl24BrowsePageViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     SGRRefreshSearchPresentation();
 }
+%end
+%end
+
+%hook _TtC21Browse_BrowsePageImpl24BrowsePageViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     UIView *view = ((UIViewController *)self).viewIfLoaded;
@@ -416,6 +422,7 @@ static void layoutHeader(UIStackView *row) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    if (SGHidden(SGRKeyBottomSearch)) { %init(SGRBottomSearchBrowseLifecycle); }
     SGRequireClasses(@[
         @"_TtC21Browse_BrowsePageImpl24BrowsePageViewController",
         @"_TtC29ListeningActivity_ElementsKit21AdaptiveFaceContainer",

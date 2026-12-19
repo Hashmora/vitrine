@@ -1524,9 +1524,11 @@ static void alignTabContent(UITabBar *bar) {
         });
         return;
     }
-    self.apartSelected = NO;
+    if (SGHidden(SGRKeyBottomSearch)) {
+        self.apartSelected = NO;
+        if (!SGRIsSearchTab(source)) self.lastNonSearchSource = source;
+    }
     self.lastRealItem = item;
-    if (SGHidden(SGRKeyBottomSearch) && !SGRIsSearchTab(source)) self.lastNonSearchSource = source;
     // Home tapped while on Home pops Spotify's stack, which would take Mod Settings straight off it.
     if (!self.holding) {
         if (isHome(source, self.stockBar)) SGRHomeLegacyResetFilterSelection();
@@ -2163,7 +2165,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
         placeCircle(lead, compactLead, host);
     } else if (leavingSearch && !compact && !CGRectIsEmpty(leadOrigin)) {
         placeCircle(lead, leadOrigin, host);
-    } else if (compact || (!bar.searchApplied && !bar.compactApplied && !lead.window)) {
+    } else if (!SGHidden(SGRKeyBottomSearch) || compact || (!bar.searchApplied && !bar.compactApplied && !lead.window)) {
         if (searchMode) placeCircle(lead, compactLead, host);
         else [UIView performWithoutAnimation:^{ placeCircle(lead, compactLead, host); }];
     }
@@ -2503,7 +2505,6 @@ void SGRLegacyApplyTabBarMinimized(BOOL minimized, BOOL animated) {
 }
 
 CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
-    (void)height; // the compact row owns the visual height
     UIView *stockBar = sg_stockBar;
     UIView *barHost = stockBar ? objc_getAssociatedObject(stockBar, &kHostKey) : nil;
     UIView *bar = stockBar ? objc_getAssociatedObject(stockBar, &kBarKey) : nil;
@@ -2519,8 +2520,10 @@ CGRect SGRLegacyTabBarInlineSlot(UIView *host, CGFloat height) {
         CGRect whole = [stockBar convertRect:stockBar.bounds toView:host];
         right = CGRectGetMaxX(whole) - (compactSizing ? kNavGlassMargin + 12 : kNavGlassMargin);
     }
-    CGFloat side = CGRectGetHeight(lead);
-    CGRect slot = CGRectMake(left, SGRTabCenteredOrigin(CGRectGetMidY(lead), side), right - left, side);
+    BOOL bottomSearch = SGHidden(SGRKeyBottomSearch);
+    CGFloat slotHeight = bottomSearch ? CGRectGetHeight(lead) : height;
+    CGFloat slotY = bottomSearch ? SGRTabCenteredOrigin(CGRectGetMidY(lead), slotHeight) : CGRectGetMidY(lead) - height / 2;
+    CGRect slot = CGRectMake(left, slotY, right - left, slotHeight);
     // A bar Spotify has slid away for a page takes the slot off the screen with it.
     CGRect inWindow = [host convertRect:slot toView:nil];
     if (slot.size.width < 100 || CGRectGetMaxY(inWindow) > CGRectGetMaxY(bar.window.bounds)) return CGRectNull;
@@ -2896,7 +2899,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     } else {
         selPill.hidden = YES;
     }
-    if (sg_minimized || sg_searchMode) {
+    if (bottomSearch && (sg_minimized || sg_searchMode)) {
         if (selPill.refracting || selPill.touching) [selPill resetToRest];
         if (bar.heldGlyphCounterScale) setBarPressed(bar, NO);
     }

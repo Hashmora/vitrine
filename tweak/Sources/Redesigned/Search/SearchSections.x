@@ -240,7 +240,7 @@ static void measureSoon(void) {
 - (void)applyLayoutAttributes:(UICollectionViewLayoutAttributes *)attributes {
     %orig;
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
-    if (browseShift() > 0 && isBrowseCell(cell.contentView)) shift(cell);
+    if ((!SGHidden(SGRKeyBottomSearch) || browseShift() > 0) && isBrowseCell(cell.contentView)) shift(cell);
 }
 
 // The cell's own passes may size the content to the cell again, and a cell laid out before the gap was known takes it here.
