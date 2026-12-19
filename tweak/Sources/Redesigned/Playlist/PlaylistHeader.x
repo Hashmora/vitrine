@@ -579,12 +579,12 @@ static BOOL activatePlaylistFind(UITextField *field) {
 
 - (BOOL)canArm:(UIPanGestureRecognizer *)pan {
     UIScrollView *list = self.list;
+    if (!list.window || self.field.window != list.window || self.field.isFirstResponder || !list.scrollEnabled) return NO;
     CGPoint velocity = [pan velocityInView:list];
-    CGPoint translation = [pan translationInView:list.window ?: list];
+    CGPoint translation = [pan translationInView:list.window];
+    if (velocity.y <= fabs(velocity.x) && translation.y <= fabs(translation.x)) return NO;
     CGFloat rest = [self restingOffsetForList:list];
-    BOOL downward = velocity.y > fabs(velocity.x) || translation.y > fabs(translation.x);
-    return isfinite(rest) && list.window && self.field.window == list.window && !self.field.isFirstResponder &&
-           list.scrollEnabled && downward && list.contentOffset.y <= rest + 2;
+    return isfinite(rest) && list.contentOffset.y <= rest + 2;
 }
 
 // Do not write the list offset while tracking, decelerating, or cancelling.
@@ -905,14 +905,19 @@ static void applyToolbar(UIView *headerRoot, UIViewController *headerVC) {
     // field alone, straight in the header.
     UIView *toolbar = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.Content", &kToolbarKey);
     UIView *field = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
-    if (!field && toolbar) field = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.SearchField", NULL);
     UIView *sort = SGRFindByIdentifier(toolbar ?: headerRoot, @"Components.Header.UI.Toolbar.ButtonContainer", &kSortBoxKey);
-    static char kAccessoryKey;
-    UIView *accessory = SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey);
-    // Some playlist headers have a wrapper around the text field, or no accessory identifier at all.
-    // Only retire the old search UI after the replacement has a real native field and list to act on.
-    UIView *input = [field isKindOfClass:UITextField.class] ? field : firstOfClass(field, UITextField.class);
-    BOOL pullInstalled = installFindPull(page, input, accessory ?: toolbar ?: field);
+    BOOL pullInstalled = NO;
+    if (SGHidden(SGRKeyBottomSearch)) {
+        static char kFallbackFieldKey, kAccessoryKey;
+        if (!field && toolbar)
+            field = SGRFindByIdentifier(headerRoot, @"Components.Header.UI.Toolbar.SearchField", &kFallbackFieldKey);
+        // Some headers wrap the field or have no separate accessory.
+        UIView *input = [field isKindOfClass:UITextField.class] ? field : firstOfClass(field, UITextField.class);
+        if (input) {
+            UIView *accessory = SGRFindByIdentifier(headerRoot, @"_topAccessoryViewContainer", &kAccessoryKey);
+            pullInstalled = installFindPull(page, input, accessory ?: toolbar ?: field);
+        }
+    }
     UIView *nativeSort = SGRFindByIdentifier(sort, @"Components.Header.UI.Toolbar.Button", &kSortKey);
     UIView *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
     if (nativeSort && SGRPlaylistPlaceSort(page, nativeSort, more, headerVC)) {
