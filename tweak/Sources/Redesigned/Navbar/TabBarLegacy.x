@@ -70,6 +70,19 @@ static CGRect sg_leadFrame, sg_trailFrame;
 + (Class)layerClass { return CAGradientLayer.class; }
 @end
 
+static BOOL legacyContainerEndsAboveWindow(UIView *stockBar) {
+    UIView *container = stockBar.superview.superview;
+    UIWindow *window = stockBar.window;
+    if (!container || !window) return NO;
+    CGRect frame = [container convertRect:container.bounds toView:window];
+    return CGRectGetMaxY(frame) < CGRectGetMaxY(window.bounds) - 0.5;
+}
+
+CGFloat SGRLegacyTabBarMinimumHeight(UIView *stockBar) {
+    if (!legacyContainerEndsAboveWindow(stockBar)) return 0;
+    return MAX(kNavPlatterHeight, kNavPlatterHeightIconOnly) + kNavGlassBottomMargin;
+}
+
 static void updateBottomFade(UIView *stockBar) {
     UIView *parent = stockBar.superview;
     SGRLegacyBottomFade *fade = objc_getAssociatedObject(stockBar, &kBottomFadeKey);
@@ -80,8 +93,7 @@ static void updateBottomFade(UIView *stockBar) {
     }
     // With a message bar, Spotify clips the content container above the
     // window's bottom. Fade to black at that seam, as the message bar does.
-    CGRect container = [parent.superview convertRect:parent.superview.bounds toView:window];
-    BOOL endsAtMessageBar = CGRectGetMaxY(container) < CGRectGetMaxY(window.bounds) - 0.5;
+    BOOL endsAtMessageBar = legacyContainerEndsAboveWindow(stockBar);
     BOOL needsColors = !fade || fade.endsAtMessageBar != endsAtMessageBar;
     if (!fade) {
         fade = [SGRLegacyBottomFade new];
@@ -1378,15 +1390,6 @@ static void alignTabContent(UITabBar *bar) {
 }
 
 @implementation SGRLegacyTabBar
-
-- (CGSize)sizeThatFits:(CGSize)size {
-    CGSize fitting = [super sizeThatFits:size];
-    // Spotify's message bar takes the bottom inset. UIKit can then offer
-    // only 49 pt, which does not fit the capsule and its top gap.
-    CGFloat platterHeight = MAX(kNavPlatterHeight, kNavPlatterHeightIconOnly);
-    fitting.height = MAX(fitting.height, platterHeight + kNavGlassBottomMargin);
-    return fitting;
-}
 
 - (void)layoutSubviews {
     [super layoutSubviews];
