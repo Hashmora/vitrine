@@ -15,6 +15,9 @@ TWEAK_NAME := VitrineAddon
 VitrineAddon_FILES := HapticRelay.x LockCover.x MediaRemoteUICanvas.x LockClipView.m LockLyricsView.m \
                       SharedKaraokeLines.m SharedKaraokeTiming.m SharedRomanise.m
 VitrineAddon_CFLAGS := -fobjc-arc
+ifeq ($(THEOS_PACKAGE_SCHEME),roothide)
+VitrineAddon_CFLAGS += -DVITRINE_ADDON_ROOTHIDE=1
+endif
 VitrineAddon_FRAMEWORKS := UIKit QuartzCore CoreHaptics AVFoundation CoreMedia
 VitrineAddon_LOGOS_DEFAULT_GENERATOR := internal
 

@@ -20,6 +20,9 @@
 //
 // Threading: the posts are made from any thread; the answer is taken on the main queue.
 #import <UIKit/UIKit.h>
+#if defined(VITRINE_ADDON_ROOTHIDE)
+#import <roothide.h>
+#endif
 
 #define kSGRelayPrefix "com.vitrine.haptics."
 #define kSGRelayPing kSGRelayPrefix "ping"
@@ -46,7 +49,11 @@ enum { kSGRelayAddonBuild = 24 };
 #define kSGRelayLockShowing kSGRelayPrefix "lockclip.showing.1"
 #define kSGRelayLockNotShowing kSGRelayPrefix "lockclip.showing.0"
 static inline NSString *SGLockSharedClipPath(void) {
+    #if defined(VITRINE_ADDON_ROOTHIDE)
+    NSString *root = jbroot(@"/var/mobile");
+    #else
     NSString *root = [NSFileManager.defaultManager fileExistsAtPath:@"/var/jb"] ? @"/var/jb/var/mobile" : @"/var/mobile";
+    #endif
     return [root stringByAppendingPathComponent:@"Library/Caches/com.vitrine.addon/lockclip.mp4"];
 }
 // The lyrics over the large cover's Canvas (AnimatedArtwork.h, SGKeyLockCoverLyrics), told the add-on with the cover's
@@ -67,7 +74,11 @@ static inline NSString *SGLockSharedClipPath(void) {
 #define kSGLockLyricsMostBytes (4 * 1024 * 1024)
 #define kSGRelayLockLyricsWait 2.0
 static inline NSString *SGLockSharedLyricsPath(void) {
+    #if defined(VITRINE_ADDON_ROOTHIDE)
+    NSString *root = jbroot(@"/var/mobile");
+    #else
     NSString *root = [NSFileManager.defaultManager fileExistsAtPath:@"/var/jb"] ? @"/var/jb/var/mobile" : @"/var/mobile";
+    #endif
     return [root stringByAppendingPathComponent:@"Library/Caches/com.vitrine.addon/lyrics.json"];
 }
 // Where the song is, posted by Spotify as it starts, stops, seeks or changes speed and every few seconds while it plays,
