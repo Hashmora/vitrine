@@ -2733,7 +2733,7 @@ static void syncBarCore(UIView *stockBar, BOOL rescanSelection) {
     if (autoSplitFold) apartSource = autoSplitTrailingSource(allSources);
     // With few tabs (or when auto-split is active only while minimized) the apart one stays inside the capsule
     // while expanded, and only the minimized bar gives it its round trailing button (placeCompact).
-    BOOL fold = apartSource && (autoSplitFold || allSources.count <= SGRLegacyFoldLimit);
+    BOOL fold = apartSource && (autoSplitFold || SGRLegacyGroupsShortTabs(allSources.count));
     bar.searchSource = bottomSearch ? searchSourceIn(allSources) : nil;
     BOOL pinnedSearch = canShowSearchRow(stockBar, allSources.count) && SGRIsSearchTab(apartSource) && !fold;
     bar.pinnedSearch = pinnedSearch;
