@@ -355,6 +355,7 @@ static char kNavDimKey, kCircleDimKey;
 // The circle while the capsule's own glass stands in its place, rolling out of it or back into it (placeCompact): no glass
 // of its own, full size, its glyph at `alpha`. Counts as hidden, so a setShown:YES after it brings the glass back.
 - (void)holdGlyphOnly:(CGFloat)alpha;
+- (void)setRollRimProgress:(CGFloat)progress;
 // Create's menu open: the plus turns 45 degrees onto a white disc, as on the capsule's own Create button.
 - (void)setCreateOpen:(BOOL)open;
 - (void)setHeld:(BOOL)held animated:(BOOL)animated;
@@ -375,6 +376,7 @@ static char kNavDimKey, kCircleDimKey;
     CAGradientLayer *_heldLongSpecular;
     CAShapeLayer *_heldSpecularPath;
     CALayer *_heldRimOverlay;
+    CALayer *_restRimHost;
     BOOL _outwardGuardLeft;
     BOOL _held;
     CGPoint _trackingStart, _trackingDelta;
@@ -498,8 +500,14 @@ static char kNavDimKey, kCircleDimKey;
     // This particular rim must live on the circle host: minimisation hides
     // _pane and lets the tab capsule supply the circle's glass backdrop.
     if (SGUseLegacyGlass() && _outwardGuardLeft) {
-        SGLegacyGlassSpecular(self.layer, quiet, quietRadius);
-        SGLegacyGlassSetSpecularHidden(self.layer, !_shown);
+        if (!_restRimHost) {
+            _restRimHost = [CALayer layer];
+            _restRimHost.name = @"Vitrine.LegacyCompactRestRim";
+            _restRimHost.zPosition = 100;
+            _restRimHost.opacity = _shown ? 1 : 0;
+            [self.layer addSublayer:_restRimHost];
+        }
+        SGLegacyGlassSpecular(_restRimHost, quiet, quietRadius);
     }
     if (_heldEdge) {
         CGRect expanded = CGRectInset(quiet, -8, -8); // 70pt raised circle from 54pt rest
@@ -568,7 +576,7 @@ static char kNavDimKey, kCircleDimKey;
     [_heldEdge setBackdropOuterEdgeGuardLeft:left right:!left];
     if ([_pane isKindOfClass:SGLegacyGlassView.class])
         [(SGLegacyGlassView *)_pane setBackdropOuterEdgeGuardLeft:left right:!left];
-    SGLegacyGlassSetSpecularHidden(self.layer, !left || !_shown);
+    if (_restRimHost && _restRimHost.hidden == left) _restRimHost.hidden = !left;
 }
 
 - (void)setShown:(BOOL)shown {
@@ -578,7 +586,7 @@ static char kNavDimKey, kCircleDimKey;
     SGRShowGlass(_pane, shown && !_capsuleBacked);
     _film.alpha = shown && !_capsuleBacked ? 1 : 0;
     _glyph.alpha = shown ? 1 : 0;
-    SGLegacyGlassSetSpecularHidden(self.layer, !_outwardGuardLeft || !shown);
+    [self setRollRimProgress:shown ? 1 : 0];
     self.transform = shown ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.6, 0.6);
     self.userInteractionEnabled = shown;
     if (!shown) { [self setHeld:NO animated:NO]; [self setCreateOpen:NO]; }
@@ -589,8 +597,15 @@ static char kNavDimKey, kCircleDimKey;
     _capsuleBacked = backed;
     SGRShowGlass(_pane, _shown && !backed);
     _film.alpha = _shown && !backed ? 1 : 0;
-    // Unlike _pane, the shared specular stays visible after the capsule roll.
-    SGLegacyGlassSetSpecularHidden(self.layer, !_outwardGuardLeft || !_shown);
+}
+
+- (void)setRollRimProgress:(CGFloat)progress {
+    if (_restRimHost && fabs(_restRimHost.opacity - progress) > 0.001) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _restRimHost.opacity = progress;
+        [CATransaction commit];
+    }
 }
 
 - (void)holdGlyphOnly:(CGFloat)alpha {
@@ -599,7 +614,6 @@ static char kNavDimKey, kCircleDimKey;
     SGRShowGlass(_pane, NO);
     _film.alpha = 0;
     _glyph.alpha = alpha;
-    SGLegacyGlassSetSpecularHidden(self.layer, YES);
     self.transform = CGAffineTransformIdentity;
     self.userInteractionEnabled = NO;
     // endTracking may already have set _held=NO but left a release spring
@@ -1944,6 +1958,7 @@ static char kGlassMaskKey, kTintMaskKey;
 + (instancetype)beginWithGlass:(UIView *)glass masks:(NSArray<UIView *> *)masks
                        clipping:(NSArray<UIView *> *)views;
 - (void)followUntilSettled:(dispatch_block_t)completion;
+- (void)followRimOf:(SGRLegacyCircle *)circle atDiameter:(CGFloat)diameter;
 @end
 
 @implementation SGRRollRadius {
@@ -1952,6 +1967,8 @@ static char kGlassMaskKey, kTintMaskKey;
     NSArray<CALayer *> *_clipMasks;
     NSArray *_originalMasks;
     __weak UIView *_glass;
+    __weak SGRLegacyCircle *_rimCircle;
+    CGFloat _rimDiameter;
     dispatch_block_t _completion;
 }
 
@@ -1988,6 +2005,19 @@ static SGRRollRadius *sg_rollRadius;
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
+- (void)followRimOf:(SGRLegacyCircle *)circle atDiameter:(CGFloat)diameter {
+    _rimCircle = circle;
+    _rimDiameter = diameter;
+    [self updateRimForWidth:_masks.firstObject.bounds.size.width];
+}
+
+- (void)updateRimForWidth:(CGFloat)width {
+    if (!_rimCircle || _rimDiameter <= 0) return;
+    // Fade in as the rolling capsule narrows into the resting circle.
+    CGFloat progress = MAX(0, MIN(1, (2 * _rimDiameter - width) / _rimDiameter));
+    [_rimCircle setRollRimProgress:progress];
+}
+
 - (void)updateClipUsingPresentation:(BOOL)usePresentation {
     CALayer *glass = _glass.layer;
     CALayer *shape = _masks.firstObject.layer;
@@ -2019,6 +2049,8 @@ static SGRRollRadius *sg_rollRadius;
         CGFloat radius = MIN(size.width, size.height) / 2;
         if (mask.layer.cornerRadius != radius) mask.layer.cornerRadius = radius;
     }
+    CALayer *shape = _masks.firstObject.layer;
+    [self updateRimForWidth:(shape.presentationLayer ?: shape).bounds.size.width];
     [self updateClipUsingPresentation:YES];
     [CATransaction commit];
     if (settled || !_glass.window) {
@@ -2075,16 +2107,18 @@ static void finishRollGlyph(SGRLegacyTabBar *bar, UIView *host, SGRLegacyLens *l
     }];
 }
 
-static UIImageView *beginUnfoldGlyph(SGRLegacyTabBar *bar, UIView *host, SGRLegacyCircle *lead,
-                                     UITabBarItem *item, SGRLegacyLens *lens, CGPoint *destination,
-                                     CGRect *destinationBounds) {
+static UIImageView *beginRollGlyph(SGRLegacyTabBar *bar, UIView *host, SGRLegacyCircle *lead,
+                                   UITabBarItem *item, SGRLegacyLens *lens, BOOL compact, CGRect currentFrame,
+                                   CGPoint *destination, CGRect *destinationBounds) {
     NSUInteger index = item ? [bar.items indexOfObjectIdenticalTo:item] : NSNotFound;
     NSArray<UIView *> *buttons = tabButtons(bar);
     if (index >= buttons.count || !lead.glyph.image) return nil;
     UIImageView *target = objc_getAssociatedObject(buttons[index], &kGlyphOverlayKey);
     if (!target || target.hidden || CGRectIsEmpty(target.bounds)) return nil;
-    *destination = [target.superview convertPoint:target.center toView:host];
-    *destinationBounds = target.bounds;
+    CGPoint tabCenter = [target.superview convertPoint:target.center toView:host];
+    CGPoint circleCenter = [lead.glyph.superview convertPoint:lead.glyph.center toView:host];
+    *destination = compact ? circleCenter : tabCenter;
+    *destinationBounds = compact ? lead.glyph.bounds : target.bounds;
     UIColor *tint = lead.glyph.tintColor ?: UIColor.whiteColor;
     UIImage *movingImage = [templateOf(lead.glyph.image) imageWithTintColor:tint renderingMode:UIImageRenderingModeAlwaysOriginal];
     UIImageView *moving = [[UIImageView alloc] initWithImage:movingImage];
@@ -2094,8 +2128,12 @@ static UIImageView *beginUnfoldGlyph(SGRLegacyTabBar *bar, UIView *host, SGRLega
     moving.accessibilityIdentifier = @"Vitrine.LegacyTabBarRollGlyph";
     moving.layer.zPosition = 100;
     [UIView performWithoutAnimation:^{
-        moving.bounds = lead.glyph.bounds;
-        moving.center = [lead.glyph.superview convertPoint:lead.glyph.center toView:host];
+        moving.bounds = CGRectIsEmpty(currentFrame)
+            ? (compact ? target.bounds : lead.glyph.bounds)
+            : (CGRect){CGPointZero, currentFrame.size};
+        moving.center = CGRectIsEmpty(currentFrame)
+            ? (compact ? tabCenter : circleCenter)
+            : CGPointMake(CGRectGetMidX(currentFrame), CGRectGetMidY(currentFrame));
         [host addSubview:moving];
         bar.rollGlyph = moving;
         bar.rollGlyphItem = item;
@@ -2384,8 +2422,14 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     }
     UIViewAnimationOptions options = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut;
     void (^tabsFade)(void) = ^{ bar.alpha = compact ? 0 : 1; };
-    if (bar.rollGlyph && (changed || bar.rollGlyphItem != leadItem))
+    CGRect currentGlyphFrame = CGRectZero;
+    if (bar.rollGlyph && (changed || bar.rollGlyphItem != leadItem)) {
+        if (roll && bar.rollGlyphItem == leadItem) {
+            CALayer *glyphLayer = bar.rollGlyph.layer;
+            currentGlyphFrame = (glyphLayer.presentationLayer ?: glyphLayer).frame;
+        }
         finishRollGlyph(bar, host, (SGRLegacyLens *)selPill);
+    }
     if (roll) {
         BOOL bottomSearch = SGHidden(SGRKeyBottomSearch);
         NSUInteger generation = ++sg_rollGeneration;
@@ -2414,13 +2458,14 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
             if (bar.selectedArtwork) [clipped addObject:bar.selectedArtwork];
             follower = [SGRRollRadius beginWithGlass:navGlass masks:@[glassMask, tintMask] clipping:clipped];
             [lead holdGlyphOnly:compact ? 0 : 1];
+            [follower followRimOf:lead atDiameter:quietCircle.size.width];
         }];
         for (UIView *mask in @[glassMask, tintMask]) mask.frame = compact ? dot : full;
         navGlass.transform = navTint.transform = compact ? slid : CGAffineTransformIdentity;
         CGPoint glyphDestination = CGPointZero;
         CGRect glyphBounds = CGRectZero;
-        UIImageView *moving = compact ? nil : beginUnfoldGlyph(bar, host, lead, leadItem,
-            (SGRLegacyLens *)selPill, &glyphDestination, &glyphBounds);
+        UIImageView *moving = compact && searchMode ? nil : beginRollGlyph(bar, host, lead, leadItem,
+            (SGRLegacyLens *)selPill, compact, currentGlyphFrame, &glyphDestination, &glyphBounds);
         if (moving) {
             // Inherit exactly the capsule's spring, including its endpoint.
             moving.center = glyphDestination;
@@ -2453,6 +2498,7 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
                     // different 54pt effect after the roll caused the flash.
                     [weakLead setCapsuleGlassBacking:YES];
                     [weakLead setShown:YES];
+                    finishRollGlyph(bar, host, (SGRLegacyLens *)selPill);
                 } else {
                     [weakLead setShown:NO];
                     finishRollGlyph(bar, host, (SGRLegacyLens *)selPill);
