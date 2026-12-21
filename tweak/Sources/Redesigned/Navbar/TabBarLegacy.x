@@ -2158,8 +2158,9 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     // When compact mode is active on either the tab bar or mini player, match iOS 26's 48pt visible circle
     // (56pt hit target with 4pt quiet glass inset) at symmetric 28pt visual outer margins.
     BOOL compactSizing = SGRIsMinimizedCircleCompact();
-    // Bottom Search and the minimized player share the same 48 pt controls across tabs.
-    BOOL matchPlayerSizing = searchMode || (sg_minimized && SGHidden(SGRKeyBottomSearch));
+    // Bottom Search and the minimized player share the same 48 pt controls across tabs. Not tied to sg_minimized: the
+    // expanding capsule starts from this same circle.
+    BOOL matchPlayerSizing = searchMode || SGHidden(SGRKeyBottomSearch);
     CGFloat targetCompactSide = matchPlayerSizing ? kBottomSearchSide : (compactSizing ? 56 : kNavCompactCircleSide);
     CGFloat normalCompactEdge = compactSizing ? kNavGlassMargin + 8 : kNavGlassMargin + 5;
     CGFloat compactEdge = searchMode ? (sg_minimized ? 21 : kBottomSearchMargin) : normalCompactEdge;
