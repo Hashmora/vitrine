@@ -1176,6 +1176,6 @@ NSArray<NSString *> *SGRNavbarSearchTerms(void) {
         @"Add a tab", @"Split tabs", @"Use Spotify's tabs"
     ]];
     [terms addObject:SGRLegacyTabBarOn() ? @"Tabs in the accent" : @"Fade under the bar"];
-    if (!SGRLegacyTabBarOn()) [terms addObject:@"Apple-style icons"];
+    [terms addObject:SGRLegacyTabBarOn() ? @"Keep short tab bars split" : @"Apple-style icons"];
     return terms;
 }
