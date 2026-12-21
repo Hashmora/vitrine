@@ -580,13 +580,14 @@ static char kNavDimKey, kCircleDimKey;
 }
 
 - (void)setShown:(BOOL)shown {
+    // Before the early return: holdGlyphOnly already counts as hidden, and a roll cut short leaves the rim part way.
+    [self setRollRimProgress:shown ? 1 : 0];
     if (_configured && _shown == shown) return;
     _configured = YES;
     _shown = shown;
     SGRShowGlass(_pane, shown && !_capsuleBacked);
     _film.alpha = shown && !_capsuleBacked ? 1 : 0;
     _glyph.alpha = shown ? 1 : 0;
-    [self setRollRimProgress:shown ? 1 : 0];
     self.transform = shown ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.6, 0.6);
     self.userInteractionEnabled = shown;
     if (!shown) { [self setHeld:NO animated:NO]; [self setCreateOpen:NO]; }
