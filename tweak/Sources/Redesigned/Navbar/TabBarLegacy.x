@@ -2162,8 +2162,9 @@ static void placeCompact(UIView *stockBar, SGRLegacyTabBar *bar, UIView *host, N
     // expanding capsule starts from this same circle.
     BOOL matchPlayerSizing = searchMode || SGHidden(SGRKeyBottomSearch);
     CGFloat targetCompactSide = matchPlayerSizing ? kBottomSearchSide : (compactSizing ? 56 : kNavCompactCircleSide);
-    CGFloat normalCompactEdge = compactSizing ? kNavGlassMargin + 8 : kNavGlassMargin + 5;
-    CGFloat compactEdge = searchMode ? (sg_minimized ? 21 : kBottomSearchMargin) : normalCompactEdge;
+    // The compact circle's visible edge matches the player card's 28 pt trailing margin.
+    CGFloat normalCompactEdge = compactSizing ? kNavGlassMargin + (matchPlayerSizing ? 12 : 8) : kNavGlassMargin + 5;
+    CGFloat compactEdge = searchMode && !sg_minimized ? kBottomSearchMargin : normalCompactEdge;
     CGRect card = SGRNowPlayingCardFrameIn(host, NULL);
     CGFloat side = compact ? MIN(targetCompactSide, platter.size.height)
                            : MIN(CGRectIsNull(card) ? kNavCircleSide : card.size.height, platter.size.height);
