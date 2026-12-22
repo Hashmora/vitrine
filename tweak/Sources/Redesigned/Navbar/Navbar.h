@@ -67,6 +67,8 @@ BOOL SGRLegacyTabBarOn(void);
 // On that bar the split tab joins the capsule while the bar is expanded when the bar has this many tabs or fewer
 // (the split one counted), and stands on its round button only while it is minimized.
 #define SGRLegacyFoldLimit 3
+#define SGRKeyNavbarKeepShortTabsSplit @"spotifyglass.redesign.navbar.keepShortTabsSplit"
+BOOL SGRLegacyGroupsShortTabs(NSUInteger count);
 #define SGRKeyBottomSearch @"spotifyglass.redesign.navbar.bottomSearch"
 #define SGRLegacySearchGap 8.0
 // TabBarLegacy.x's own minimized bar, the same three as below for the capsule bar: TabBar.x's functions hand over
@@ -119,6 +121,7 @@ void SGRHoldHomeForModSettings(UIView *stockBar);
 // The room made under Spotify's bar for the taller bar of the mod's (see "room for the glass bar" there): the bottom
 // safe area `container` (TabBarContainerImpl) is given, and what UIKit's `bar` asks for with no room made.
 CGFloat SGRTabBarRoom(void);
+CGFloat SGRLegacyTabBarMinimumHeight(UIView *stockBar);
 CGFloat SGRTabBarGlassHeight(UITabBar *bar, UIView *stockBar);
 void SGRMakeTabBarRoom(UIViewController *container, UIView *stockBar, UITabBar *bar);
 // Whether Create's menu is on screen in the window `view` is in.
