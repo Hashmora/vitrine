@@ -79,6 +79,9 @@ static const double kOffAfter = 1.5;
 static const double kSilentFor = 1;
 // How often the outputs are checked for that while two or more run.
 static const double kCheckEvery = 0.5;
+// After headphones go or an interruption begins Spotify pauses on its own; a pause this soon after gets no tail,
+// which would play on the speaker.
+static const double kNoTailFor = 1;
 
 enum { kMaxOutputs = 8, kMaxWatchers = 4 };
 
@@ -142,6 +145,7 @@ static pthread_mutex_t sg_outputsLock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 static dispatch_queue_t sg_outputsQueue;
 static SGPlayerOutputWatcher sg_watchers[kMaxWatchers];
 static atomic_uint sg_tailMillis;
+static atomic_uint_fast64_t sg_noTailFrom;   // host time, 0 for never
 static BOOL sg_tailLifecycleTracked;
 static OSStatus (*sg_stopOutput)(AudioUnit unit);
 static OSStatus (*sg_uninitialize)(AudioUnit unit);
@@ -785,7 +789,8 @@ static void cancelTailsForUnitLocked(AudioUnit unit) {
     }
 }
 
-void SGPlayerCancelOutputTail(void) {
+void SGPlayerCancelOutputTail(BOOL pauseFollows) {
+    if (pauseFollows) atomic_store(&sg_noTailFrom, mach_absolute_time());
     if (!sg_outputsQueue) return;
     dispatch_async(sg_outputsQueue, ^{
         pthread_mutex_lock(&sg_outputsLock);
@@ -797,7 +802,7 @@ void SGPlayerCancelOutputTail(void) {
 void SGPlayerSetOutputTailDuration(double duration) {
     unsigned millis = isfinite(duration) ? (unsigned)lround(fmax(0, fmin(7.0, duration)) * 1000) : 0;
     unsigned previous = atomic_exchange(&sg_tailMillis, millis);
-    if (!millis && previous) SGPlayerCancelOutputTail();
+    if (!millis && previous) SGPlayerCancelOutputTail(NO);
 }
 
 // Hands the processors to the output that should have them; the watchers are told when they moved, or when
@@ -991,7 +996,9 @@ static OSStatus stopOutput(AudioUnit unit) {
     if (unit == SGPlayerMusicOutput()) SGPlayerInvalidateSource();
     pthread_mutex_lock(&sg_outputsLock);
     Output *output = outputOf(unit);
-    unsigned millis = atomic_load(&sg_tailMillis);
+    uint64_t noTailFrom = atomic_load(&sg_noTailFrom);
+    BOOL noTail = noTailFrom && seconds(mach_absolute_time() - noTailFrom) < kNoTailFor;
+    unsigned millis = noTail ? 0 : atomic_load(&sg_tailMillis);
     if (output && atomic_load(&output->tailSilence)) {
         OSStatus status = millis ? noErr : stopTailLocked(output);
         pthread_mutex_unlock(&sg_outputsLock);

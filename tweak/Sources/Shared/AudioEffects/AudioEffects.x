@@ -669,12 +669,12 @@ static void followRoute(void) {
     // Posted on the audio session's thread: handed to main without waiting, so it cannot deadlock against main.
     [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) {
-        SGPlayerCancelOutputTail();
+        SGPlayerCancelOutputTail([note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] == AVAudioSessionRouteChangeReasonOldDeviceUnavailable);
         dispatch_async(dispatch_get_main_queue(), ^{ followRoute(); });
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) {
-        SGPlayerCancelOutputTail();
+        SGPlayerCancelOutputTail([note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan);
     }];
     dispatch_async(dispatch_get_main_queue(), ^{
         followRoute();

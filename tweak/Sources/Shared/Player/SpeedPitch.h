@@ -120,7 +120,8 @@ BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher watcher);
 // A bounded DSP tail, only for the mixer callback owned by this file. The logical player stops immediately;
 // the hardware can render zeros until the tail ends. Route/teardown/start cancel the pending hardware stop.
 void SGPlayerSetOutputTailDuration(double seconds);
-void SGPlayerCancelOutputTail(void);
+// `pauseFollows`: Spotify is about to pause on its own, and that pause gets no tail either.
+void SGPlayerCancelOutputTail(BOOL pauseFollows);
 
 #if SG_DRIVER
 // Speed-rebuffer test (FLEX builds): completed runs of silence from the music's mixer so far, and the last one's
