@@ -150,3 +150,17 @@ coming to the front do. It takes 70 s.
 `feel` counts the light tap of Vibrations > Controls (`Shared/Haptics/TabHaptics.m`, `Redesigned/Navbar/NavbarTap.m`) for each
 thing that can happen on the bar and says ok or FAILED: one as another tab opens, as Home is tapped down its list and for a
 tab of the mod's own, none for the same tab at its top, Create's menu, a tab the app opens or the switch off.
+
+### Legacy mini-player artwork
+
+`artwork-check` uses a constrained 40 pt synthetic cover and reports the visible cover
+and pane bounds, leading/top/bottom insets, rendered corner radius, and text/play
+overlap in the harness's `tmp/artwork-geometry.txt` after layout. On pre-26 simulators
+it selects the legacy mini-player styling without needing the full legacy tab bar.
+Use `rtl` to mirror the fixture, or `artwork-narrow` for a 226 pt pane. For example:
+
+    xcrun simctl launch <udid> com.vojta.tabbarharness artwork-check -spotifyglass.redesign.nowPlayingBar.compact YES -spotifyglass.redesign.nowPlayingBar.artworkShape 0
+
+With the ordinary 48 pt compact and 56 pt regular panes, expect a 28 pt and 32 pt
+cover respectively, 14 pt leading, and 10 pt / 12 pt vertical clearance; shape
+0 is rounded square, shape 1 is circle. Native iOS 26 styling is unchanged.

@@ -455,6 +455,42 @@ static void styleCardArtwork(UIView *card, BOOL compact, BOOL isCircle) {
     }
 }
 
+// The below-26 player uses a separate pane, which can be shorter than its stock
+// card. Seat the square cover against that pane, rather than the stock 40pt
+// slot: the 48pt and 56pt cards need different sizes but the same breathing room.
+// Keep the original layout slot so the track text and transition still use it.
+static void seatLegacyArtwork(UIView *card, CGRect pane, CGFloat paneRadius) {
+    UIView *art = sg_cardArtwork;
+    if (!art.superview || ![art isDescendantOfView:card] || !slim() || isWidePicture(art)) return;
+    CGSize base = art.bounds.size;
+    if (base.width < 32 || base.width > 60 || fabs(base.width - base.height) >= 2 ||
+        pane.size.height < 30 || pane.size.width < 100) return;
+
+    CGFloat side = MIN(MIN(base.width, base.height), MIN(32, pane.size.height - 20));
+    CGFloat scale = side / MAX(base.width, base.height);
+    CGFloat height = base.height * scale, width = base.width * scale;
+    CGFloat insetY = (pane.size.height - height) / 2;
+    // Keep even the bounding box away from the circular corner's curved rim.
+    CGFloat radius = MIN(paneRadius, pane.size.height / 2);
+    CGFloat inner = MAX(0, radius - 4);
+    CGFloat dy = MAX(0, radius - insetY);
+    CGFloat leading = MAX(kCompactArtLeading, radius - sqrt(MAX(0, inner * inner - dy * dy)));
+    CGFloat midX = SGRIsRTL(card) ? CGRectGetMaxX(pane) - leading - width / 2
+                                  : CGRectGetMinX(pane) + leading + width / 2;
+    CGPoint target = [art.superview convertPoint:CGPointMake(midX, CGRectGetMidY(pane)) fromView:card];
+    CGFloat artRadius = circleCover() ? MIN(base.width, base.height) / 2 : kSquareArtCornerRadius / scale;
+    roundView(art, artRadius);
+    SGForEachView(art, ^(UIView *sub) {
+        if (fabs(sub.bounds.size.width - base.width) < 2 && fabs(sub.bounds.size.height - base.height) < 2) {
+            roundView(sub, artRadius);
+            sub.clipsToBounds = YES;
+        }
+    });
+    CGAffineTransform wanted = CGAffineTransformConcat(CGAffineTransformMakeScale(scale, scale),
+        CGAffineTransformMakeTranslation(target.x - art.center.x, target.y - art.center.y));
+    if (!CGAffineTransformEqualToTransform(art.transform, wanted)) art.transform = wanted;
+}
+
 static void syncProgressVisibility(UIView *progress, BOOL showProgress) {
     if (!progress) return;
     if (!showProgress) {
@@ -1987,6 +2023,7 @@ static void styleNowPlayingBar(UIViewController *container) {
         UIView *art = sg_cardArtwork;
         if (SGRLegacyTabBarOn()) restyleCardContent(card, duration != nil);
         else restyleSystemCardContent(card, compact ? [card convertRect:frame fromView:container.view] : CGRectNull);
+        if (SGRLegacyTabBarOn()) seatLegacyArtwork(card, [card convertRect:frame fromView:container.view], radius);
         // The text above stands by the picture the card had: a video episode's and a cover differ in width.
         if (compact && sg_cardArtwork != art) placeTexts(bar);
     }

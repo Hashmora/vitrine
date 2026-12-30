@@ -7,6 +7,7 @@
 #import "Core/SGPrefs.h"
 #import "Core/SGViewTree.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Redesigned/Navbar/TabBarColor.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Navigation/TabItems.h"
@@ -104,7 +105,7 @@ static __weak UIView *sgJamStrip;
     [host addSubview:card];
     [NSLayoutConstraint activateConstraints:@[
         [card.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
-        [card.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+        [NSProcessInfo.processInfo.arguments containsObject:@"artwork-narrow"] ? [card.widthAnchor constraintEqualToConstant:226] : [card.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
         [card.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
         sgJam ? [card.heightAnchor constraintEqualToConstant:56] : [card.topAnchor constraintEqualToAnchor:host.topAnchor],
     ]];
@@ -133,13 +134,27 @@ static __weak UIView *sgJamStrip;
         ]];
         sgJamStrip = strip;
     }
+    NSArray *artArgs = NSProcessInfo.processInfo.arguments;
+    BOOL artCheck = [artArgs containsObject:@"artwork-check"];
+    BOOL rtlArt = artCheck && [artArgs containsObject:@"rtl"];
+    if (rtlArt) card.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
     UIView *art = [[UIView alloc] initWithFrame:CGRectMake(8, 8, 40, 40)];
+    if (artCheck) {
+        art.accessibilityIdentifier = @"harness-artwork";
+        art.translatesAutoresizingMaskIntoConstraints = NO;
+    }
     art.layer.cornerRadius = 4;
     art.clipsToBounds = YES;
     UIImageView *image = [[UIImageView alloc] initWithFrame:art.bounds];
     image.backgroundColor = [UIColor colorWithRed:0.85 green:0.35 blue:0.55 alpha:1];
     [art addSubview:image];
     [card addSubview:art];
+    if (artCheck) [NSLayoutConstraint activateConstraints:@[
+        [art.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:8],
+        [art.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+        [art.widthAnchor constraintEqualToConstant:40],
+        [art.heightAnchor constraintEqualToConstant:40]
+    ]];
     UILabel *title = [UILabel new], *artist = [UILabel new];
     title.text = @"Stay High";
     title.font = [UIFont boldSystemFontOfSize:13];
@@ -156,6 +171,32 @@ static __weak UIView *sgJamStrip;
     play.frame = CGRectMake(330, 12, 32, 32);
     play.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     [card addSubview:play];
+    if (artCheck && (rtlArt || [artArgs containsObject:@"artwork-narrow"])) {
+        // Use the constrained horizontal control stack for the mirrored and
+        // narrow cases. The older mock's free-floating button has no stack.
+        UIStackView *controls = [[UIStackView alloc] initWithArrangedSubviews:@[play]];
+        controls.axis = UILayoutConstraintAxisHorizontal;
+        controls.alignment = UIStackViewAlignmentCenter;
+        controls.translatesAutoresizingMaskIntoConstraints = NO;
+        controls.accessibilityIdentifier = @"harness-artwork-controls";
+        [card addSubview:controls];
+        lines.translatesAutoresizingMaskIntoConstraints = NO;
+        [NSLayoutConstraint activateConstraints:@[
+            [lines.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:56],
+            [lines.trailingAnchor constraintEqualToAnchor:controls.leadingAnchor constant:-4],
+            [lines.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+            [lines.heightAnchor constraintEqualToConstant:40],
+            [controls.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-12],
+            [controls.centerYAnchor constraintEqualToAnchor:card.centerYAnchor],
+            [controls.heightAnchor constraintEqualToConstant:44],
+            [play.widthAnchor constraintEqualToConstant:32],
+            [play.heightAnchor constraintEqualToConstant:32]
+        ]];
+    }
+    if (artCheck) {
+        lines.accessibilityIdentifier = @"harness-artwork-text";
+        play.accessibilityIdentifier = @"harness-artwork-play";
+    }
     UIView *progress = [[UIView alloc] initWithFrame:CGRectMake(8, 54, 370, 2)];
     progress.backgroundColor = UIColor.whiteColor;
     [card addSubview:progress];
@@ -837,10 +878,28 @@ static void after(double seconds, dispatch_block_t block) {
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"artwork-check"] &&
+        [NSProcessInfo.processInfo.arguments containsObject:@"rtl"]) self.window.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
     watchPasses();
     SGHarnessChrome *chrome = [SGHarnessChrome new];
     self.window.rootViewController = chrome;
     [self.window makeKeyAndVisible];
+
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"artwork-check"]) {
+        after(4.0, ^{
+            UIView *art = SGFirstView(chrome.view, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqualToString:@"harness-artwork"]; });
+            UIView *glass = SGRNowPlayingBarGlassPane();
+            CGRect a = [art convertRect:art.bounds toView:self.window];
+            CGRect g = [glass convertRect:glass.bounds toView:self.window];
+            BOOL rtl = [NSProcessInfo.processInfo.arguments containsObject:@"rtl"];
+            NSString *report = [NSString stringWithFormat:@"art=%@ pane=%@ leading=%.3f top=%.3f bottom=%.3f radius=%.3f rtl=%d", NSStringFromCGRect(a), NSStringFromCGRect(g), rtl ? CGRectGetMaxX(g)-CGRectGetMaxX(a): CGRectGetMinX(a)-CGRectGetMinX(g), CGRectGetMinY(a)-CGRectGetMinY(g), CGRectGetMaxY(g)-CGRectGetMaxY(a), art.layer.cornerRadius*art.transform.a, rtl];
+            UIView *text = SGFirstView(chrome.view, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqualToString:@"harness-artwork-text"]; });
+            UIView *play = SGFirstView(chrome.view, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqualToString:@"harness-artwork-controls"]; }) ?:
+                SGFirstView(chrome.view, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqualToString:@"harness-artwork-play"]; });
+            report = [report stringByAppendingFormat:@" textOverlap=%d controlsOverlap=%d", CGRectIntersectsRect(a, [text convertRect:text.bounds toView:self.window]), CGRectIntersectsRect(a, [play convertRect:play.bounds toView:self.window])];
+            [report writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"artwork-geometry.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        });
+    }
 
     // What happens, from the launch argument: `none` no message bar, `shown` one sliding in at 1.5 s,
     // `away` one there from the start sliding away at 1.5 s, `cycle` in at 1.5 s and out at 4.5 s.
