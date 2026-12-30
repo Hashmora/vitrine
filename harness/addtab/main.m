@@ -7,6 +7,7 @@
 #import "Shared/Navigation/TabIcons.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Navbar/TabBarColor.h"
+#import "Redesigned/Navbar/NavbarPreview.h"
 #import "Core/SGPrefs.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRAccentSwatches.h"
@@ -81,6 +82,119 @@ static void tap(UITableViewController *page, NSInteger section, NSInteger row) {
     [page.tableView.delegate tableView:page.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:section]];
 }
 
+static UIView *viewOfClass(UIView *root, Class cls) {
+    if ([root isKindOfClass:cls]) return root;
+    for (UIView *child in root.subviews) {
+        UIView *found = viewOfClass(child, cls);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// The app-independent settings page uses the very same SGModPage lead/header implementation.
+static void runPinnedPreviewChecks(SGModPage *page) {
+    UITableView *table = page.tableView;
+    UIWindow *window = page.view.window;
+    SGRNavbarPreview *preview = (SGRNavbarPreview *)viewOfClass(table.tableHeaderView, SGRNavbarPreview.class);
+    UISegmentedControl *mode = (UISegmentedControl *)viewOfClass(preview, UISegmentedControl.class);
+    SGMiniPlayerPreview *mini = (SGMiniPlayerPreview *)viewOfClass(preview, SGMiniPlayerPreview.class);
+    NSMutableArray<NSString *> *results = [NSMutableArray array];
+    __block NSUInteger failures = 0;
+    void (^check)(BOOL, NSString *) = ^(BOOL ok, NSString *name) {
+        if (!ok) failures++;
+        [results addObject:[NSString stringWithFormat:@"%@ %@", ok ? @"PASS" : @"FAIL", name]];
+    };
+    void (^scroll)(CGFloat) = ^(CGFloat offset) {
+        [table setContentOffset:CGPointMake(table.contentOffset.x, offset) animated:NO];
+        [page.view setNeedsLayout];
+        [page.view layoutIfNeeded];
+        [table layoutIfNeeded];
+        [page viewDidLayoutSubviews];
+    };
+    CGFloat start = -table.adjustedContentInset.top;
+    scroll(start);
+    CGRect initial = [preview convertRect:preview.bounds toView:window];
+    check(preview && mode && mini && !CGRectIsEmpty(initial), @"actual settings preview exists");
+    check([page previewStays] && table.verticalScrollIndicatorInsets.top >= initial.size.height,
+          @"framework reserves pinned preview room");
+    check(CGRectGetMinY(initial) >= table.adjustedContentInset.top - 1 &&
+          CGRectGetMaxY(initial) <= window.bounds.size.height, @"safe area header");
+    scroll(start + 180);
+    CGRect mid = [preview convertRect:preview.bounds toView:window];
+    check(fabs(CGRectGetMinY(initial)-CGRectGetMinY(mid)) < 1, @"pinned during ordinary scroll");
+    NSIndexPath *trackPath = [NSIndexPath indexPathForRow:1 inSection:4];
+    CGFloat deep = CGRectGetMinY([table rectForRowAtIndexPath:trackPath]) -
+                   table.adjustedContentInset.top - table.verticalScrollIndicatorInsets.top - 24;
+    scroll(deep);
+    CGRect far = [preview convertRect:preview.bounds toView:window];
+    check(fabs(CGRectGetMinY(initial)-CGRectGetMinY(far)) < 1 && table.contentOffset.y > start + 180,
+          @"pinned while scrolling to Mini player controls");
+    CGPoint tapPoint = [mode convertPoint:CGPointMake(CGRectGetMidX(mode.bounds), CGRectGetMidY(mode.bounds)) toView:window];
+    UIView *hit = [window hitTest:tapPoint withEvent:nil];
+    check(hit == mode || [hit isDescendantOfView:mode], @"pinned segmented control receives hits over scrolled rows");
+    mode.selectedSegmentIndex = 1;
+    [mode sendActionsForControlEvents:UIControlEventValueChanged];
+    [page.view layoutIfNeeded];
+    check(preview.minimized, @"switch to Minimized while scrolled");
+    NSString *before = mini.accessibilityValue;
+    [mini accessibilityIncrement];
+    check(![mini.accessibilityValue isEqualToString:before], @"pinned mini sample remains interactive");
+    mode.selectedSegmentIndex = 0;
+    [mode sendActionsForControlEvents:UIControlEventValueChanged];
+    [page.view layoutIfNeeded];
+    check(!preview.minimized && fabs(CGRectGetMinY(initial)-CGRectGetMinY([preview convertRect:preview.bounds toView:window])) < 1,
+          @"Expanded restores at same pinned position");
+    UITableViewCell *trackCell = [table cellForRowAtIndexPath:trackPath];
+    UISwitch *toggle = (UISwitch *)trackCell.accessoryView;
+    if ([toggle isKindOfClass:UISwitch.class]) {
+        CGPoint point = [toggle convertPoint:CGPointMake(CGRectGetMidX(toggle.bounds),CGRectGetMidY(toggle.bounds)) toView:window];
+        UIView *rowHit = [window hitTest:point withEvent:nil];
+        check(rowHit == toggle || [rowHit isDescendantOfView:toggle], @"settings controls beneath preview receive hits");
+        toggle.on = YES;
+        [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+        check(SGRMiniPlayerFollowsTrackColor(), @"settings remain interactive while pinned");
+    } else {
+        check(NO, @"track color row visible below preview");
+        check(NO, @"settings remain interactive while pinned");
+    }
+    // The automatic track-color toggle changes the section's visible rows. Let SGModPage finish its
+    // normal row insertion/scroll animation before exercising the end of the actual list.
+    after(1.2, ^{
+        NSInteger lastSection = table.numberOfSections - 1;
+        NSInteger lastRow = [table numberOfRowsInSection:lastSection] - 1;
+        NSIndexPath *lastPath = [NSIndexPath indexPathForRow:lastRow inSection:lastSection];
+        [table scrollToRowAtIndexPath:lastPath atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+        [page.view setNeedsLayout]; [page.view layoutIfNeeded]; [table layoutIfNeeded];
+        scroll(table.contentOffset.y);
+        CGRect pinned = [preview convertRect:preview.bounds toView:window];
+        check(fabs(CGRectGetMinY(initial)-CGRectGetMinY(pinned)) < 1, @"pinned through final settings row");
+        UITableViewCell *lastCell = [table cellForRowAtIndexPath:lastPath];
+        CGRect lastFrame = [lastCell convertRect:lastCell.bounds toView:window];
+        CGRect tableFrame = [table convertRect:table.bounds toView:window];
+        check(lastCell && CGRectGetMinY(lastFrame) >= CGRectGetMaxY(pinned) &&
+            CGRectGetMaxY(lastFrame) <= CGRectGetMaxY(tableFrame) - table.adjustedContentInset.bottom + 2,
+            @"last settings row remains reachable");
+        scroll(start);
+        check(fabs(CGRectGetMinY(initial)-CGRectGetMinY([preview convertRect:preview.bounds toView:window])) < 1,
+              @"scroll back to top restores position");
+        CGRect savedBounds = table.bounds, smallBounds = savedBounds;
+        smallBounds.size.height = table.adjustedContentInset.top + table.adjustedContentInset.bottom + 200;
+        table.bounds = smallBounds;
+        check(![page previewStays], @"short viewport falls back to scrolling preview");
+        table.bounds = savedBounds;
+        // Leave the actual tint controls visible beneath the still-pinned preview for manual inspection.
+        CGFloat trackOffset = CGRectGetMinY([table rectForRowAtIndexPath:trackPath]) -
+                              table.adjustedContentInset.top - initial.size.height - 42;
+        scroll(trackOffset);
+        NSString *report = [NSString stringWithFormat:@"%@\n%lu checks, %lu failures\n",
+                            [results componentsJoinedByString:@"\n"], (unsigned long)results.count, (unsigned long)failures];
+        [report writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"pinned-verification.txt"]
+                 atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        NSLog(@"[harness] %@", report);
+    });
+
+}
+
 // The redesign's Tab bar page (Redesigned/Navbar/NavbarSettings.m) over a sample bar: Spotify's four tabs,
 // Liked Songs added after Search, Create hidden and Search split apart. `navbar` the page; `icons` Icons only
 // picked on its card; `links` scrolled to its end; `off` Custom tab bar switched off; `hide` Home's circle tapped; `edit` Liked Songs
@@ -98,11 +212,12 @@ static void runNavbar(UIViewController *root, NSString *mode) {
         @{SGRNavbarID: @"Create", SGRNavbarTitle: @"Create", SGRNavbarHidden: @YES},
     ]);
     SGRSetNavbarSplit(@[@{SGRNavbarID: @"Search", SGRNavbarTitle: @"Search"}]);
-    if ([mode hasPrefix:@"tint"]) {
+    if ([mode hasPrefix:@"tint"] || [mode isEqualToString:@"pin"]) {
         SGSetInt(SGRKeyTabBarColor, SGRGlassColorAccent); SGSetInt(SGRKeyTabBarTintIntensity, 2);
         SGSetInt(SGRKeyMiniPlayerColor,0xCC2266); SGSetInt(SGRKeyMiniPlayerTintIntensity,18);
         SGSetEnabled(SGRKeyMiniPlayerFollowTrackColor,NO); SGSetInt(SGRKeyMiniPlayerTrackTintIntensity,2);
         SGRSetMiniPlayerTrackTint([UIColor colorWithRed:0.15 green:0.35 blue:0.8 alpha:1]);
+        SGSetEnabled(SGRKeyNavbarMinimize,YES);
     }
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:SGRNavbarSettingsPage()];
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -120,6 +235,7 @@ static void runNavbar(UIViewController *root, NSString *mode) {
               [rows componentsJoinedByString:@", "], [store boolForKey:SGRKeyNavbarHideLabels], [store objectForKey:SGRKeyNavbar] ? [store boolForKey:SGRKeyNavbar] : 1);
     };
     after(1.0, ^{ log(@"opened"); });
+    if ([mode isEqualToString:@"pin"]) after(1.5, ^{ runPinnedPreviewChecks((SGModPage *)page); });
     if ([mode isEqualToString:@"tint-mini"] || [mode isEqualToString:@"tint-track"]) {
         after(1.5, ^{
             SGModPage *settings=(SGModPage *)page;
@@ -201,7 +317,7 @@ static void runNavbar(UIViewController *root, NSString *mode) {
     [self.window makeKeyAndVisible];
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     NSString *mode = args.count > 1 ? args[1] : @"sheet";
-    if ([@[@"navbar", @"icons", @"off", @"hide", @"edit", @"remove", @"links", @"tint", @"tint-mini", @"tint-track"] containsObject:mode]) {
+    if ([@[@"navbar", @"icons", @"off", @"hide", @"edit", @"remove", @"links", @"tint", @"tint-mini", @"tint-track", @"pin"] containsObject:mode]) {
         runNavbar(root, mode);
         return;
     }

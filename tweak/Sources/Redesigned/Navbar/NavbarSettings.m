@@ -757,7 +757,6 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
     NSMutableArray<NSMutableDictionary *> *_entries;
     SGRTabBarPreview *_preview;
     SGRNavbarPreview *_barPreview;
-    UIView *_header;
     SGRLabelCard *_withNames, *_iconsOnly;
     // The Mini player rows, and what they started out by: whether the bar is slim, and compact unless asked otherwise.
     SGModSection *_miniPlayer;
@@ -803,12 +802,12 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
     self.tableView.allowsSelectionDuringEditing = YES;
     self.tableView.editing = YES;
     _preview = [SGRTabBarPreview new];
-    _header = [UIView new];
     _barPreview = [[SGRNavbarPreview alloc] initWithTabBar:_preview];
-    [_header addSubview:_barPreview];
     __weak typeof(self) weakPage = self;
     _barPreview.modeChanged = ^{ [weakPage updateMiniPreview]; };
-    self.tableView.tableHeaderView = _header;
+    // Use the settings framework's pinned preview, just like Lyrics and Live Activity. It automatically
+    // releases the preview when accessibility or a short viewport needs the room for the rows.
+    [self leadWithPreview:_barPreview below:@[]];
     _withNames = [[SGRLabelCard alloc] initWithTitle:SGL(@"Icons and names") names:YES];
     _iconsOnly = [[SGRLabelCard alloc] initWithTitle:SGL(@"Icons only") names:NO];
     for (SGRLabelCard *card in @[_withNames, _iconsOnly]) [card addTarget:self action:@selector(labelsPicked:) forControlEvents:UIControlEventTouchUpInside];
@@ -828,21 +827,15 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
     [self reload];
 }
 
-- (void)viewWillLayoutSubviews {
-    [super viewWillLayoutSubviews];
-    UITableView *table = self.tableView;
-    CGFloat width = table.bounds.size.width;
-    UIEdgeInsets sides = SGPageColumnSides(table);
+- (CGFloat)layOutHeaderForWidth:(CGFloat)width {
+    UIEdgeInsets sides = SGPageColumnSides(self.tableView);
     sides.left = MAX(16, sides.left);
     sides.right = MAX(16, sides.right);
     CGFloat column = width - sides.left - sides.right;
-    if (column <= 0) return;
+    if (column <= 0) return 0;
     CGFloat height = [_barPreview sizeThatFits:CGSizeMake(column, CGFLOAT_MAX)].height;
     _barPreview.frame = CGRectMake(sides.left, 6, column, height);
-    CGSize size = CGSizeMake(width, CGRectGetMaxY(_barPreview.frame) + 8);
-    if (CGSizeEqualToSize(_header.bounds.size, size)) return;
-    _header.frame = (CGRect){CGPointZero, size};
-    table.tableHeaderView = _header;
+    return CGRectGetMaxY(_barPreview.frame) + 8;
 }
 
 // A fold of an iPhone Duo and a change of the text size move those two under the open page.
