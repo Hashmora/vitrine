@@ -9,3 +9,8 @@ void SGRAppPlaceUnderPlayer(void);
 
 // Whether `window` is the sideways player's (Player/PlayerLandscape.x).
 BOOL SGRIsLandscapePlayer(UIWindow *window);
+
+// The transient dropdown uses the orientation of its source scene, not the physical device. It never requests a turn.
+@interface SGRDropdownRootController : UIViewController
+- (instancetype)initWithSourceWindow:(UIWindow *)window;
+@end

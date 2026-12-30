@@ -16,6 +16,8 @@
 #import <objc/runtime.h>
 #import "Headers/SPTPlayer.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
+#import "Redesigned/ContextMenu/SGRDropdownController.h"
+#import "Redesigned/Kit/SGROrientation.h"
 #import "Redesigned/Player/Player.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/Player/PodcastChapters.h"
@@ -1002,6 +1004,42 @@ static NSArray<NSString *> *quickTitles(void) {
         NSLog(@"[harness] done");
         exit(0);
     };
+    if ([run isEqualToString:@"orientation-landscape"]) {
+        UIWindowScene *scene = self.view.window.windowScene;
+        [scene requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscapeRight] errorHandler:^(NSError *error) {
+            check(NO, @"the harness could not enter landscape");
+        }];
+        waitFor(^BOOL{ return scene.interfaceOrientation == UIInterfaceOrientationLandscapeRight; }, 3, ^{
+            check(scene.interfaceOrientation == UIInterfaceOrientationLandscapeRight, @"the source scene entered landscape");
+            [self run:@"orientation"];
+        });
+        return;
+    }
+    if ([run isEqualToString:@"orientation"]) {
+        UIWindow *source = self.view.window;
+        UIInterfaceOrientation before = source.windowScene.interfaceOrientation;
+        UIInterfaceOrientationMask mask = 1UL << before;
+        UIInterfaceOrientationMask sourceMask = source.rootViewController.supportedInterfaceOrientations;
+        check(before != UIInterfaceOrientationUnknown, @"the source scene has an orientation");
+        UIMenu *menu = [UIMenu menuWithChildren:@[[UIAction actionWithTitle:@"Test" image:nil identifier:nil handler:^(__unused UIAction *action) {}]]];
+        BOOL opened = SGRDropdownPresent(self.more, menu, nil);
+        check(opened, @"the owned dropdown opens");
+        UIViewController *root = nil;
+        for (UIWindow *window in source.windowScene.windows)
+            if ([window.rootViewController isKindOfClass:SGRDropdownRootController.class]) root = window.rootViewController;
+        check(root && root.supportedInterfaceOrientations == mask && !root.shouldAutorotate,
+              @"the dropdown uses exactly the visible scene orientation and does not request rotation");
+        check(source.rootViewController.supportedInterfaceOrientations == sourceMask, @"the source controller keeps its mask");
+        after(.7, ^{
+            check(source.windowScene.interfaceOrientation == before, @"the scene is unchanged with the dropdown open");
+            SGRDropdownDismissFrom(self.more);
+            after(.7, ^{
+                check(source.windowScene.interfaceOrientation == before, @"the scene is unchanged after closing the dropdown");
+                finish();
+            });
+        });
+        return;
+    }
     sg_rowsHeld = is(@"loading") || is(@"quick") || is(@"quicklate") || is(@"podcast") || is(@"stored") || is(@"songnever") || is(@"gotoold") || is(@"goto") || is(@"gotoartist") || is(@"gotonone");
     sg_rowsNever = is(@"quicklate") || is(@"songnever");
     sg_rowsAfter = is(@"quick") ? 1.2 : is(@"gotoold") ? 2.5 : is(@"loading") || is(@"podcast") || is(@"goto") || is(@"gotoartist") || is(@"gotonone") ? 1.5 : 0;

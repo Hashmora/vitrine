@@ -9,6 +9,7 @@
 #import "Core/SGRuntime.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "SGRDropdownController.h"
+#import "Redesigned/Kit/SGROrientation.h"
 #import "SGRDropdownDeferred.h"
 
 static const CGFloat kWidth = 250, kRadius = 30, kInset = 10;
@@ -2813,7 +2814,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     self.window.windowLevel = UIWindowLevelAlert + 1;
     self.window.backgroundColor = UIColor.clearColor;
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.root = [UIViewController new];
+    self.root = [[SGRDropdownRootController alloc] initWithSourceWindow:anchor.window];
     self.root.view = [[UIView alloc] initWithFrame:self.window.bounds];
     self.root.view.backgroundColor = UIColor.clearColor;
     self.window.rootViewController = self.root;
