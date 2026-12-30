@@ -8,7 +8,7 @@ mkdir -p "$OUT"
 xcrun -sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -isysroot "$SDK" \
     -fobjc-arc -g -O0 -Wall -Werror -Wno-deprecated-declarations -I"$SRC" \
     "$HERE/main.m" "$HERE/stubs.m" "$HERE/../app-stubs.m" "$HERE/../scene.m" \
-    "$SRC/Shared/Navigation/MiniPlayerPreview.m" "$SRC/Redesigned/Navbar/NavbarPreview.m" "$SRC/Redesigned/Navbar/NavbarPreviewState.m" "$SRC/Native/NowPlayingBar/NowPlayingBarSettings.m" \
+    "$SRC/Shared/Navigation/MiniPlayerPreview.m" "$SRC/Redesigned/Navbar/TabBarColor.m" "$SRC/Redesigned/Navbar/NavbarPreview.m" "$SRC/Redesigned/Navbar/NavbarPreviewState.m" "$SRC/Native/NowPlayingBar/NowPlayingBarSettings.m" \
     "$SRC/Settings/SGPage.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGRestartBar.m" \
     "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGBackdropLuma.m" \

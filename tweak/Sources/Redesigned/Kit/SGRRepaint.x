@@ -6,6 +6,7 @@
 #import "SGRChips.h"
 #import "SGRRestyle.h"
 #import "SGRPass.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 
 __weak UIView *sgr_nowPlayingRoot = nil;
 NSHashTable<UIView *> *sgr_nowPlayingPainted = nil;
@@ -239,8 +240,13 @@ enum { kInNowPlaying = 1, kInLyrics = 2, kInPage = 4 };
             if (!SGRIsStripAvatar(delegateView)) {
                 if (SGIsVisibleColor(color)) {
                     // The bar reads the table on main, and Spotify also paints layers off main.
+                    UIColor *originalPaint = onMain ? [UIColor colorWithCGColor:color] : nil;
                     void (^learn)(UIView *) = ^(UIView *painted) {
-                        if (!painted || [sgr_nowPlayingPainted containsObject:painted]) return;
+                        if (!painted) return;
+                        // Preserve the supplied stock card color before discarding its paint; the selected card
+                        // decides whether this color applies. No artwork reads or additional network activity.
+                        if (originalPaint) SGRRememberMiniPlayerCardPaint(painted, originalPaint);
+                        if ([sgr_nowPlayingPainted containsObject:painted]) return;
                         [sgr_nowPlayingPainted addObject:painted];
                         dispatch_async(dispatch_get_main_queue(), ^{ [nowPlaying.superview setNeedsLayout]; });
                     };

@@ -125,6 +125,24 @@ static __weak UIView *sg_progress;
 static __weak UIView *sg_inline;
 static __weak UIView *sg_searchShift;
 static BOOL sg_stylingBar;
+
+static char kMiniPlayerPaintKey, kMiniPlayerPaintTrackKey;
+
+static UIColor *trackColorForCard(UIView *card) {
+    if (!card) return nil;
+    NSString *uri = SGURIString(SGPlayerState().track.URI);
+    NSString *paintTrack = objc_getAssociatedObject(card, &kMiniPlayerPaintTrackKey);
+    return uri.length && [uri isEqualToString:paintTrack] ? objc_getAssociatedObject(card, &kMiniPlayerPaintKey) : nil;
+}
+
+void SGRRememberMiniPlayerCardPaint(UIView *view, UIColor *color) {
+    NSString *uri = SGURIString(SGPlayerState().track.URI);
+    if (!view || !color || !uri.length) return;
+    objc_setAssociatedObject(view, &kMiniPlayerPaintTrackKey, uri, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    objc_setAssociatedObject(view, &kMiniPlayerPaintKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (view == sg_card) SGRSetMiniPlayerTrackTint(color);
+}
+
 // The tab bar's moves under way (one can start before the last one ends), and the relayout owed to their end.
 static NSInteger sg_barMoves;
 static BOOL sg_owedLayout, sg_owedRefresh;
@@ -689,7 +707,7 @@ static void placeStripGlass(UIView *host, UIView *strip, CGRect card, BOOL above
     BOOL made = pane != nil;
     pane = SGGlassFor(host, &kStripGlassKey);
     if (!made) {
-        SGRTintBarGlass(pane);
+        SGRTintMiniPlayerGlass(pane);
         SGRShowGlass(pane, NO);
         pane.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     }
@@ -703,7 +721,7 @@ static void placeStripGlass(UIView *host, UIView *strip, CGRect card, BOOL above
     UIView *film = SGRGlassFilm(host, &kStripFilmKey, pane, radius);
     if (!made) film.alpha = 0;
     if (!paneShown(pane)) SGRAnimate(SGRMotionRespond, ^{ SGRShowGlass(pane, YES); film.alpha = 1; }, nil);
-    SGRTintBarGlass(pane);
+    SGRTintMiniPlayerGlass(pane);
 }
 
 // The bar's left and right edges in its superview, set through the constants of the constraints that hold
@@ -833,6 +851,7 @@ static void barTextsScrollAgain(void);
     // The next song's page may have been laid out long before, beside the bar's window, and had its turns there.
     NSString *uri = SGURIString(state.track.URI);
     if (uri && ![uri isEqualToString:_uri]) barTextsScrollAgain();
+    if (uri != _uri && ![uri isEqualToString:_uri]) SGRSetMiniPlayerTrackTint(trackColorForCard(sg_card));
     _uri = uri ?: _uri;
     [sg_barNextButton updateAvailability:YES];
 }
@@ -1470,7 +1489,7 @@ static void barTextsScrollAgain(void) {
 // swipe to the next page changes nothing. The list keeps other pages beside that window, or hidden in it.
 static void measureText(void) {
     UIView *glass = sg_cardGlass;
-    if (!glass.window || !SGRBarDims()) return;
+    if (!glass.window || !SGRMiniPlayerDims()) return;
     CGRect part = CGRectNull;
     for (SGRBarText *text in sg_texts) {
         if (text.window != glass.window) continue;
@@ -1903,12 +1922,16 @@ static void styleNowPlayingBar(UIViewController *container) {
     // What is painted now, before it goes clear; SGRRepaint.x adds what Spotify paints later. Its size is
     // judged when the card is chosen: in a Jam the card can still be unsized here (harness/tabbar).
     SGForEachView(bar, ^(UIView *v) {
-        if (![v isKindOfClass:UIVisualEffectView.class] && !SGKeepsColor(v) && !SGRIsStripAvatar(v) && SGIsVisibleColor(v.layer.backgroundColor)) [sgr_nowPlayingPainted addObject:v];
+        if (![v isKindOfClass:UIVisualEffectView.class] && !SGKeepsColor(v) && !SGRIsStripAvatar(v) && SGIsVisibleColor(v.layer.backgroundColor)) {
+            [sgr_nowPlayingPainted addObject:v];
+            SGRRememberMiniPlayerCardPaint(v, [UIColor colorWithCGColor:v.layer.backgroundColor]);
+        }
     });
     // The card stays while it still holds the track with no strip in it, whatever Spotify paints after.
     UIView *marker = trackMarker(bar);
     UIView *card = sg_card;
     if (!card || !isGoodCard(card, bar, marker) || stripIn(card)) card = sg_card = chooseCard(bar, marker);
+    SGRSetMiniPlayerTrackTint(trackColorForCard(card));
 
     // The strip before the bar's paint goes, so the log says what it was made of.
     UIView *strip = sg_strip = stripIn(bar);
@@ -2001,7 +2024,7 @@ static void styleNowPlayingBar(UIViewController *container) {
     sg_cardGlass = glass;
     glass.frame = frame;
     measureText();
-    SGRTintBarGlass(glass);
+    SGRTintMiniPlayerGlass(glass);
     SGShapeGlass(glass, radius, compactGlass);
     if (duration) {
         BOOL showProgress = SGRIsBarProgressEnabled();
@@ -2184,6 +2207,7 @@ static void chromeLaidOut(void) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    SGRMigrateMiniPlayerTint();
     %init;
     Class chrome = NSClassFromString(@"_TtC31ClientChrome_ChromeContainerKitP33_BB570FA113CAEAA6C85B3EBF0D5834A715PassthroughView");
     if (chrome) %init(SGRWideTouch, SGRChromePassthroughView = chrome);
@@ -2192,6 +2216,11 @@ static void chromeLaidOut(void) {
     SGPlayerBarDrop = ^CGFloat { return SGRNowPlayingBarInlineShift(); };
     sg_barPlayWatcher = [SGRBarPlayWatcher new];
     SGAddPlayerStateObserver(sg_barPlayWatcher);
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRMiniPlayerTrackTintDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!SGRMiniPlayerFollowsTrackColor()) return;
+        // A stock card can be painted during our own layout; refresh only after that pass finishes.
+        dispatch_async(dispatch_get_main_queue(), ^{ SGRRefreshNowPlayingBar(); });
+    }];
     SGRObservePlayerTransition(sg_barPlayWatcher, nil, ^(id watcher) { barTextsFollowPlayer(); });
     SGRBarMotionStart();
     // Below iOS 26 only: the redesign's iOS 26 bar stays as it is on main.

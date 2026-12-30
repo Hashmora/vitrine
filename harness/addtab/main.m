@@ -6,6 +6,10 @@
 #import "Shared/Navigation/AddTabSheet.h"
 #import "Shared/Navigation/TabIcons.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/Navbar/TabBarColor.h"
+#import "Core/SGPrefs.h"
+#import "Settings/SGModPage.h"
+#import "Redesigned/Kit/SGRAccentSwatches.h"
 
 #pragma mark - Spotify's classes, by the names TabIcons.m looks for
 
@@ -94,6 +98,12 @@ static void runNavbar(UIViewController *root, NSString *mode) {
         @{SGRNavbarID: @"Create", SGRNavbarTitle: @"Create", SGRNavbarHidden: @YES},
     ]);
     SGRSetNavbarSplit(@[@{SGRNavbarID: @"Search", SGRNavbarTitle: @"Search"}]);
+    if ([mode hasPrefix:@"tint"]) {
+        SGSetInt(SGRKeyTabBarColor, SGRGlassColorAccent); SGSetInt(SGRKeyTabBarTintIntensity, 2);
+        SGSetInt(SGRKeyMiniPlayerColor,0xCC2266); SGSetInt(SGRKeyMiniPlayerTintIntensity,18);
+        SGSetEnabled(SGRKeyMiniPlayerFollowTrackColor,NO); SGSetInt(SGRKeyMiniPlayerTrackTintIntensity,2);
+        SGRSetMiniPlayerTrackTint([UIColor colorWithRed:0.15 green:0.35 blue:0.8 alpha:1]);
+    }
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:SGRNavbarSettingsPage()];
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
     nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -102,17 +112,42 @@ static void runNavbar(UIViewController *root, NSString *mode) {
     void (^log)(NSString *) = ^(NSString *step) {
         UIView *preview = page.tableView.tableHeaderView.subviews.firstObject;
         NSMutableArray<NSString *> *rows = [NSMutableArray array];
-        for (NSInteger row = 0; row < [page.tableView numberOfRowsInSection:2]; row++) {
-            UITableViewCell *cell = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:2]];
+        for (NSInteger row = 0; row < [page.tableView numberOfRowsInSection:5]; row++) {
+            UITableViewCell *cell = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:5]];
             [rows addObject:[NSString stringWithFormat:@"%@ (%@)", [(UIListContentConfiguration *)cell.contentConfiguration text], cell.accessibilityValue]];
         }
         NSLog(@"[harness] %@: preview \"%@\", tabs %@, labels hidden %d, custom %d", step, preview.accessibilityValue,
               [rows componentsJoinedByString:@", "], [store boolForKey:SGRKeyNavbarHideLabels], [store objectForKey:SGRKeyNavbar] ? [store boolForKey:SGRKeyNavbar] : 1);
     };
     after(1.0, ^{ log(@"opened"); });
+    if ([mode isEqualToString:@"tint-mini"] || [mode isEqualToString:@"tint-track"]) {
+        after(1.5, ^{
+            SGModPage *settings=(SGModPage *)page;
+            NSUInteger pass=0, checks=0;
+            for (SGModSection *section in settings.settingsSections) for (SGModRow *row in section.rows) {
+                if ([row.title isEqualToString:@"Tab bar tint intensity"] || [row.title isEqualToString:@"Mini player tint intensity"] || [row.title isEqualToString:@"Track tint intensity"]) {
+                    checks++;
+                    if (row.minimum==0 && row.maximum==100 && row.step==1 && row.number && row.setNumber) pass++;
+                }
+            }
+            NSLog(@"[harness] independent settings sliders: %lu/%lu",(unsigned long)pass,(unsigned long)checks);
+            [page.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:4]
+                atScrollPosition:UITableViewScrollPositionTop animated:NO];
+            if ([mode isEqualToString:@"tint-track"]) after(0.5, ^{
+                UITableViewCell *cell = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:4]];
+                UISwitch *toggle=(UISwitch *)cell.accessoryView;
+                if ([toggle isKindOfClass:UISwitch.class]) {
+                    toggle.on=YES; [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+                }
+                after(1.0, ^{
+                    NSLog(@"[harness] track mode enabled: %d",SGRMiniPlayerFollowsTrackColor());
+                });
+            });
+        });
+    }
     if ([mode isEqualToString:@"icons"]) {
         after(1.5, ^{
-            UIView *labels = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]].contentView.subviews.firstObject;
+            UIView *labels = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]].contentView.subviews.firstObject;
             UIControl *iconsOnly = ((UIStackView *)labels).arrangedSubviews.lastObject;
             [iconsOnly sendActionsForControlEvents:UIControlEventTouchUpInside];
             log(@"icons only");
@@ -131,12 +166,12 @@ static void runNavbar(UIViewController *root, NSString *mode) {
         });
     } else if ([mode isEqualToString:@"hide"]) {
         after(1.5, ^{
-            UITableViewCell *home = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
+            UITableViewCell *home = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:5]];
             for (UIView *v in home.contentView.subviews) if ([v isKindOfClass:UIButton.class]) [(UIButton *)v sendActionsForControlEvents:UIControlEventTouchUpInside];
             log(@"Home hidden");
         });
     } else if ([mode isEqualToString:@"edit"] || [mode isEqualToString:@"remove"]) {
-        after(1.5, ^{ tap(page, 2, 2); });
+        after(1.5, ^{ tap(page, 5, 2); });
         if ([mode isEqualToString:@"remove"]) {
             after(3.0, ^{ tap(topPage(page), 2, 0); });
             after(4.0, ^{
@@ -166,7 +201,7 @@ static void runNavbar(UIViewController *root, NSString *mode) {
     [self.window makeKeyAndVisible];
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     NSString *mode = args.count > 1 ? args[1] : @"sheet";
-    if ([@[@"navbar", @"icons", @"off", @"hide", @"edit", @"remove", @"links"] containsObject:mode]) {
+    if ([@[@"navbar", @"icons", @"off", @"hide", @"edit", @"remove", @"links", @"tint", @"tint-mini", @"tint-track"] containsObject:mode]) {
         runNavbar(root, mode);
         return;
     }

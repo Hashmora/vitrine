@@ -56,7 +56,11 @@
     _leading.hidden = !self.minimized || !leading;
     _trailing.hidden = !self.minimized || !trailing;
     for (UIImageView *icon in @[_leading, _trailing]) {
-        icon.backgroundColor = tabColor ?: [UIColor colorWithWhite:0.17 alpha:1];
+        CGFloat r, g, b, a;
+        const CGFloat base = 0.17;
+        if ([tabColor getRed:&r green:&g blue:&b alpha:&a])
+            icon.backgroundColor = [UIColor colorWithRed:base * (1-a) + r*a green:base * (1-a) + g*a blue:base * (1-a) + b*a alpha:1];
+        else icon.backgroundColor = [UIColor colorWithWhite:base alpha:1];
         icon.tintColor = ink ?: UIColor.whiteColor;
     }
     [self setNeedsLayout];

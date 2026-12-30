@@ -51,7 +51,9 @@ void SGRBarMotionBarStyled(void);   // the bar goes into the minimized tab bar's
 // The Mini player section of the Tab bar & mini player page (Redesigned/Navbar/NavbarSettings.m):
 // Apple Music style (Redesigned/Navbar/Navbar.h), the device button in that
 // row, and the device button hidden on the full card.
-NSArray<SGModRow *> *SGRNowPlayingBarRows(void);
+NSArray<SGModRow *> *SGRNowPlayingBarRows(void (^previewChanged)(void));
+// The existing repaint path supplies Spotify's original card fill before it is cleared. Main thread only.
+void SGRRememberMiniPlayerCardPaint(UIView *view, UIColor *color);
 
 // The bar's glass card in `host`'s coordinates, with its corner radius; CGRectNull before the bar has
 // been styled or while it is out of a window (NowPlayingBar.x). The bar keeps its geometry while

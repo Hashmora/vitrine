@@ -3,12 +3,20 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRMiniatures.h"
+#import "Redesigned/Kit/SGRAccentSwatches.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Navbar/TabBarColor.h"
 #import "Redesigned/Theme/AppLook.h"
 #import "NowPlayingBar.h"
 
-NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
+SGModRow *SGRBarTintIntensityRow(NSString *title, NSString *key, void (^changed)(void)) {
+    return SGSliderRow(title, nil, 0, 100, 1, ^double { return SGRBarTintIntensity(key); }, ^(double value) {
+        SGSetInt(key, (NSInteger)lround(value));
+        if (changed) changed();
+    }, ^NSString *(double value) { return [NSString stringWithFormat:@"%.0f%%", value]; });
+}
+
+NSArray<SGModRow *> *SGRNowPlayingBarRows(void (^previewChanged)(void)) {
     // The tab bar reads the switch as each scroll goes; a bar minimized when it goes off grows back at once.
     SGModRow *minimize = SGFormerly(SGSwitchRow(@"Minimize on scroll", @"The bar shrinks in between two tabs as you scroll down", SGRKeyNavbarMinimize), @"Apple Music style");
     minimize.changed = ^(BOOL on) {
@@ -82,6 +90,21 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     SGModRow *motion = SGAppliesAtOnce(SGSwitchRow(@"Animated mini player cover", @"Plays once when the album changes, up to 1 MB each", SGRKeyBarMotion));
     motion.info = @"Only the names of albums and artists are sent to Apple Music. The cover stays still in Low Power Mode.";
     NSMutableArray<SGModRow *> *rows = [NSMutableArray arrayWithObject:minimize];
+    if (SGRBarTintAvailable()) {
+        void (^tintChanged)(void) = ^{
+            SGRRefreshNowPlayingBar();
+            if (previewChanged) previewChanged();
+        };
+        SGModRow *follow = SGOptionRow(@"Use track color", @"Uses the original mini player’s color when available", SGRKeyMiniPlayerFollowTrackColor);
+        follow.changed = ^(BOOL on) { tintChanged(); };
+        SGModRow *color = SGRGlassColorRow(@"Mini player color", SGRKeyMiniPlayerColor, SGRKeyMiniPlayerColorCustom, tintChanged);
+        color.visible = ^BOOL { return !SGRMiniPlayerFollowsTrackColor(); };
+        SGModRow *manual = SGRBarTintIntensityRow(@"Mini player tint intensity", SGRKeyMiniPlayerTintIntensity, tintChanged);
+        manual.visible = color.visible;
+        SGModRow *track = SGRBarTintIntensityRow(@"Track tint intensity", SGRKeyMiniPlayerTrackTintIntensity, tintChanged);
+        track.visible = ^BOOL { return SGRMiniPlayerFollowsTrackColor(); };
+        [rows addObjectsFromArray:@[follow, color, manual, track]];
+    }
     BOOL uikit = SGRUIKitTabBarOn();
     if (SGRSystemTabBarAvailable()) {
         SGModRow *apple = SGNeedsRestart(SGOptionRow(@"Apple's tab bar", @"iOS draws and shrinks the bar, not Vitrine. Turns off the search field in it", SGRKeySystemTabBar));

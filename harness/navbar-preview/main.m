@@ -3,6 +3,8 @@
 #import "Settings/SGModPage.h"
 #import "Redesigned/Navbar/NavbarPreview.h"
 #import "Redesigned/Navbar/NavbarPreviewState.h"
+#import "Redesigned/Navbar/TabBarColor.h"
+#import "Redesigned/Kit/SGRAccentSwatches.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Native/NowPlayingBar/NowPlayingBar.h"
@@ -41,7 +43,7 @@ static NSArray *visibleSubviews(UIView *view) {
     [self.preview setMinimizeAvailable:SGEnabled(SGRKeyNavbarMinimize)];
     [self.preview showState:SGRMiniPlayerPreviewState(self.preview.minimized, self.view.window)
                     leading:[UIImage systemImageNamed:@"house.fill"] trailing:SGHidden(SGRKeyNavbarAutoSplit) ? [UIImage systemImageNamed:@"magnifyingglass"] : nil
-                      color:nil tabColor:nil ink:nil compactTabs:SGHidden(SGRKeyNavbarCompact)];
+                      color:SGRMiniPlayerColor() tabColor:SGRTabBarColor() ink:SGRTabBarInk() compactTabs:SGHidden(SGRKeyNavbarCompact)];
     [self.preview setNeedsLayout]; [self.preview layoutIfNeeded];
 }
 - (void)viewDidLoad {
@@ -135,17 +137,72 @@ static NSArray *visibleSubviews(UIView *view) {
     [self refresh]; [mini layoutIfNeeded];
     full = SGRMiniPlayerPreviewState(NO,nil);
     [self check:!full.progress && !full.compact && full.circle && !full.next && full.like text:@"changed expanded controls"];
-    [self check:plate.bounds.size.height==56 && plate.subviews.firstObject.layer.cornerRadius==18 text:@"shape and height drawn"];
+    [self check:plate.bounds.size.height==56 && plate.subviews[1].layer.cornerRadius==18 text:@"shape and height drawn"];
     mini.frame = CGRectMake(0,0,170,62); [mini layoutIfNeeded];
     BOOL safe=YES; for(UIView *child in visibleSubviews(plate)) if (!CGRectContainsRect(plate.bounds,child.frame)) safe=NO;
     [self check:safe text:@"narrow geometry"];
     mini.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
     [mini setNeedsLayout]; [mini layoutIfNeeded];
-    [self check:CGRectGetMidX(plate.subviews.firstObject.frame)>85 text:@"RTL geometry"];
+    [self check:CGRectGetMidX(plate.subviews[1].frame)>85 text:@"RTL geometry"];
     mini.semanticContentAttribute=UISemanticContentAttributeUnspecified;
     for (NSString *key in keys) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
     SGPrefsChanged(); SGSetEnabled(SGRKeyNavbarMinimize,YES); SGSetEnabled(SGRKeyNavbarAutoSplit,YES);
     [self refresh]; [self.preview selectMinimized]; [self refresh]; [self.view setNeedsLayout];
+    for (NSString *key in @[SGRKeyTabBarColor,SGRKeyTabBarTintIntensity,SGRKeyMiniPlayerColor,SGRKeyMiniPlayerTintIntensity,
+                             SGRKeyMiniPlayerFollowTrackColor,SGRKeyMiniPlayerTrackTintIntensity])
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    SGPrefsChanged();
+    SGSetInt(SGRKeyTabBarColor,0x303080); SGRMigrateMiniPlayerTint();
+    [self check:SGInt(SGRKeyMiniPlayerColor,-1)==0x303080 text:@"old dark hue migrated once"];
+    SGSetInt(SGRKeyTabBarColor, SGRGlassColorAccent); SGRMigrateMiniPlayerTint();
+    [self check:SGInt(SGRKeyMiniPlayerColor,-1)==0x303080 text:@"later tab color never changes mini color"];
+    SGSetInt(SGRKeyMiniPlayerColor,0xCC2266);
+    [self check:SGRBarTintIntensity(SGRKeyTabBarTintIntensity)==18 && SGRBarTintIntensity(SGRKeyMiniPlayerTintIntensity)==18 text:@"default subtle 18%"];
+    SGSetInt(SGRKeyMiniPlayerTintIntensity,37);
+    CGFloat r,g,b,a;
+    for(NSNumber *percent in @[@0,@1,@2,@100]) {
+        SGSetInt(SGRKeyTabBarTintIntensity,percent.integerValue);
+        UIColor *tab=SGRTabBarColor();
+        BOOL alphaOK=percent.integerValue==0 ? tab==nil : [tab getRed:&r green:&g blue:&b alpha:&a] && fabs(a-percent.doubleValue/100)<0.001;
+        [self check:alphaOK text:[NSString stringWithFormat:@"tab tint %@%%",percent]];
+        [SGRMiniPlayerColor() getRed:&r green:&g blue:&b alpha:&a];
+        [self check:fabs(a-0.37)<0.001 text:@"mini intensity independent"];
+        SGSetInt(SGRKeyMiniPlayerTintIntensity,percent.integerValue);
+        UIColor *miniColor=SGRMiniPlayerColor();
+        BOOL miniOK=percent.integerValue==0 ? miniColor==nil : [miniColor getRed:&r green:&g blue:&b alpha:&a] && fabs(a-percent.doubleValue/100)<0.001;
+        [self check:miniOK text:[NSString stringWithFormat:@"mini tint %@%%",percent]];
+        SGSetInt(SGRKeyMiniPlayerTintIntensity,37);
+    }
+    SGSetInt(SGRKeyTabBarTintIntensity,1);
+    [self check:SGRTabBarInk()==UIColor.whiteColor text:@"near-clear bright accent keeps white ink"];
+    SGSetEnabled(SGRKeyMiniPlayerFollowTrackColor,YES);
+    SGSetInt(SGRKeyMiniPlayerTrackTintIntensity,2);
+    SGRSetMiniPlayerTrackTint(nil); [self check:SGRMiniPlayerColor()==nil text:@"unavailable card paint is neutral"];
+    SGRSetMiniPlayerTrackTint(UIColor.blueColor);
+    UIColor *blue=SGRMiniPlayerColor(); [blue getRed:&r green:&g blue:&b alpha:&a];
+    [self check:fabs(a-0.02)<0.001 && b>r text:@"original blue card paint at 2%"];
+    for (NSNumber *percent in @[@0,@1,@2,@100]) {
+        SGSetInt(SGRKeyMiniPlayerTrackTintIntensity,percent.integerValue);
+        UIColor *track=SGRMiniPlayerColor();
+        BOOL alphaOK=percent.integerValue==0 ? track==nil : [track getRed:&r green:&g blue:&b alpha:&a] && fabs(a-percent.doubleValue/100)<0.001;
+        [self check:alphaOK text:[NSString stringWithFormat:@"track tint %@%%",percent]];
+    }
+    SGSetInt(SGRKeyMiniPlayerTrackTintIntensity,2);
+    SGRSetMiniPlayerTrackTint(UIColor.redColor);
+    UIColor *red=SGRMiniPlayerColor(); [red getRed:&r green:&g blue:&b alpha:&a];
+    [self check:fabs(a-0.02)<0.001 && r>b && ![red isEqual:blue] text:@"updated original card paint"];
+    SGRSetMiniPlayerTrackTint(nil); [self check:SGRMiniPlayerColor()==nil text:@"empty card clears tint"];
+    SGSetEnabled(SGRKeyMiniPlayerFollowTrackColor,NO);
+    [SGRMiniPlayerColor() getRed:&r green:&g blue:&b alpha:&a];
+    [self check:fabs(a-0.37)<0.001 text:@"manual color and opacity restored"];
+    UIVisualEffectView *glass=[[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
+    SGRTintMiniPlayerGlass(glass);
+    UIColor *actual=[glass.effect valueForKey:@"tintColor"];
+    [self check:[actual isEqual:SGRMiniPlayerColor()] text:@"real native glass gets independent mini tint"];
+    SGSetInt(SGRKeyMiniPlayerTintIntensity,0); SGRTintMiniPlayerGlass(glass);
+    [self check:[glass.effect valueForKey:@"tintColor"]==nil text:@"real native glass clears at 0%"];
+    SGSetInt(SGRKeyTabBarTintIntensity,2); SGSetInt(SGRKeyMiniPlayerTintIntensity,18);
+    [self refresh];
     // Instantiate and exercise the real native settings page and its cells.
     SGModPage *native=(SGModPage *)SGNowPlayingBarSettingsPage();
     [self.navigationController pushViewController:native animated:NO];

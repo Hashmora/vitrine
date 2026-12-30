@@ -12,37 +12,100 @@
 #import "TabBarColor.h"
 #import "TabBarInk.h"
 
-static NSInteger colorRGB(void) {
-    NSInteger stored = SGInt(SGRKeyTabBarColor, SGRGlassColorNone);
-    if (stored == SGRGlassColorAccent) stored = SGRAccentRGB();
-    return stored < 0 || stored > 0xFFFFFF || SGBelowiOS26() || SGRLookNow() ? SGRGlassColorNone : stored;
+// A picked color used to be fully opaque. Keep the saved hue; its new default tint is deliberately subtle.
+static const NSInteger kDefaultTintIntensity = 18;
+
+BOOL SGRBarTintAvailable(void) {
+    return !SGBelowiOS26() && !SGRLookNow();
 }
 
-// The same object for the same color, so the bar's passes can tell that nothing changed.
+NSInteger SGRBarTintIntensity(NSString *key) {
+    return MAX(0, MIN(100, SGInt(key, kDefaultTintIntensity)));
+}
+
+static NSInteger colorRGB(NSString *key) {
+    NSInteger stored = SGInt(key, SGRGlassColorNone);
+    if (stored == SGRGlassColorAccent) stored = SGRAccentRGB();
+    return stored < 0 || stored > 0xFFFFFF || !SGRBarTintAvailable() ? SGRGlassColorNone : stored;
+}
+
+void SGRMigrateMiniPlayerTint(void) {
+    if (SGString(SGRKeyMiniPlayerColor)) return;
+    NSInteger old = SGInt(SGRKeyTabBarColor, SGRGlassColorNone);
+    NSInteger rgb = old == SGRGlassColorAccent ? SGRAccentRGB() : old;
+    // Previously the mini player inherited the tab color only when white read on it.
+    // Store the independent value even when neutral, so changing the tab color later never affects it.
+    SGSetInt(SGRKeyMiniPlayerColor, rgb >= 0 && rgb <= 0xFFFFFF && !SGRBlackReadsBetter(rgb) ? old : SGRGlassColorNone);
+}
+
+static UIColor *tint(NSInteger rgb, NSInteger percent) {
+    if (rgb < 0 || percent <= 0) return nil;
+    // The panes ask during layout; a small fixed cache avoids allocating a new UIColor on every pass.
+    static NSInteger values[4], strengths[4];
+    static UIColor *colors[4];
+    static NSUInteger next;
+    for (NSUInteger i = 0; i < 4; i++)
+        if (colors[i] && values[i] == rgb && strengths[i] == percent) return colors[i];
+    NSUInteger slot = next++ % 4;
+    values[slot] = rgb; strengths[slot] = percent;
+    return colors[slot] = [SGColorRGB(rgb) colorWithAlphaComponent:percent / 100.0];
+}
+
+// The actual ink contrast uses the tinted surface, not the fully opaque hue at 1%.
+// A conservative dark glass base is used for the resting bar; the glass appearance retains dark mode at low intensity.
+static NSInteger compositedRGB(NSInteger rgb, NSInteger percent) {
+    NSInteger result = 0;
+    for (NSInteger shift = 0; shift <= 16; shift += 8) {
+        NSInteger channel = lround(((rgb >> shift) & 255) * percent / 100.0 + 32 * (100 - percent) / 100.0);
+        result |= channel << shift;
+    }
+    return result;
+}
+
 UIColor *SGRTabBarColor(void) {
-    static NSInteger madeFor = SGRGlassColorNone;
-    static UIColor *made;
-    NSInteger rgb = colorRGB();
-    if (rgb < 0) return nil;
-    if (!made || rgb != madeFor) made = SGColorRGB(rgb);
-    madeFor = rgb;
-    return made;
+    return tint(colorRGB(SGRKeyTabBarColor), SGRBarTintIntensity(SGRKeyTabBarTintIntensity));
 }
 
 UIColor *SGRTabBarInk(void) {
-    NSInteger rgb = colorRGB();
-    if (rgb < 0) return nil;
-    return SGRBlackReadsBetter(rgb) ? UIColor.blackColor : UIColor.whiteColor;
+    NSInteger rgb = colorRGB(SGRKeyTabBarColor), percent = SGRBarTintIntensity(SGRKeyTabBarTintIntensity);
+    if (rgb < 0 || !percent) return nil;
+    return SGRBlackReadsBetter(compositedRGB(rgb, percent)) ? UIColor.blackColor : UIColor.whiteColor;
 }
 
+// Search fields and other chrome keep following the tab-bar color, not the independently styled mini player.
 UIColor *SGRBarColor(void) {
-    static NSInteger madeFor = SGRGlassColorNone;
-    static UIColor *made;
-    NSInteger rgb = colorRGB();
-    if (rgb < 0 || SGRBlackReadsBetter(rgb)) return nil;
-    if (!made || rgb != madeFor) made = SGColorRGB(SGRDarkEnough(rgb));
-    madeFor = rgb;
-    return made;
+    NSInteger rgb = colorRGB(SGRKeyTabBarColor), percent = SGRBarTintIntensity(SGRKeyTabBarTintIntensity);
+    if (rgb < 0 || !percent || SGRBlackReadsBetter(compositedRGB(rgb, percent))) return nil;
+    return tint(SGRDarkEnough(rgb), percent);
+}
+
+NSNotificationName const SGRMiniPlayerTrackTintDidChangeNotification = @"spotifyglass.redesign.miniPlayerTrackTintDidChange";
+static UIColor *sg_miniTrackColor;
+
+void SGRSetMiniPlayerTrackTint(UIColor *color) {
+    if (color == sg_miniTrackColor || [color isEqual:sg_miniTrackColor]) return;
+    sg_miniTrackColor = color;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRMiniPlayerTrackTintDidChangeNotification object:nil];
+}
+
+BOOL SGRMiniPlayerFollowsTrackColor(void) {
+    return SGHidden(SGRKeyMiniPlayerFollowTrackColor);
+}
+
+UIColor *SGRMiniPlayerColor(void) {
+    if (!SGRBarTintAvailable()) return nil;
+    if (SGRMiniPlayerFollowsTrackColor()) {
+        // This is the original mini-player card's color already supplied by the app. No artwork analysis or
+        // request is made. Until that card supplies a color, use neutral glass rather than the previous track.
+        CGFloat r, g, b, a;
+        if (![sg_miniTrackColor getRed:&r green:&g blue:&b alpha:&a] || a <= 0.01) return nil;
+        NSInteger rgb = ((NSInteger)lround(MIN(1, MAX(0, r)) * 255) << 16)
+                      | ((NSInteger)lround(MIN(1, MAX(0, g)) * 255) << 8)
+                      | (NSInteger)lround(MIN(1, MAX(0, b)) * 255);
+        return tint(SGRDarkEnough(rgb), SGRBarTintIntensity(SGRKeyMiniPlayerTrackTintIntensity));
+    }
+    NSInteger rgb = colorRGB(SGRKeyMiniPlayerColor);
+    return rgb < 0 ? nil : tint(SGRDarkEnough(rgb), SGRBarTintIntensity(SGRKeyMiniPlayerTintIntensity));
 }
 
 UIUserInterfaceStyle SGRTabBarStyle(void) {
@@ -69,17 +132,39 @@ static BOOL dims(void) {
     return SGRBarTint() && SGEnabled(SGRKeyBarDim);
 }
 
-BOOL SGRBarDims(void) {
-    return dims() && !SGRBarColor();
+static BOOL translucentTint(UIColor *color) {
+    return !color || CGColorGetAlpha(color.CGColor) < 0.999;
 }
 
-void SGRTintBarGlass(UIView *pane) {
+BOOL SGRBarDims(void) {
+    return dims() && translucentTint(SGRBarColor());
+}
+
+BOOL SGRMiniPlayerDims(void) {
+    return dims() && translucentTint(SGRMiniPlayerColor());
+}
+
+// Keep the neutral bright-backdrop dimming underneath a translucent user tint. A 1% hue must not
+// switch off the contrast protection that uncolored glass had before.
+static UIColor *overDim(UIColor *color, UIColor *dim) {
+    if (!color) return dim;
+    if (!dim) return color;
+    CGFloat r,g,b,a,dr,dg,db,da;
+    if (![color getRed:&r green:&g blue:&b alpha:&a] || ![dim getRed:&dr green:&dg blue:&db alpha:&da]) return color;
+    CGFloat alpha = a + da*(1-a);
+    if (alpha <= 0) return nil;
+    return [UIColor colorWithRed:(r*a+dr*da*(1-a))/alpha green:(g*a+dg*da*(1-a))/alpha
+                            blue:(b*a+db*da*(1-a))/alpha alpha:alpha];
+}
+
+static void tintBarGlass(UIView *pane, BOOL miniPlayer) {
     static char kTintedKey;
     // A pane switched off (SGRShowGlass) has no effect to change, and is looked at again once it shows.
-    if (!SGRBarTint() || ![pane isKindOfClass:UIVisualEffectView.class]) return;
-    UIColor *tint = SGRBarColor();
-    if (!SGRBarDims()) SGStopBehind(pane);
-    else if (SGBrightBehind(pane, ^(UIView *view) { SGRTintBarGlass(view); })) tint = SGRBarTint();
+    if (!SGRBarTintAvailable() || ![pane isKindOfClass:UIVisualEffectView.class]) return;
+    UIColor *tint = miniPlayer ? SGRMiniPlayerColor() : SGRBarColor();
+    BOOL follows = miniPlayer ? SGRMiniPlayerDims() : SGRBarDims();
+    if (!follows) SGStopBehind(pane);
+    else if (SGBrightBehind(pane, ^(UIView *view) { tintBarGlass(view, miniPlayer); })) tint = overDim(tint, SGRBarTint());
     UIVisualEffectView *glass = (UIVisualEffectView *)pane;
     UIColor *was = objc_getAssociatedObject(pane, &kTintedKey);
     if (!glass.effect || tint == was || [tint isEqual:was]) return;
@@ -89,11 +174,14 @@ void SGRTintBarGlass(UIView *pane) {
     [UIView animateWithDuration:pane.window ? 0.25 : 0 animations:^{ glass.effect = effect; }];
 }
 
+void SGRTintBarGlass(UIView *pane) { tintBarGlass(pane, NO); }
+void SGRTintMiniPlayerGlass(UIView *pane) { tintBarGlass(pane, YES); }
+
 void (^SGRPlatterTinted)(void);
 
 UIColor *SGRTabBarGlassTint(UIView *platter) {
     UIColor *picked = SGRTabBarColor();
-    BOOL follows = !picked && dims();
+    BOOL follows = dims() && translucentTint(picked) && SGRTabBarInk() != UIColor.blackColor;
     if (!follows && platter) SGStopBehind(platter);
     if (!follows) return picked;
     static UIColor *dark;
@@ -102,7 +190,7 @@ UIColor *SGRTabBarGlassTint(UIView *platter) {
     return SGBrightBehind(platter, ^(UIView *view) {
         SGRTintTabBarPlatter(view);
         if (SGRPlatterTinted) SGRPlatterTinted();
-    }) ? dark : nil;
+    }) ? overDim(picked, dark) : picked;
 }
 
 UIView *SGRTabBarPlatter(UIView *bar) {

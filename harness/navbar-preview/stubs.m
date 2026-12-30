@@ -9,3 +9,9 @@ NSArray<SGModSection *> *SGKnownFlags(NSArray<SGModSection *> *sections) { retur
 BOOL SGRBarSlim(UIWindow *window) { return !SGHidden(SGKeyStock); }
 BOOL SGRIsBarCompact(UIWindow *window) { return SGFlag(SGRKeyBarCompact, SGRBarSlim(window)); }
 BOOL SGRIsBarProgressEnabled(void) { return SGEnabled(SGRKeyBarProgress); }
+
+#import "Redesigned/Theme/AppLook.h"
+NSInteger SGRAccentRGB(void) { return 0x1ED760; }
+UIColor *SGRAccent(void) { return [UIColor colorWithRed:0.12 green:0.84 blue:0.38 alpha:1]; }
+SGRLook *SGRLookNow(void) { return nil; }
+const CGFloat SGRBarDim = 0.45;

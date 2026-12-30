@@ -3,7 +3,7 @@
 
 // Use synthetic artwork and localized generic track names. Swiping only changes this sample.
 @implementation SGMiniPlayerPreview {
-    UIView *_plate, *_art, *_progress;
+    UIView *_plate, *_tint, *_art, *_progress;
     UIImageView *_artMark, *_play, *_next, *_device, *_like, *_queue;
     UILabel *_track, *_artist;
     SGMiniPlayerPreviewState _state;
@@ -32,7 +32,12 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
     _plate.layer.cornerCurve = kCACornerCurveContinuous;
     _plate.clipsToBounds = YES;
     [self addSubview:_plate];
+    _plate.backgroundColor = [UIColor colorWithWhite:0.17 alpha:1];
+    _tint = [UIView new];
+    _tint.userInteractionEnabled = NO;
+    [_plate addSubview:_tint];
     _art = [UIView new];
+    _art.accessibilityIdentifier = @"mini-player-preview-artwork";
     _art.layer.cornerCurve = kCACornerCurveContinuous;
     _artMark = mark(@"music.note", 18);
     [_art addSubview:_artMark];
@@ -89,7 +94,7 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
 - (void)showState:(SGMiniPlayerPreviewState)state color:(UIColor *)color {
     _state = state;
     self.accessibilityValue = state.twoLines ? [NSString stringWithFormat:@"%@, %@", _track.text, _artist.text] : _track.text;
-    _plate.backgroundColor = color ?: [UIColor colorWithWhite:0.17 alpha:1];
+    _tint.backgroundColor = color;
     [self setNeedsLayout];
 }
 
@@ -99,6 +104,7 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
     CGFloat height = MIN(self.bounds.size.height, _state.compact ? 48 : 56);
     _plate.frame = CGRectMake(0, floor((self.bounds.size.height - height) / 2), width, height);
     _plate.layer.cornerRadius = height / 2;
+    _tint.frame = _plate.bounds;
     CGFloat art = _state.compact ? 30 : 36;
     _art.frame = CGRectMake(10, (height - art) / 2, art, art);
     _art.layer.cornerRadius = _state.circle ? art / 2 : 6.5;

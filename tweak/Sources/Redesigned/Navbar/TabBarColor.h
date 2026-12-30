@@ -6,12 +6,32 @@
 
 #define SGRKeyTabBarColor @"spotifyglass.redesign.tabbar.color"   // as SGRGlassColorRow stores it, none until picked
 #define SGRKeyTabBarColorCustom @"spotifyglass.redesign.tabbar.color.custom"
+#define SGRKeyTabBarTintIntensity @"spotifyglass.redesign.tabbar.tintIntensity"
+#define SGRKeyMiniPlayerColor @"spotifyglass.redesign.nowPlayingBar.color"
+#define SGRKeyMiniPlayerColorCustom @"spotifyglass.redesign.nowPlayingBar.color.custom"
+#define SGRKeyMiniPlayerTintIntensity @"spotifyglass.redesign.nowPlayingBar.tintIntensity"
+#define SGRKeyMiniPlayerFollowTrackColor @"spotifyglass.redesign.nowPlayingBar.followTrackColor"
+#define SGRKeyMiniPlayerTrackTintIntensity @"spotifyglass.redesign.nowPlayingBar.trackTintIntensity"
+
+@class SGModRow;
+BOOL SGRBarTintAvailable(void);
+// Once at launch, preserve an old mini player’s inherited dark hue without linking subsequent choices.
+void SGRMigrateMiniPlayerTint(void);
+NSInteger SGRBarTintIntensity(NSString *key);
+SGModRow *SGRBarTintIntensityRow(NSString *title, NSString *key, void (^changed)(void));
+BOOL SGRMiniPlayerFollowsTrackColor(void);
+// Independent mini-player tint, using the original mini card paint when requested.
+UIColor *SGRMiniPlayerColor(void);
+void SGRSetMiniPlayerTrackTint(UIColor *color);
+extern NSNotificationName const SGRMiniPlayerTrackTintDidChangeNotification;
+BOOL SGRMiniPlayerDims(void);
+void SGRTintMiniPlayerGlass(UIView *pane);
 
 // Darken over bright pages: the dark of SGRBarTint, on until switched off. Off, the bars without a color keep the clear
 // glass of the system whatever is behind them, so they look alike.
 #define SGRKeyBarDim @"spotifyglass.redesign.tabbar.dim"
 
-// The color, nil for none picked. An app look draws a plate of its own over the bar, so with one there is none.
+// The color at its selected intensity, nil for none picked or 0%. An app look draws a plate of its own over the bar, so with one there is none.
 UIColor *SGRTabBarColor(void);
 // Black or white on that color, nil without one.
 UIColor *SGRTabBarInk(void);
