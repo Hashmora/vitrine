@@ -27,6 +27,20 @@
 extern UITouch *SGHarnessTouchDown(UIWindow *window, CGPoint point);
 extern void SGHarnessTouchTo(UITouch *touch, CGPoint point, UITouchPhase phase);
 
+@interface SGHarnessCompactGestureCoordinator : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic) NSUInteger moves;
+@end
+@implementation SGHarnessCompactGestureCoordinator
+- (void)drag:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) self.moves++;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other { return YES; }
+@end
+@interface SGHarnessVerticalFocusModePanController : SGHarnessCompactGestureCoordinator
+@end
+@implementation SGHarnessVerticalFocusModePanController
+@end
+
 // The album footer is exercised by harness/album-queue and the Spotify simulator test. These
 // player-menu fixtures do not provide an album page or the shared album footer.
 void SGAlbumQueueInstall(UIViewController *menu) {}
@@ -1015,7 +1029,20 @@ static NSArray<NSString *> *quickTitles(void) {
         list.contentSize = CGSizeMake(list.bounds.size.width, 2 * list.bounds.size.height);
         list.delaysContentTouches = NO;
         list.backgroundColor = UIColor.blackColor;
-        [self.view addSubview:list];
+        UIView *container = [[UIView alloc] initWithFrame:self.view.bounds];
+        container.accessibilityIdentifier = @"SPTNowPlayingViewContainerViewController";
+        [self.view addSubview:container];
+        [container addSubview:list];
+        SGHarnessCompactGestureCoordinator *coordinator = [SGHarnessCompactGestureCoordinator new];
+        SGHarnessVerticalFocusModePanController *focus = [SGHarnessVerticalFocusModePanController new];
+        UIPanGestureRecognizer *compact = [[UIPanGestureRecognizer alloc] initWithTarget:coordinator action:@selector(drag:)];
+        UIPanGestureRecognizer *vertical = [[UIPanGestureRecognizer alloc] initWithTarget:focus action:@selector(drag:)];
+        compact.delegate = coordinator;
+        vertical.delegate = focus;
+        [container addGestureRecognizer:compact];
+        [container addGestureRecognizer:vertical];
+        UIPanGestureRecognizer *unrelated = [[UIPanGestureRecognizer alloc] initWithTarget:nil action:nil];
+        [container addGestureRecognizer:unrelated];
         UIControl *button = [[UIControl alloc] initWithFrame:CGRectMake(list.bounds.size.width-70, 120, 48, 48)];
         button.backgroundColor = UIColor.darkGrayColor;
         [list addSubview:button];
@@ -1031,7 +1058,9 @@ static NSArray<NSString *> *quickTitles(void) {
         CGPoint start = [button convertPoint:CGPointMake(24, 24) toView:source];
         UITouch *finger = SGHarnessTouchDown(source, start);
         check(SGRDropdownIsPresentingFrom(button) && !list.panGestureRecognizer.enabled,
-              @"the dropdown opening contact holds only the player list pan");
+              @"the dropdown opening contact holds the player list pan");
+        check(!compact.enabled && !vertical.enabled && unrelated.enabled,
+              @"the same contact holds both presentation pans and leaves the unrelated pan enabled");
         after(.9, ^{
             UIView *row = nil;
             for (UIWindow *window in source.windowScene.windows) {
@@ -1053,9 +1082,12 @@ static NSArray<NSString *> *quickTitles(void) {
                     });
                     check(highlight && highlight.alpha > .95 && !picked, @"drag previews a row without prematurely selecting it");
                     check(!list.panGestureRecognizer.enabled && fabs(list.contentOffset.y) < .5,
-                          @"dragging through rows does not pull the player");
+                          @"dragging through rows does not pull the player list");
+                    check(!compact.enabled && !vertical.enabled && coordinator.moves == 0 && focus.moves == 0,
+                          @"dragging down through rows does not invoke either container pan");
                     SGHarnessTouchTo(finger, target, UITouchPhaseEnded);
-                    check(list.panGestureRecognizer.enabled, @"the physical up restores the originally enabled player pan");
+                    check(list.panGestureRecognizer.enabled && compact.enabled && vertical.enabled,
+                          @"the physical up restores all originally enabled player pans");
                     waitFor(^BOOL { return picked != nil; }, 2, ^{
                         check([picked isEqual:@"Second setting"], @"the same held contact selects the highlighted row");
                         after(.4, ^{
@@ -1065,28 +1097,36 @@ static NSArray<NSString *> *quickTitles(void) {
                             SGHarnessTouchTo(normal, CGPointMake(from.x, from.y-120), UITouchPhaseMoved);
                             SGHarnessTouchTo(normal, CGPointMake(from.x, from.y-120), UITouchPhaseEnded);
                             after(.4, ^{
-                                check(list.panGestureRecognizer.enabled && list.contentOffset.y > 0,
-                                      @"a normal non-menu swipe still reaches the player list");
+                                check(list.panGestureRecognizer.enabled && compact.enabled && vertical.enabled &&
+                                      (list.contentOffset.y > 0 || coordinator.moves > 0 || focus.moves > 0),
+                                      @"a normal non-menu swipe still reaches the player");
                                 [list setContentOffset:CGPointZero animated:NO];
                                 CGPoint next = [button convertPoint:CGPointMake(24, 24) toView:source];
                                 UITouch *cancelled = SGHarnessTouchDown(source, next);
-                                check(!list.panGestureRecognizer.enabled, @"a second menu can acquire the pan again");
+                                check(!list.panGestureRecognizer.enabled && !compact.enabled && !vertical.enabled,
+                                      @"a second menu can acquire the pans again");
                                 SGRDropdownDismissFrom(button);
-                                check(!list.panGestureRecognizer.enabled, @"dismissal before the finger lifts does not give the pull back early");
+                                check(!list.panGestureRecognizer.enabled && !compact.enabled && !vertical.enabled,
+                                      @"dismissal before the finger lifts does not give the pulls back early");
                                 SGHarnessTouchTo(cancelled, next, UITouchPhaseCancelled);
-                                check(list.panGestureRecognizer.enabled, @"raw cancellation restores the pan");
+                                check(list.panGestureRecognizer.enabled && compact.enabled && vertical.enabled,
+                                      @"raw cancellation restores the pans");
                                 after(.7, ^{
                                     list.panGestureRecognizer.enabled = NO;
+                                    compact.enabled = NO;
                                     UITouch *disabled = SGHarnessTouchDown(source, next);
                                     SGHarnessTouchTo(disabled, next, UITouchPhaseEnded);
-                                    check(!list.panGestureRecognizer.enabled, @"a previously disabled pan is not turned on by the dropdown");
+                                    check(!list.panGestureRecognizer.enabled && !compact.enabled && vertical.enabled,
+                                          @"previously disabled pans are not turned on by the dropdown");
                                     SGRDropdownDismissFrom(button);
                                     after(.7, ^{
                                         list.panGestureRecognizer.enabled = YES;
+                                        compact.enabled = YES;
                                         list.accessibilityIdentifier = @"another-scroll-view";
+                                        container.accessibilityIdentifier = @"another-container";
                                         UITouch *other = SGHarnessTouchDown(source, next);
-                                        check(SGRDropdownIsPresentingFrom(button) && list.panGestureRecognizer.enabled,
-                                              @"a menu in an unrelated scroll view does not change that pan");
+                                        check(SGRDropdownIsPresentingFrom(button) && list.panGestureRecognizer.enabled && compact.enabled && vertical.enabled && unrelated.enabled,
+                                              @"a menu in an unrelated scroll view does not change those pans");
                                         SGHarnessTouchTo(other, next, UITouchPhaseCancelled);
                                         SGRDropdownDismissFrom(button);
                                         finish();

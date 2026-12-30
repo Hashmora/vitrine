@@ -63,35 +63,50 @@ static char kOwnedGlassKey;
 // overlay. Scope the down candidate to the synchronous event dispatch.
 static __weak UITouch *sg_dropdownOpeningTouch;
 
-// Now Playing's dismissal rides on its collection view's own pan. The
-// overlay follows the original contact across windows, but UIKit would
-// otherwise keep feeding that same contact to the collection's recognizer.
-// Hold only the pan above this touch, only until the physical up/cancel.
-static __weak UIPanGestureRecognizer *sg_sourcePlayerPull;
+// The overlay follows the original contact across windows, but UIKit would
+// otherwise keep feeding it to Now Playing's list and presentation pans.
+// On the player container, CompactGestureCoordinator presents/dismisses
+// the player and VerticalFocusModePanController changes focus modes.
+static NSHashTable<UIPanGestureRecognizer *> *sg_sourcePlayerPulls;
 static __weak UITouch *sg_sourcePlayerPullTouch;
 static BOOL sg_sourcePlayerPullEnds;
 
 static void releaseSourcePlayerPull(void) {
-    UIPanGestureRecognizer *pan = sg_sourcePlayerPull;
-    sg_sourcePlayerPull = nil;
+    NSArray<UIPanGestureRecognizer *> *pans = sg_sourcePlayerPulls.allObjects;
+    sg_sourcePlayerPulls = nil;
     sg_sourcePlayerPullTouch = nil;
     sg_sourcePlayerPullEnds = NO;
-    if (pan) pan.enabled = YES;
+    for (UIPanGestureRecognizer *pan in pans) pan.enabled = YES;
 }
 
 static void holdSourcePlayerPull(UITouch *touch) {
-    if (sg_sourcePlayerPull) return;
+    if (sg_sourcePlayerPulls.count) return;
+    NSHashTable<UIPanGestureRecognizer *> *pans = [NSHashTable weakObjectsHashTable];
     for (UIView *view = touch.view; view; view = view.superview) {
-        if (![view isKindOfClass:UIScrollView.class] ||
-            ![view.accessibilityIdentifier isEqualToString:@"scrolling_npv_collection_view_accessibility_identifier"]) continue;
-        UIPanGestureRecognizer *pan = ((UIScrollView *)view).panGestureRecognizer;
-        if (pan.enabled) {
-            sg_sourcePlayerPull = pan;
-            sg_sourcePlayerPullTouch = touch;
-            pan.enabled = NO;
+        NSString *identifier = view.accessibilityIdentifier;
+        if ([view isKindOfClass:UIScrollView.class] &&
+            [identifier isEqualToString:@"scrolling_npv_collection_view_accessibility_identifier"]) {
+            UIPanGestureRecognizer *pan = ((UIScrollView *)view).panGestureRecognizer;
+            if (pan.enabled) [pans addObject:pan];
         }
-        break;
+        if ([identifier isEqualToString:@"SPTNowPlayingViewContainerViewController"]) {
+            for (UIGestureRecognizer *gesture in view.gestureRecognizers) {
+                if (![gesture isKindOfClass:UIPanGestureRecognizer.class] || !gesture.enabled) continue;
+                Class coordinator = [gesture.delegate class];
+                if (SGClassNamed(coordinator, @"CompactGestureCoordinator") ||
+                    SGClassNamed(coordinator, @"VerticalFocusModePanController"))
+                    [pans addObject:(UIPanGestureRecognizer *)gesture];
+            }
+            break;
+        }
     }
+    if (!pans.count) return;
+    sg_sourcePlayerPulls = pans;
+    sg_sourcePlayerPullTouch = touch;
+    // Keep the list and the two player-container pans out of the menu's
+    // opening contact. Leave the other player and dropdown gestures untouched.
+    for (UIPanGestureRecognizer *pan in pans.allObjects) pan.enabled = NO;
+    SGLog(@"player dropdown: held %lu player pans for its opening touch", (unsigned long)pans.count);
 }
 
 // Root and submenu use distinct video-fit geometry profiles.
@@ -2603,8 +2618,8 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     self.sourceTouchOrigin = [touch locationInView:touch.window];
     self.sourceTouchPoint = self.sourceTouchOrigin;
     self.sourceTouchMoved = NO;
-    // Do not disable other recognizers in the player, or the dropdown's own
-    // selection gestures. In particular a pan that was already disabled is not ours.
+    // Do not disable unrelated recognizers in the player or the dropdown's
+    // selection gestures. Pans already disabled are not ours.
     holdSourcePlayerPull(touch);
     self.panels.lastObject.sourceContact = touch;
     [self.panels.lastObject.selectionFeedback prepare];
@@ -4303,13 +4318,13 @@ void SGRDropdownWillDispatchEvent(UIEvent *event) {
     sg_dropdownOpeningTouch = nil;
     if (event.type != UIEventTypeTouches || !SGBelowiOS26() || !SGRedesignedUI()) return;
     NSSet<UITouch *> *touches = event.allTouches;
-    if (sg_sourcePlayerPull) {
+    if (sg_sourcePlayerPulls.count) {
         UITouch *held = sg_sourcePlayerPullTouch;
-        if (!held || !sg_sourcePlayerPull.view.window) releaseSourcePlayerPull();
+        if (!held) releaseSourcePlayerPull();
         else if ([touches containsObject:held] &&
                  (held.phase == UITouchPhaseEnded || held.phase == UITouchPhaseCancelled)) {
             // The menu can dismiss synchronously when the row is picked. Keep
-            // the list disabled through UIKit's delivery of this last event.
+            // the player pans disabled through UIKit's delivery of this last event.
             sg_sourcePlayerPullEnds = YES;
         }
     }
