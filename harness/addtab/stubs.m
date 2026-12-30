@@ -2,6 +2,7 @@
 // the glass bar's refresh, the Kit's accent, the titles' shrink as TabBar.x has it, and the glyphs TabBar.x
 // reads off Spotify's bar, which are drawn here the way the stand-in Encore views draw them (main.m).
 #import <UIKit/UIKit.h>
+#import "Core/SGPrefs.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Shared/Gestures/TapActions.h"
 #import "Shared/Navigation/TabIcons.h"
@@ -66,6 +67,8 @@ SGRLook *SGRLookNow(void) { return nil; }
 // NowPlayingBar.x and TabBarMinimize.x: what the mini player's rows say until they are set, as on an iPhone.
 BOOL SGRBarSlim(UIWindow *window) { return YES; }
 BOOL SGRBarCompactByDefault(UIWindow *window) { return YES; }
+BOOL SGRIsBarCompact(UIWindow *window) { return SGFlag(SGRKeyBarCompact, YES); }
+BOOL SGRIsBarProgressEnabled(void) { return SGEnabled(SGRKeyBarProgress); }
 void SGRRefreshNowPlayingBar(void) {}
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {}
 void SGRSetTabBarScrollSquish(CGFloat progress, BOOL animated) {}

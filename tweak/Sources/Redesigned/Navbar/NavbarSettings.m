@@ -5,6 +5,8 @@
 #import "Navbar.h"
 #import "TabBarColor.h"
 #import "TabBarGeometry.h"
+#import "NavbarPreviewState.h"
+#import "NavbarPreview.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRAccentSwatches.h"
@@ -753,6 +755,7 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
 @implementation SGRNavbarPage {
     NSMutableArray<NSMutableDictionary *> *_entries;
     SGRTabBarPreview *_preview;
+    SGRNavbarPreview *_barPreview;
     UIView *_header;
     SGRLabelCard *_withNames, *_iconsOnly;
     SGModRow *_color;
@@ -769,6 +772,7 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
         [sections addObject:i == SGRNavbarSectionMiniPlayer ? miniPlayer : SGSection(nil, @[])];
     if (!(self = [super initWithTitle:@"Tab bar & mini player" intro:nil sections:sections footer:nil])) return nil;
     _miniPlayer = miniPlayer;
+    [self observeMiniPlayerRows];
     _barSlim = SGRBarSlim(nil);
     _barCompact = SGRBarCompactByDefault(nil);
     return self;
@@ -780,7 +784,10 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
     self.tableView.editing = YES;
     _preview = [SGRTabBarPreview new];
     _header = [UIView new];
-    [_header addSubview:_preview];
+    _barPreview = [[SGRNavbarPreview alloc] initWithTabBar:_preview];
+    [_header addSubview:_barPreview];
+    __weak typeof(self) weakPage = self;
+    _barPreview.modeChanged = ^{ [weakPage updateMiniPreview]; };
     self.tableView.tableHeaderView = _header;
     _withNames = [[SGRLabelCard alloc] initWithTitle:SGL(@"Icons and names") names:YES];
     _iconsOnly = [[SGRLabelCard alloc] initWithTitle:SGL(@"Icons only") names:NO];
@@ -807,9 +814,10 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
     CGFloat width = table.bounds.size.width;
     UIEdgeInsets sides = SGPageColumnSides(table);
     CGFloat column = width - sides.left - sides.right;
-    CGFloat height = [_preview sizeThatFits:CGSizeMake(column, CGFLOAT_MAX)].height;
-    _preview.frame = CGRectMake(sides.left, 8, column, height);
-    CGSize size = CGSizeMake(width, CGRectGetMaxY(_preview.frame) + 8);
+    if (column <= 0) return;
+    CGFloat height = [_barPreview sizeThatFits:CGSizeMake(column, CGFLOAT_MAX)].height;
+    _barPreview.frame = CGRectMake(sides.left, 6, column, height);
+    CGSize size = CGSizeMake(width, CGRectGetMaxY(_barPreview.frame) + 8);
     if (CGSizeEqualToSize(_header.bounds.size, size)) return;
     _header.frame = (CGRect){CGPointZero, size};
     table.tableHeaderView = _header;
@@ -825,11 +833,77 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
     _barSlim = slim;
     _barCompact = compact;
     _miniPlayer.rows = SGRNowPlayingBarRows();
+    [self observeMiniPlayerRows];
     [self replaceSettingsSections:self.settingsSections];
+    [self updateMiniPreview];
+}
+
+- (void)observeMiniPlayerRows {
+    __weak typeof(self) weakSelf = self;
+    for (SGModRow *row in _miniPlayer.rows) {
+        void (^changed)(BOOL) = row.changed;
+        void (^chosen)(NSInteger) = row.chosen;
+        NSString *key = row.key;
+        if (key) row.changed = ^(BOOL on) {
+            if (changed) changed(on);
+            if (([key isEqualToString:SGRKeyBarInlineConnect] || [key isEqualToString:SGRKeyNavbarMinimize])
+                && SGEnabled(SGRKeyNavbarMinimize))
+                [weakSelf selectMinimizedPreview];
+            else if ([key isEqualToString:SGRKeyBarNextButton] || [key isEqualToString:SGRHideBarLike])
+                [weakSelf selectExpandedPreview];
+            else [weakSelf updateMiniPreview];
+        };
+        if (row.menu) row.chosen = ^(NSInteger index) {
+            if (chosen) chosen(index);
+            [weakSelf updateMiniPreview];
+        };
+    }
+}
+
+- (void)selectExpandedPreview {
+    [_barPreview selectExpanded];
+    [self updateMiniPreview];
+}
+
+- (void)selectMinimizedPreview {
+    [_barPreview setMinimizeAvailable:SGEnabled(SGRKeyNavbarMinimize) && (!SGRSystemTabBarOn() || SGRUIKitTabBarOn())];
+    [_barPreview selectMinimized];
+    [self updateMiniPreview];
+}
+
+- (void)updateMiniPreview {
+    if (!_barPreview) return;
+    BOOL available = SGEnabled(SGRKeyNavbarMinimize) && (!SGRSystemTabBarOn() || SGRUIKitTabBarOn());
+    [_barPreview setMinimizeAvailable:available];
+    BOOL minimized = _barPreview.minimized;
+    // The sample uses the shown tab list, including its selected icon style and split choices.
+    NSArray<NSDictionary *> *shown = SGRNavbarShownTabs();
+    if (!shown.count) shown = stockEntries();
+    NSDictionary *first = nil, *last = nil;
+    NSArray *apart = SGEnabled(SGRKeyNavbar) ? SGRNavbarSplitShown() : @[];
+    NSSet *apartIDs = [NSSet setWithArray:[apart valueForKey:SGRNavbarID]];
+    for (NSDictionary *entry in shown) if (![apartIDs containsObject:entry[SGRNavbarID]]) {
+        first = entry;
+        break;
+    }
+    first = first ?: shown.firstObject;
+    if (apart.count) last = apart.lastObject;
+    else if (SGHidden(SGRKeyNavbarAutoSplit)) {
+        for (NSDictionary *entry in shown)
+            if ([entry[SGRNavbarID] isEqualToString:@"tab:search"] && entry != first) { last = entry; break; }
+        if (!last && shown.count > 1) last = shown.lastObject;
+    }
+    if ([last[SGRNavbarID] isEqual:first[SGRNavbarID]]) last = nil;
+    [_barPreview showState:SGRMiniPlayerPreviewState(minimized, self.view.window)
+                   leading:first ? glyphFor(first, YES) : nil trailing:last ? glyphFor(last, NO) : nil
+                     color:SGRBarColor() tabColor:SGRTabBarColor() ink:SGRTabBarInk()
+               compactTabs:SGHidden(SGRKeyNavbarCompact) || SGRIsBarCompact(self.view.window)];
+    [self.view setNeedsLayout];
 }
 
 - (void)showChoices {
     [_preview showEntries:_entries];
+    [self updateMiniPreview];
     NSMutableArray<NSDictionary *> *shown = [NSMutableArray array];
     for (NSDictionary *entry in _entries) if (![entry[SGRNavbarHidden] boolValue]) [shown addObject:entry];
     BOOL names = !SGHidden(SGRKeyNavbarHideLabels);
@@ -1184,12 +1258,14 @@ static const CGFloat kLabelsSide = 16 - kPictureRing, kLabelsEdge = 11;   // the
     SGSetEnabled(SGRKeyNavbarCompact, toggle.on);
     SGRRefreshTabBar();
     SGRNowPlayingBarFollowTabBar();
+    [self selectMinimizedPreview];
 }
 
 - (void)autoSplitToggled:(UISwitch *)toggle {
     SGSetEnabled(SGRKeyNavbarAutoSplit, toggle.on);
     SGRRefreshTabBar();
     SGRNowPlayingBarFollowTabBar();
+    [self selectMinimizedPreview];
 }
 
 - (void)keepShortTabsSplitToggled:(UISwitch *)toggle {
