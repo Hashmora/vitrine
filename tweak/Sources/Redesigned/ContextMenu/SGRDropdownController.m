@@ -177,9 +177,26 @@ static CGFloat dropdownLegacySpring(CGFloat t) {
     CGFloat end = 1-exp(-decay)*(cos(frequency)+decay/frequency*sin(frequency));
     return MIN(1.038,value/end);
 }
-static CGFloat dropdownFlightRelease(CGRect a, CGFloat t, BOOL legacy, CGRect viewport) {
+// Full-size tall menus must not start as a narrow vertical pill. Short
+// native menus retain the measured direct spring; taller menus first
+// bloom into a compact lens and only then reveal their additional height.
+static CGFloat dropdownTallLens(CGRect b) {
+    return morphSmooth((b.size.height/MAX(1,b.size.width)-1.20)/0.70);
+}
+static CGFloat dropdownTallUnfold(CGFloat t) {
+    return morphGeometry((t-0.18)/0.58);
+}
+static CGFloat dropdownFlightRelease(CGRect a, CGRect b, CGFloat t, BOOL legacy, CGRect viewport) {
     CGFloat adapt = legacy ? dropdownLegacyAdaptation(a,viewport) : 0;
-    return morphMix(morphRelease(t),morphGeometry(t/0.55),adapt);
+    CGFloat release = morphMix(morphGeometry(t/0.55),dropdownTallUnfold(t),dropdownTallLens(b));
+    return morphMix(morphRelease(t),release,adapt);
+}
+static CGFloat dropdownTallContentReveal(CGRect a, CGRect b, CGFloat t, BOOL legacy,
+                                         CGRect viewport, CGFloat original) {
+    CGFloat tall = legacy ? dropdownLegacyAdaptation(a,viewport)*dropdownTallLens(b) : 0;
+    // Show an empty/softly refracted lens before readable full-size rows.
+    // The clipped final content can otherwise slide in from the right.
+    return morphMix(original,morphSmooth((t-0.12)/0.42),tall);
 }
 
 // Source and target rectangles can overlap (e.g. the Now Playing button
@@ -206,10 +223,20 @@ static CGRect dropdownLegacyFlightFrame(CGRect a, CGRect b, CGFloat t, CGFloat r
     if (adapt <= 0) return morphFlightFrame(a,b,t,release);
     CGFloat springX = dropdownLegacySpring(t);
     CGFloat springY = dropdownLegacySpring(t*1.08);
+    CGFloat tall = dropdownTallLens(b);
+    CGFloat compact = MAX(a.size.height,MIN(b.size.height,b.size.width*0.96));
     CGFloat cx = dropdownElasticCoordinate(CGRectGetMidX(a),CGRectGetMidX(b),springX);
     CGFloat cy = dropdownElasticCoordinate(CGRectGetMidY(a),CGRectGetMidY(b),springY);
+    // Let the bubble expand on both sides of the actual button at first
+    // instead of pinning its right edge for the entire horizontal growth.
+    // Reflect naturally for a left source; the safe viewport limits it.
+    CGFloat bloom = morphSmooth(t/0.20)*(1-morphSmooth((t-0.20)/0.30));
+    CGFloat dx = CGRectGetMidX(a)-CGRectGetMidX(b);
+    cx += tall*bloom*MAX(-18,MIN(18,dx*0.22));
     CGFloat w = morphMix(a.size.width,b.size.width,springX);
-    CGFloat h = morphMix(a.size.height,b.size.height,springY);
+    CGFloat directHeight = morphMix(a.size.height,b.size.height,springY);
+    CGFloat compactHeight = morphMix(a.size.height,compact,springX);
+    CGFloat h = morphMix(directHeight,morphMix(compactHeight,directHeight,dropdownTallUnfold(t)),tall);
     CGRect elastic = dropdownFlightClamp(CGRectMake(cx-w/2,cy-h/2,w,h),a,b,viewport);
     if (adapt >= 1) return elastic;
     // The top flight keeps its original timing even in the blended corridor.
@@ -244,10 +271,17 @@ static CGRect dropdownRootReverseFrame(CGRect anchor, CGRect settled,
     old.size.height = MAX(1,old.size.height+(current.size.height-initial.size.height)*correction);
     if (adapt <= 0) return old;
     CGFloat collapse = dropdownLegacyCloseProgress(t);
-    CGRect elastic = CGRectMake(morphMix(current.origin.x,anchor.origin.x,collapse),
-                                 morphMix(current.origin.y,anchor.origin.y,collapse),
-                                 morphMix(current.size.width,anchor.size.width,collapse),
-                                 morphMix(current.size.height,anchor.size.height,collapse));
+    CGFloat w = morphMix(current.size.width,anchor.size.width,collapse);
+    CGFloat h = morphMix(current.size.height,anchor.size.height,collapse);
+    CGFloat tall = dropdownTallLens(settled);
+    // Reverse the *shape* before shrinking to the button. A tall menu
+    // should not travel as a narrow full-height strip on dismissal either.
+    CGFloat compact = MIN(current.size.height,MAX(anchor.size.height,current.size.width));
+    CGFloat compactHeight = morphMix(current.size.height,compact,morphGeometry(t/0.62));
+    h = morphMix(h,morphMix(compactHeight,anchor.size.height,collapse),tall);
+    CGFloat cx = morphMix(CGRectGetMidX(current),CGRectGetMidX(anchor),collapse);
+    CGFloat cy = morphMix(CGRectGetMidY(current),CGRectGetMidY(anchor),collapse);
+    CGRect elastic = CGRectMake(cx-w/2,cy-h/2,w,h);
     if (adapt >= 1) return elastic;
     return CGRectMake(morphMix(old.origin.x,elastic.origin.x,adapt),
                       morphMix(old.origin.y,elastic.origin.y,adapt),
@@ -3387,7 +3421,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
                     for (NSUInteger i = 0; i <= kPlayerMorphMeshSteps; i++) {
                         CGFloat t = (CGFloat)i/kPlayerMorphMeshSteps;
                         BOOL flight = !parent && !self.embedded;
-                        CGFloat release = flight ? dropdownFlightRelease(source,t,self.legacyMorph,[self flightViewport]) : morphGeometry(t);
+                        CGFloat release = flight ? dropdownFlightRelease(source,target,t,self.legacyMorph,[self flightViewport]) : morphGeometry(t);
                         CGFloat lens = parent ? dropdownSubmenuLens(t) : 1-release;
                         CGSize size = parent ? dropdownSubmenuFrame(source,target,t).size : (flight ? dropdownFlightFrame(source,target,t,release,self.legacyMorph,[self flightViewport]).size : morphRect(source,target,release).size);
                         [sizes addObject:[NSValue valueWithCGSize:size]];
@@ -3805,7 +3839,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     // More uses row-anchored vertical expansion without the root preview.
     // Root grows into a rounded preview before lifting and squaring off.
     BOOL flight = !self.morphFromParent && !self.embedded;
-    CGFloat unfold = self.morphFromParent ? morphClamp(dropdownSubmenuProgress(t)) : (flight ? dropdownFlightRelease(self.morphFrom,t,self.legacyMorph,[self flightViewport]) : g);
+    CGFloat unfold = self.morphFromParent ? morphClamp(dropdownSubmenuProgress(t)) : (flight ? dropdownFlightRelease(self.morphFrom,self.morphTo,t,self.legacyMorph,[self flightViewport]) : g);
     panel.morphLensAmount = self.morphFromParent ? dropdownSubmenuLens(t) : 1.0-unfold;
     if (!flight) {
         panel.frame = self.morphFromParent ? dropdownSubmenuFrame(self.morphFrom,self.morphTo,t) : morphRect(self.morphFrom, self.morphTo, g);
@@ -3822,8 +3856,10 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         CGFloat launch = flight ? morphGeometry(t/kPlayerLaunchEnd) : g;
         if (flight && self.legacyMorph) launch = morphMix(launch,morphClamp(dropdownLegacySpring(t)),
             dropdownLegacyAdaptation(self.morphFrom,[self flightViewport]));
-        panel.scroll.alpha = self.morphFromParent ? 1 :
-            (filtered ? morphSmooth(t/0.24) * morphMix(0.88, 1, unfold) : morphSmooth((t-0.16)/0.58));
+        CGFloat contentReveal = filtered ? morphSmooth(t/0.24) * morphMix(0.88, 1, unfold) : morphSmooth((t-0.16)/0.58);
+        if (flight) contentReveal = dropdownTallContentReveal(self.morphFrom,self.morphTo,t,self.legacyMorph,
+                                                                [self flightViewport],contentReveal);
+        panel.scroll.alpha = self.morphFromParent ? 1 : contentReveal;
         if (self.morphFromParent && self.panels.count>1) {
             [panel setSubmenuReveal:unfold sourceHeight:self.morphFrom.size.height];
             CGFloat handoff=morphSmooth(t/0.23);

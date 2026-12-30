@@ -27,7 +27,7 @@ def function(name):
 names = ('morphMix', 'morphClamp', 'morphSmooth', 'morphGeometry',
          'morphRelease', 'morphLensRadius', 'dropdownLandingEase',
          'dropdownLandingLift', 'morphFlightFrame', 'dropdownLegacyAdaptation', 'dropdownLegacySpring',
-         'dropdownFlightRelease', 'dropdownFlightClamp', 'dropdownElasticCoordinate', 'dropdownLegacyFlightFrame',
+         'dropdownTallLens', 'dropdownTallUnfold', 'dropdownFlightRelease', 'dropdownTallContentReveal', 'dropdownFlightClamp', 'dropdownElasticCoordinate', 'dropdownLegacyFlightFrame',
          'dropdownFlightFrame', 'dropdownLegacyCloseProgress', 'dropdownRootReverseFrame',
          'dropdownRootReverseLens', 'dropdownUsesHostedClose',
          'dropdownHostedCloseOpacity', 'dropdownHostedCloseBlur',
@@ -113,8 +113,8 @@ int main(void) {
         CGRect f=dropdownFlightFrame(mid,midPanel,t,release,1,viewport);
         assert(CGRectGetMidY(f)>=CGRectGetMidY(midPanel)-11 && CGRectGetMidY(f)<=CGRectGetMidY(mid)+1e-8);
         assert(CGRectGetMinY(f)>=CGRectGetMinY(viewport)-1e-8 && CGRectGetMaxY(f)<=CGRectGetMaxY(viewport)+1e-8);
-        assert(fabs(dropdownFlightRelease(top,t,1,viewport)-release)<1e-9);
-        assert(fabs(dropdownFlightRelease(mid,t,0,viewport)-release)<1e-9);
+        assert(fabs(dropdownFlightRelease(top,topPanel,t,1,viewport)-release)<1e-9);
+        assert(fabs(dropdownFlightRelease(mid,midPanel,t,0,viewport)-release)<1e-9);
         CGRect close=dropdownRootReverseFrame(mid,midPanel,midPanel,1,t,1,viewport);
         assert(close.size.width<=midPanel.size.width+1e-8 && close.size.width>=mid.size.width-1e-8);
         assert(close.size.height<=midPanel.size.height+1e-8 && close.size.height>=mid.size.height-1e-8);
@@ -122,6 +122,24 @@ int main(void) {
     }
     eq(dropdownFlightFrame(mid,midPanel,0,0,1,viewport),mid);
     eq(dropdownFlightFrame(mid,midPanel,1,1,1,viewport),midPanel);
+    // Full NPV open (44x44 source, 250x520 final). Early visible frames
+    // must resemble a rounded, compact lens, not a 167x353 vertical pill.
+    for(int i=1;i<=25;i++) {
+        double t=i/100.;
+        CGRect f=dropdownFlightFrame(mid,midPanel,t,dropdownFlightRelease(mid,midPanel,t,1,viewport),1,viewport);
+        assert(f.size.height/f.size.width<1.38);
+        assert(dropdownTallContentReveal(mid,midPanel,t,1,viewport,1)<.25);
+        assert(dropdownTallContentReveal(top,topPanel,t,1,viewport,.42)==.42);
+        assert(dropdownTallContentReveal(mid,midPanel,t,0,viewport,.42)==.42);
+    }
+    CGRect early=dropdownFlightFrame(mid,midPanel,.20,dropdownFlightRelease(mid,midPanel,.20,1,viewport),1,viewport);
+    assert(CGRectGetMaxX(early)>CGRectGetMaxX(mid)+6);
+    CGRect half=dropdownFlightFrame(mid,midPanel,.50,dropdownFlightRelease(mid,midPanel,.50,1,viewport),1,viewport);
+    assert(half.size.height>early.size.height+110);
+    CGRect leftSource=CGRectMake(21,587,44,44),leftPanel=CGRectMake(21,308,250,520);
+    CGRect left=dropdownFlightFrame(leftSource,leftPanel,.20,1,1,viewport);
+    assert(fabs(CGRectGetMinX(left)-(402-CGRectGetMaxX(early)))<1e-8);
+    assert(fabs(left.size.width-early.size.width)<1e-8 && fabs(left.size.height-early.size.height)<1e-8);
     // Centres coincide: the lens expands in place; a very short menu
     // cannot get taller than its target, and edge-clamped panels stay visible.
     for(int h=44;h<=520;h+=17)
@@ -157,7 +175,7 @@ int main(void) {
     double seconds[]={.062,.098,.185}, widths[]={198,240,258}, heights[]={236,270,282};
     for(int i=0;i<3;i++) {
         double t=seconds[i]/.43;
-        CGRect f=dropdownFlightFrame(nativeSource,nativePanel,t,dropdownFlightRelease(nativeSource,t,1,viewport),1,viewport);
+        CGRect f=dropdownFlightFrame(nativeSource,nativePanel,t,dropdownFlightRelease(nativeSource,nativePanel,t,1,viewport),1,viewport);
         assert(fabs(f.size.width-widths[i])<42 && fabs(f.size.height-heights[i])<49);
     }
     CGRect close=dropdownRootReverseFrame(nativeSource,nativePanel,nativePanel,1,.10/.27,1,viewport);
