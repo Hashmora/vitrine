@@ -62,6 +62,38 @@ static char kOwnedGlassKey;
 // The real UIEvent owns the contact, not the UIControl which opened the
 // overlay. Scope the down candidate to the synchronous event dispatch.
 static __weak UITouch *sg_dropdownOpeningTouch;
+
+// Now Playing's dismissal rides on its collection view's own pan. The
+// overlay follows the original contact across windows, but UIKit would
+// otherwise keep feeding that same contact to the collection's recognizer.
+// Hold only the pan above this touch, only until the physical up/cancel.
+static __weak UIPanGestureRecognizer *sg_sourcePlayerPull;
+static __weak UITouch *sg_sourcePlayerPullTouch;
+static BOOL sg_sourcePlayerPullEnds;
+
+static void releaseSourcePlayerPull(void) {
+    UIPanGestureRecognizer *pan = sg_sourcePlayerPull;
+    sg_sourcePlayerPull = nil;
+    sg_sourcePlayerPullTouch = nil;
+    sg_sourcePlayerPullEnds = NO;
+    if (pan) pan.enabled = YES;
+}
+
+static void holdSourcePlayerPull(UITouch *touch) {
+    if (sg_sourcePlayerPull) return;
+    for (UIView *view = touch.view; view; view = view.superview) {
+        if (![view isKindOfClass:UIScrollView.class] ||
+            ![view.accessibilityIdentifier isEqualToString:@"scrolling_npv_collection_view_accessibility_identifier"]) continue;
+        UIPanGestureRecognizer *pan = ((UIScrollView *)view).panGestureRecognizer;
+        if (pan.enabled) {
+            sg_sourcePlayerPull = pan;
+            sg_sourcePlayerPullTouch = touch;
+            pan.enabled = NO;
+        }
+        break;
+    }
+}
+
 // Root and submenu use distinct video-fit geometry profiles.
 // Neither is a recovered UIKit spring constant.
 static const NSTimeInterval kPlayerMorphOpen = 0.43, kPlayerMorphMore = 0.36;
@@ -2571,6 +2603,9 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
     self.sourceTouchOrigin = [touch locationInView:touch.window];
     self.sourceTouchPoint = self.sourceTouchOrigin;
     self.sourceTouchMoved = NO;
+    // Do not disable other recognizers in the player, or the dropdown's own
+    // selection gestures. In particular a pan that was already disabled is not ours.
+    holdSourcePlayerPull(touch);
     self.panels.lastObject.sourceContact = touch;
     [self.panels.lastObject.selectionFeedback prepare];
 }
@@ -4268,6 +4303,16 @@ void SGRDropdownWillDispatchEvent(UIEvent *event) {
     sg_dropdownOpeningTouch = nil;
     if (event.type != UIEventTypeTouches || !SGBelowiOS26() || !SGRedesignedUI()) return;
     NSSet<UITouch *> *touches = event.allTouches;
+    if (sg_sourcePlayerPull) {
+        UITouch *held = sg_sourcePlayerPullTouch;
+        if (!held || !sg_sourcePlayerPull.view.window) releaseSourcePlayerPull();
+        else if ([touches containsObject:held] &&
+                 (held.phase == UITouchPhaseEnded || held.phase == UITouchPhaseCancelled)) {
+            // The menu can dismiss synchronously when the row is picked. Keep
+            // the list disabled through UIKit's delivery of this last event.
+            sg_sourcePlayerPullEnds = YES;
+        }
+    }
     // Do not turn a second finger into a command on behalf of the first.
     if (touches.count != 1) {
         if (touches.count > 1 && sg_currentDropdown.sourceTouch)
@@ -4286,10 +4331,14 @@ void SGRDropdownWillDispatchEvent(UIEvent *event) {
         [sg_currentDropdown continueSourceTouch:touch phase:touch.phase];
     }
 }
-void SGRDropdownDidDispatchEvent(void) { sg_dropdownOpeningTouch = nil; }
+void SGRDropdownDidDispatchEvent(void) {
+    sg_dropdownOpeningTouch = nil;
+    if (sg_sourcePlayerPullEnds) releaseSourcePlayerPull();
+}
 void SGRDropdownCancelSourceTouch(void) {
     sg_dropdownOpeningTouch = nil;
     [sg_currentDropdown clearSourceTouch];
+    releaseSourcePlayerPull();
 }
 
 static BOOL sgrDropdownPresentHostedContent(UIView *anchor, UIViewController *content,

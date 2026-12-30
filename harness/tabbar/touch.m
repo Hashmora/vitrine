@@ -89,6 +89,11 @@ static void touchTo(UITouch *touch, CGPoint point, UITouchPhase phase) {
     deliver(touch);
 }
 
+// A single long contact can cross an overlay while its original view stays
+// beneath it. Expose the same event delivery for tests which inspect each stage.
+UITouch *SGHarnessTouchDown(UIWindow *window, CGPoint point) { return touchDown(window, point); }
+void SGHarnessTouchTo(UITouch *touch, CGPoint point, UITouchPhase phase) { touchTo(touch, point, phase); }
+
 void SGHarnessHold(UIWindow *window, CGPoint point, NSTimeInterval seconds) {
     UITouch *touch = touchDown(window, point);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

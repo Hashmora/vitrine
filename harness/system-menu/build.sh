@@ -8,6 +8,7 @@ rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/SystemMenuHarness.app"
 "$THEOS/bin/logos.pl" -c generator=internal "$SRC/Redesigned/ContextMenu/ContextMenu.x" > "$OUT/gen/ContextMenu.m"
 "$THEOS/bin/logos.pl" -c generator=internal "$SRC/Redesigned/ContextMenu/ContextMenuNative26.x" > "$OUT/gen/ContextMenuNative26.m"
 "$THEOS/bin/logos.pl" -c generator=internal "$SRC/Redesigned/ContextMenu/SGRDropdownDeferred.x" > "$OUT/gen/SGRDropdownDeferred.m"
+"$THEOS/bin/logos.pl" -c generator=internal "$SRC/Redesigned/ContextMenu/SGRDropdownButtons.x" > "$OUT/gen/SGRDropdownButtons.m"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun -sdk iphonesimulator clang -target arm64-apple-ios17.4-simulator -fobjc-arc -g -O0 \

@@ -101,3 +101,12 @@ sheet is the player's, and that the sheet is in the mod's window under the app's
   (NavigationUI_SheetImpl.ContainerViewController on the phone); More and a pick work the same.
 - `popover`: Spotify's sheet is a popover from its ⋯, as on an iPad and an open iPhone Duo: UIKit presents it in the window of
   its source, so it has to get one there in the mod's window, or the open menu has it refused; More and a pick work the same.
+
+### Held player-menu contact
+
+`pullownership` opens a real owned dropdown with a touch in a mock Now Playing
+scroll view (the same accessibility identifier and UIKit pan recognizer as its
+list). It moves that contact through the rows before letting it go, verifies the
+highlight and command, and checks that the player pan cannot run until the
+physical up/cancellation. The scenario also checks normal scrolling, dismissal
+before the finger lifts, an initially disabled pan, and another scroll view.
