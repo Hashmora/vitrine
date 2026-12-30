@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Home.h"
+#import "Shared/SettingsPreview/ScreenPreview.h"
 #import "Shared/Flags/Flags.h"
 
 // Grayed out while the gradient is off, and set all the same: it can be made ready before it is turned on.
@@ -11,7 +12,7 @@ static SGModRow *choiceRow(NSString *title, SGHomeChoice choice) {
 }
 
 UIViewController *SGLibrarySettingsPage(void) {
-    return [[SGModPage alloc] initWithTitle:@"Library" intro:nil sections:SGKnownFlags(@[
+    NSArray *sections = SGKnownFlags(@[
         SGNotedSection(nil, @[
             SGFlagRow(@"Denser rows", @"ios-feature-yourlibaryx.denser_rows_enabled"),
             SGFlagRow(@"Sort playlists by recently updated", @"ios-feature-yourlibaryx.recently_updated_playlists_sort_enabled"),
@@ -21,7 +22,22 @@ UIViewController *SGLibrarySettingsPage(void) {
             SGFlagRow(@"Library settings", @"ios-feature-yourlibaryx.library_settings_enabled"),
             SGFlagRow(@"Library Pro", @"ios-feature-yourlibaryx.your_library_pro_enabled"),
         ], @"On forces this feature on. Off lets Spotify decide."),
-    ]) footer:@"To move a pinned item in Your Library, hold it until it lifts, then drag right away. The order stays on this device."];
+    ]);
+    // Native Library settings are remote flags; a local demonstration must neither force nor
+    // imply that a server-gated capability is enabled. The layout selector is preview-only.
+    return SGScreenPreviewPage(@"Library", nil, sections, @"To move a pinned item in Your Library, hold it until it lifts, then drag right away. The order stays on this device.", @[@"List",@"Compact",@"Grid"], @[@(-1)], ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) {
+        NSMutableArray *items=[NSMutableArray arrayWithObject:SGPreviewLabel(SGL(@"Library"),20,UIFontWeightBold,UIColor.whiteColor)];
+        UIStackView *chips=SGPreviewStack(@[SGPreviewTile(SGL(@"Playlists"),@"music.note.list",nil),SGPreviewTile(SGL(@"Artists"),@"person.fill",nil)],UILayoutConstraintAxisHorizontal,6);
+        chips.distribution=UIStackViewDistributionFillEqually; [items addObject:chips];
+        if(context==2) {
+            UIStackView *grid=SGPreviewStack(@[SGPreviewArt(62,0,@"music.note"),SGPreviewArt(62,1,@"person.fill"),SGPreviewArt(62,2,@"square.stack")],UILayoutConstraintAxisHorizontal,8);
+            grid.distribution=UIStackViewDistributionEqualSpacing;[items addObject:grid];
+        } else {
+            for(NSUInteger i=0;i<3;i++) [items addObject:SGPreviewStack(@[SGPreviewArt(context?22:31,i,@"music.note"),SGPreviewLabel(@[@"Dawn",@"Sol",@"Nova"][i],14,UIFontWeightMedium,UIColor.whiteColor)],UILayoutConstraintAxisHorizontal,8)];
+        }
+        [items addObject:SGPreviewLabel(SGL(@"Layout preview only"),11,UIFontWeightRegular,SGPreviewSecondary())];
+        return SGPreviewStack(items,UILayoutConstraintAxisVertical,5);
+    });
 }
 
 UIViewController *SGHomeSettingsPage(void) {
