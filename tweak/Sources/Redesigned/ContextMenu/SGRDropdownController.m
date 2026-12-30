@@ -158,14 +158,69 @@ static CGRect morphFlightFrame(CGRect a, CGRect b, CGFloat t, CGFloat release) {
     return CGRectMake(cx-w/2, cy-h/2, w, h);
 }
 
+// A root menu opening below the top of its final panel should grow around
+// the actual button, not take the same long excursion as a top-bar menu.
+// Blend to a tighter, direction-aware flight as the anchor moves away
+// from the viewport's top: an anchor at the panel's centre needs no vertical
+// travel at all. Retain the old top-bar flight even for short menus (and
+// Chrome never uses this).
+static CGRect dropdownLegacyFlightFrame(CGRect a, CGRect b, CGFloat t, CGFloat release, CGRect viewport) {
+    CGFloat depth = CGRectGetMidY(a)-CGRectGetMinY(viewport);
+    CGFloat topBand = MAX(a.size.height*1.5,viewport.size.height*0.10);
+    CGFloat blendBand = MAX(a.size.height*2,viewport.size.height*0.22);
+    CGFloat adapt = morphSmooth((depth-topBand)/MAX(1,blendBand));
+    if (adapt <= 0) return morphFlightFrame(a,b,t,release);
+
+    CGFloat launch = morphGeometry(t/kPlayerLaunchEnd);
+    CGFloat dy = CGRectGetMidY(b)-CGRectGetMidY(a);
+    CGFloat direction = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+    CGFloat travel = fabs(dy);
+    // The compact lens and its rebound grow with the actual travel, not
+    // with an assumed button in the navigation bar. Short menus need not
+    // briefly become taller than their final content.
+    CGFloat previewW = MAX(a.size.width,b.size.width*0.94);
+    CGFloat previewH = MAX(a.size.height,MIN(b.size.height,b.size.width*0.86));
+    CGFloat previewY = CGRectGetMidY(b)+direction*MIN(24,travel*0.25);
+    CGFloat cx = morphMix(morphMix(CGRectGetMidX(a),CGRectGetMidX(b),launch),CGRectGetMidX(b),release);
+    CGFloat cy = morphMix(morphMix(CGRectGetMidY(a),previewY,launch),CGRectGetMidY(b),release);
+    CGFloat w = morphMix(morphMix(a.size.width,previewW,launch),b.size.width,release);
+    CGFloat h = morphMix(morphMix(a.size.height,previewH,launch),b.size.height,release);
+    CGFloat settle = dropdownLandingEase((t-0.48)/0.22);
+    cx = morphMix(cx,CGRectGetMidX(b),settle);
+    cy = morphMix(cy,CGRectGetMidY(b),settle);
+    w = morphMix(w,b.size.width,settle);
+    h = morphMix(h,b.size.height,settle);
+    cy -= direction*dropdownLandingLift(t,0.44,0.70,MIN(12,travel*0.16));
+
+    // Limit this shorter flight to the visible corridor; include the
+    // original and settled rectangles so neither endpoint can jump.
+    CGFloat top = MIN(CGRectGetMinY(viewport),MIN(CGRectGetMinY(a),CGRectGetMinY(b)));
+    CGFloat bottom = MAX(CGRectGetMaxY(viewport),MAX(CGRectGetMaxY(a),CGRectGetMaxY(b)));
+    CGFloat left = MIN(CGRectGetMinX(viewport),MIN(CGRectGetMinX(a),CGRectGetMinX(b)));
+    CGFloat right = MAX(CGRectGetMaxX(viewport),MAX(CGRectGetMaxX(a),CGRectGetMaxX(b)));
+    if (h <= bottom-top) cy = MAX(top+h/2,MIN(bottom-h/2,cy));
+    if (w <= right-left) cx = MAX(left+w/2,MIN(right-w/2,cx));
+    CGRect closeFlight = CGRectMake(cx-w/2,cy-h/2,w,h);
+    if (adapt >= 1) return closeFlight;
+    CGRect topFlight = morphFlightFrame(a,b,t,release);
+    return CGRectMake(morphMix(topFlight.origin.x,closeFlight.origin.x,adapt),
+                      morphMix(topFlight.origin.y,closeFlight.origin.y,adapt),
+                      morphMix(topFlight.size.width,closeFlight.size.width,adapt),
+                      morphMix(topFlight.size.height,closeFlight.size.height,adapt));
+}
+
+static CGRect dropdownFlightFrame(CGRect a, CGRect b, CGFloat t, CGFloat release, BOOL legacy, CGRect viewport) {
+    return legacy ? dropdownLegacyFlightFrame(a,b,t,release,viewport) : morphFlightFrame(a,b,t,release);
+}
+
 // Evaluate the opening path backwards, including the overshoot. For an
 // interrupted opening, start at its last sampled phase; a small correction
 // preserves the exact current frame if layout/anchor moved between samples.
 static CGRect dropdownRootReverseFrame(CGRect anchor, CGRect settled,
-                                       CGRect current, CGFloat start, CGFloat t) {
+                                       CGRect current, CGFloat start, CGFloat t, BOOL legacy, CGRect viewport) {
     CGFloat phase = start*(1-morphClamp(t));
-    CGRect frame = morphFlightFrame(anchor,settled,phase,morphRelease(phase));
-    CGRect initial = morphFlightFrame(anchor,settled,start,morphRelease(start));
+    CGRect frame = dropdownFlightFrame(anchor,settled,phase,morphRelease(phase),legacy,viewport);
+    CGRect initial = dropdownFlightFrame(anchor,settled,start,morphRelease(start),legacy,viewport);
     CGFloat correction = 1-morphSmooth(t);
     frame.origin.x += (current.origin.x-initial.origin.x)*correction;
     frame.origin.y += (current.origin.y-initial.origin.y)*correction;
@@ -2372,6 +2427,7 @@ static __weak SGRDropdownPresentation *sg_hostedTransition;
 - (void)finishPlayerMorph;
 - (BOOL)beginCollapse:(SGRDropdownPanel *)panel to:(CGRect)destination popping:(BOOL)popping selection:(UIMenuElement *)selection;
 - (CGRect)currentAnchorFrame;
+- (CGRect)flightViewport;
 - (CGRect)chromeSourceForPanel:(SGRDropdownPanel *)panel over:(SGRDropdownPanel *)parent;
 - (void)finishHostedOptics;
 - (void)applyStackParent:(SGRDropdownPanel *)parent child:(SGRDropdownPanel *)child offset:(CGFloat)offset rowAlpha:(CGFloat)rowAlpha;
@@ -3304,7 +3360,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
                         BOOL flight = !parent && !self.embedded;
                         CGFloat release = flight ? morphRelease(t) : morphGeometry(t);
                         CGFloat lens = parent ? dropdownSubmenuLens(t) : 1-release;
-                        CGSize size = parent ? dropdownSubmenuFrame(source,target,t).size : (flight ? morphFlightFrame(source,target,t,release).size : morphRect(source,target,release).size);
+                        CGSize size = parent ? dropdownSubmenuFrame(source,target,t).size : (flight ? dropdownFlightFrame(source,target,t,release,self.legacyMorph,[self flightViewport]).size : morphRect(source,target,release).size);
                         [sizes addObject:[NSValue valueWithCGSize:size]];
                         [radii addObject:@(morphLensRadius(size,lens))];
                         [amounts addObject:@((parent ? 0.42 : 0.64)*lens)];
@@ -3409,6 +3465,10 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         [self refreshSourcePreview];
     }];
 }
+- (CGRect)flightViewport {
+    return UIEdgeInsetsInsetRect(self.root.view.bounds,self.window.safeAreaInsets);
+}
+
 - (CGRect)currentAnchorFrame {
     UIView *visual = self.anchorVisual.window
         ? self.anchorVisual : self.anchor;
@@ -3527,7 +3587,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         for (NSUInteger i=0;i<=kPlayerMorphMeshSteps;i++) {
             CGFloat t=(CGFloat)i/kPlayerMorphMeshSteps;
             CGSize size = reverseFlight ?
-                dropdownRootReverseFrame(destination,self.closeRootSettled,from,self.closeRootStart,t).size :
+                dropdownRootReverseFrame(destination,self.closeRootSettled,from,self.closeRootStart,t,self.legacyMorph,[self flightViewport]).size :
                 dropdownCollapseFrame(from,destination,t,popping).size;
             CGFloat l = reverseFlight ? dropdownRootReverseLens(lens,self.closeRootStart,t) :
                 dropdownCloseLens(lens,t,popping);
@@ -3576,7 +3636,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
             dropdownRootReverseLens(self.closeInitialLens,self.closeRootStart,t) :
             dropdownCloseLens(self.closeInitialLens,t,self.morphPopping);
         panel.frame = self.closeRootFlight ?
-            dropdownRootReverseFrame(self.morphTo,self.closeRootSettled,self.morphFrom,self.closeRootStart,t) :
+            dropdownRootReverseFrame(self.morphTo,self.closeRootSettled,self.morphFrom,self.closeRootStart,t,self.legacyMorph,[self flightViewport]) :
             dropdownCollapseFrame(self.morphFrom,self.morphTo,t,self.morphPopping);
         [panel.morphGlass applyGeometryTransitionMeshAtIndex:(NSUInteger)lround(t*kPlayerMorphMeshSteps)];
         if (!self.morphPopping) [self applyClosingStackAtProgress:t];
@@ -3721,7 +3781,7 @@ static UIImage *dropdownRenderAnchor(UIView *view) {
         panel.frame = self.morphFromParent ? dropdownSubmenuFrame(self.morphFrom,self.morphTo,t) : morphRect(self.morphFrom, self.morphTo, g);
         [panel.morphGlass applyGeometryTransitionMeshAtIndex:(NSUInteger)lround(t*kPlayerMorphMeshSteps)];
     } else {
-        CGRect frame = morphFlightFrame(self.morphFrom, self.morphTo, t, unfold);
+        CGRect frame = dropdownFlightFrame(self.morphFrom,self.morphTo,t,unfold,self.legacyMorph,[self flightViewport]);
         // Keep the large rounded preview upright while the glass moves.
         panel.bounds = (CGRect){CGPointZero, frame.size};
         panel.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));

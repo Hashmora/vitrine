@@ -26,7 +26,7 @@ def function(name):
 
 names = ('morphMix', 'morphClamp', 'morphSmooth', 'morphGeometry',
          'morphRelease', 'morphLensRadius', 'dropdownLandingEase',
-         'dropdownLandingLift', 'morphFlightFrame', 'dropdownRootReverseFrame',
+         'dropdownLandingLift', 'morphFlightFrame', 'dropdownLegacyFlightFrame', 'dropdownFlightFrame', 'dropdownRootReverseFrame',
          'dropdownRootReverseLens', 'dropdownUsesHostedClose',
          'dropdownHostedCloseOpacity', 'dropdownHostedCloseBlur',
          'dropdownAnchorFaceOpacity', 'morphRect', 'dropdownSubmenuReturnProgress',
@@ -49,6 +49,9 @@ static CGRect CGRectMake(double x,double y,double w,double h){return (CGRect){{x
 #define CGRectGetMidX(r) ((r).origin.x+(r).size.width/2)
 #define CGRectGetMidY(r) ((r).origin.y+(r).size.height/2)
 #define CGRectGetMinY(r) ((r).origin.y)
+#define CGRectGetMinX(r) ((r).origin.x)
+#define CGRectGetMaxY(r) ((r).origin.y+(r).size.height)
+#define CGRectGetMaxX(r) ((r).origin.x+(r).size.width)
 static const CGFloat kRadius=30,kPlayerLaunchEnd=.42,kPlayerReleaseStart=.36;
 '''
 checks = r'''
@@ -78,13 +81,13 @@ int main(void) {
         CGRect anchor=CGRectMake(330,anchorY,44,44), settled=CGRectMake(18,180,w,h);
         CGRect current=CGRectMake(18+initial*4,180-initial*6,w-initial*8,h-initial*10);
         double initialLens=initial*.22;
-        eq(dropdownRootReverseFrame(anchor,settled,current,1,0),current);
-        eq(dropdownRootReverseFrame(anchor,settled,current,1,1),anchor);
+        eq(dropdownRootReverseFrame(anchor,settled,current,1,0,0,CGRectMake(0,0,402,874)),current);
+        eq(dropdownRootReverseFrame(anchor,settled,current,1,1,0,CGRectMake(0,0,402,874)),anchor);
         assert(fabs(dropdownRootReverseLens(initialLens,1,0)-initialLens)<1e-8);
         assert(dropdownRootReverseLens(initialLens,1,1)==1);
         for(int i=0;i<=1000;i++) {
             double t=i/1000.;
-            CGRect f=dropdownRootReverseFrame(anchor,settled,current,1,t);
+            CGRect f=dropdownRootReverseFrame(anchor,settled,current,1,t,0,CGRectMake(0,0,402,874));
             double l=dropdownRootReverseLens(initialLens,1,t);
             double r=morphLensRadius(f.size,l);
             assert(isfinite(f.origin.x)&&isfinite(f.origin.y)&&isfinite(f.size.width)&&isfinite(f.size.height));
@@ -93,6 +96,48 @@ int main(void) {
             poses++;
         }
     }
+    // Actual NPV geometry: a 44pt source in the middle/lower portion of
+    // a 520pt panel, plus a traditional toolbar source.
+    CGRect viewport=CGRectMake(0,62,402,778);
+    CGRect top=CGRectMake(337,64,44,44), topPanel=CGRectMake(131,62,250,520);
+    CGRect mid=CGRectMake(337,587,44,44), midPanel=CGRectMake(131,308,250,520);
+    int adaptivePoses=0;
+    for(int i=0;i<=1000;i++) {
+        double t=i/1000.,release=morphRelease(t);
+        eq(dropdownFlightFrame(top,topPanel,t,release,1,viewport),morphFlightFrame(top,topPanel,t,release));
+        CGRect shortTop=CGRectMake(131,62,250,42);
+        eq(dropdownFlightFrame(top,shortTop,t,release,1,viewport),morphFlightFrame(top,shortTop,t,release));
+        eq(dropdownFlightFrame(mid,midPanel,t,release,0,viewport),morphFlightFrame(mid,midPanel,t,release));
+        CGRect f=dropdownFlightFrame(mid,midPanel,t,release,1,viewport);
+        assert(CGRectGetMidY(f)>=CGRectGetMidY(midPanel)-11 && CGRectGetMidY(f)<=CGRectGetMidY(mid)+1e-8);
+        assert(CGRectGetMinY(f)>=CGRectGetMinY(viewport)-1e-8 && CGRectGetMaxY(f)<=CGRectGetMaxY(viewport)+1e-8);
+        eq(dropdownRootReverseFrame(mid,midPanel,midPanel,1,1-t,1,viewport),f);
+        adaptivePoses++;
+    }
+    eq(dropdownFlightFrame(mid,midPanel,0,0,1,viewport),mid);
+    eq(dropdownFlightFrame(mid,midPanel,1,1,1,viewport),midPanel);
+    // Centres coincide: the lens expands in place; a very short menu
+    // cannot get taller than its target, and edge-clamped panels stay visible.
+    for(int h=44;h<=520;h+=17)
+    for(int offset=0;offset<=300;offset+=25) {
+        CGRect panel=CGRectMake(130,840-h,250,h);
+        CGRect anchor=CGRectMake(336,CGRectGetMidY(panel)-22+offset,44,44);
+        if(CGRectGetMaxY(anchor)>840) continue;
+        for(int i=0;i<=100;i++) {
+            double t=i/100.;
+            CGRect f=dropdownFlightFrame(anchor,panel,t,morphRelease(t),1,viewport);
+            assert(isfinite(f.origin.y)&&f.size.width>0&&f.size.height>0);
+            assert(CGRectGetMinY(f)>=CGRectGetMinY(viewport)-1e-8 && CGRectGetMaxY(f)<=CGRectGetMaxY(viewport)+1e-8);
+            if(offset==0) assert(fabs(CGRectGetMidY(f)-CGRectGetMidY(panel))<1e-8);
+            assert(f.size.height<=fmax(anchor.size.height,panel.size.height)+1e-8);
+            adaptivePoses++;
+        }
+        CGRect current=dropdownFlightFrame(anchor,panel,.37,morphRelease(.37),1,viewport);
+        current.origin.y+=3;  // interrupted pose moved with the source
+        eq(dropdownRootReverseFrame(anchor,panel,current,.37,0,1,viewport),current);
+        eq(dropdownRootReverseFrame(anchor,panel,current,.37,1,1,viewport),anchor);
+    }
+    printf("adaptive Legacy root: %d poses, unchanged top and System, reverse endpoints\n",adaptivePoses);
     int stackPoses=0;
     CGRect target=CGRectMake(330,40,44,44);
     for(int h=100;h<=680;h+=20) for(int depth=1;depth<=7;depth++) {
