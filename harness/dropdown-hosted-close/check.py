@@ -26,7 +26,9 @@ def function(name):
 
 names = ('morphMix', 'morphClamp', 'morphSmooth', 'morphGeometry',
          'morphRelease', 'morphLensRadius', 'dropdownLandingEase',
-         'dropdownLandingLift', 'morphFlightFrame', 'dropdownLegacyFlightFrame', 'dropdownFlightFrame', 'dropdownRootReverseFrame',
+         'dropdownLandingLift', 'morphFlightFrame', 'dropdownLegacyAdaptation', 'dropdownLegacySpring',
+         'dropdownFlightRelease', 'dropdownFlightClamp', 'dropdownElasticCoordinate', 'dropdownLegacyFlightFrame',
+         'dropdownFlightFrame', 'dropdownLegacyCloseProgress', 'dropdownRootReverseFrame',
          'dropdownRootReverseLens', 'dropdownUsesHostedClose',
          'dropdownHostedCloseOpacity', 'dropdownHostedCloseBlur',
          'dropdownAnchorFaceOpacity', 'morphRect', 'dropdownSubmenuReturnProgress',
@@ -83,12 +85,12 @@ int main(void) {
         double initialLens=initial*.22;
         eq(dropdownRootReverseFrame(anchor,settled,current,1,0,0,CGRectMake(0,0,402,874)),current);
         eq(dropdownRootReverseFrame(anchor,settled,current,1,1,0,CGRectMake(0,0,402,874)),anchor);
-        assert(fabs(dropdownRootReverseLens(initialLens,1,0)-initialLens)<1e-8);
-        assert(dropdownRootReverseLens(initialLens,1,1)==1);
+        assert(fabs(dropdownRootReverseLens(initialLens,1,0,anchor,0,CGRectMake(0,0,402,874))-initialLens)<1e-8);
+        assert(dropdownRootReverseLens(initialLens,1,1,anchor,0,CGRectMake(0,0,402,874))==1);
         for(int i=0;i<=1000;i++) {
             double t=i/1000.;
             CGRect f=dropdownRootReverseFrame(anchor,settled,current,1,t,0,CGRectMake(0,0,402,874));
-            double l=dropdownRootReverseLens(initialLens,1,t);
+            double l=dropdownRootReverseLens(initialLens,1,t,anchor,0,CGRectMake(0,0,402,874));
             double r=morphLensRadius(f.size,l);
             assert(isfinite(f.origin.x)&&isfinite(f.origin.y)&&isfinite(f.size.width)&&isfinite(f.size.height));
             assert(f.size.width>0 && f.size.height>0 && l>=0 && l<=1);
@@ -111,7 +113,11 @@ int main(void) {
         CGRect f=dropdownFlightFrame(mid,midPanel,t,release,1,viewport);
         assert(CGRectGetMidY(f)>=CGRectGetMidY(midPanel)-11 && CGRectGetMidY(f)<=CGRectGetMidY(mid)+1e-8);
         assert(CGRectGetMinY(f)>=CGRectGetMinY(viewport)-1e-8 && CGRectGetMaxY(f)<=CGRectGetMaxY(viewport)+1e-8);
-        eq(dropdownRootReverseFrame(mid,midPanel,midPanel,1,1-t,1,viewport),f);
+        assert(fabs(dropdownFlightRelease(top,t,1,viewport)-release)<1e-9);
+        assert(fabs(dropdownFlightRelease(mid,t,0,viewport)-release)<1e-9);
+        CGRect close=dropdownRootReverseFrame(mid,midPanel,midPanel,1,t,1,viewport);
+        assert(close.size.width<=midPanel.size.width+1e-8 && close.size.width>=mid.size.width-1e-8);
+        assert(close.size.height<=midPanel.size.height+1e-8 && close.size.height>=mid.size.height-1e-8);
         adaptivePoses++;
     }
     eq(dropdownFlightFrame(mid,midPanel,0,0,1,viewport),mid);
@@ -128,8 +134,12 @@ int main(void) {
             CGRect f=dropdownFlightFrame(anchor,panel,t,morphRelease(t),1,viewport);
             assert(isfinite(f.origin.y)&&f.size.width>0&&f.size.height>0);
             assert(CGRectGetMinY(f)>=CGRectGetMinY(viewport)-1e-8 && CGRectGetMaxY(f)<=CGRectGetMaxY(viewport)+1e-8);
-            if(offset==0) assert(fabs(CGRectGetMidY(f)-CGRectGetMidY(panel))<1e-8);
-            assert(f.size.height<=fmax(anchor.size.height,panel.size.height)+1e-8);
+            if(offset==0) {
+                // The centre stays stationary unless the small elastic
+                // size rebound is clamped by the safe viewport boundary.
+                assert(fabs(CGRectGetMidY(f)-CGRectGetMidY(panel))<=panel.size.height*.019+1e-8);
+            }
+            assert(f.size.height<=fmax(anchor.size.height,panel.size.height)*1.038+1e-8);
             adaptivePoses++;
         }
         CGRect current=dropdownFlightFrame(anchor,panel,.37,morphRelease(.37),1,viewport);
@@ -137,7 +147,26 @@ int main(void) {
         eq(dropdownRootReverseFrame(anchor,panel,current,.37,0,1,viewport),current);
         eq(dropdownRootReverseFrame(anchor,panel,current,.37,1,1,viewport),anchor);
     }
-    printf("adaptive Legacy root: %d poses, unchanged top and System, reverse endpoints\n",adaptivePoses);
+    // Independent measurements of a native public UIButton/UIMenu on
+    // iOS 26.3, source (342,568,44,44) and a six-row 250x272 panel:
+    // around 62ms, 198x236; 98ms, 240x270; 185ms, 258x282;
+    // settled 250x272. A busy simulator / compressed recording is not
+    // a timing oracle: check an envelope of the visible motion, not
+    // pixel-exact parity or Apple's private spring constants.
+    CGRect nativeSource=CGRectMake(342,568,44,44), nativePanel=CGRectMake(136,340,250,272);
+    double seconds[]={.062,.098,.185}, widths[]={198,240,258}, heights[]={236,270,282};
+    for(int i=0;i<3;i++) {
+        double t=seconds[i]/.43;
+        CGRect f=dropdownFlightFrame(nativeSource,nativePanel,t,dropdownFlightRelease(nativeSource,t,1,viewport),1,viewport);
+        assert(fabs(f.size.width-widths[i])<42 && fabs(f.size.height-heights[i])<49);
+    }
+    CGRect close=dropdownRootReverseFrame(nativeSource,nativePanel,nativePanel,1,.10/.27,1,viewport);
+    assert(close.size.width>95 && close.size.width<175);
+    eq(dropdownRootReverseFrame(nativeSource,nativePanel,nativePanel,1,0,1,viewport),nativePanel);
+    eq(dropdownRootReverseFrame(nativeSource,nativePanel,nativePanel,1,1,1,viewport),nativeSource);
+    assert(dropdownRootReverseLens(0,1,0,nativeSource,1,viewport)==0);
+    assert(dropdownRootReverseLens(0,1,1,nativeSource,1,viewport)==1);
+    printf("adaptive Legacy root: %d poses, unchanged top and System, native-video envelope and reverse endpoints\n",adaptivePoses);
     int stackPoses=0;
     CGRect target=CGRectMake(330,40,44,44);
     for(int h=100;h<=680;h+=20) for(int depth=1;depth<=7;depth++) {
