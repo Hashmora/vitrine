@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Home.h"
+#import "Shared/SettingsPreview/ScreenPreview.h"
 #import "Shared/Flags/Flags.h"
 
 // Grayed out while the gradient is off, and set all the same: it can be made ready before it is turned on.
@@ -24,10 +25,50 @@ UIViewController *SGLibrarySettingsPage(void) {
     ]) footer:@"To move a pinned item in Your Library, hold it until it lifts, then drag right away. The order stays on this device."];
 }
 
+@interface SGHomePreviewWash : UIView
+@end
+@implementation SGHomePreviewWash
+- (void)layoutSubviews { [super layoutSubviews]; CALayer *first = self.layer.sublayers.firstObject; if ([first isKindOfClass:CAGradientLayer.class]) first.frame = self.bounds; }
+@end
+static UIView *nativePreview(NSInteger context, NSArray<SGModRow *> *rows) {
+    if (context == 0) {
+        SGHomePreviewWash *wash = [SGHomePreviewWash new]; SGPreviewHeight(wash, 150);
+        wash.accessibilityIdentifier = SGKeyHomeGradient; wash.clipsToBounds = YES; wash.layer.cornerRadius = 12;
+        wash.backgroundColor = SGColorRGB(0x151518);
+        if (SGPreviewShown(rows, SGKeyHomeGradient, NO)) {
+            CAGradientLayer *gradient = [CAGradientLayer layer];
+            UIColor *tint = SGColorRGB(SGHomeTint(SGHomeChoiceValue(SGHomeChoiceTint)));
+            CGFloat factor[] = {0.65, 1, 1.65};
+            CGFloat r,g,b,a; [tint getRed:&r green:&g blue:&b alpha:&a]; CGFloat f = factor[SGHomeChoiceValue(SGHomeChoiceStrength)];
+            tint = [UIColor colorWithRed:MIN(1,r*f) green:MIN(1,g*f) blue:MIN(1,b*f) alpha:1];
+            gradient.colors = @[(id)tint.CGColor,(id)wash.backgroundColor.CGColor]; gradient.endPoint = CGPointMake(0.5, (CGFloat[]){0.35,0.6,0.82,1}[SGHomeChoiceValue(SGHomeChoiceHeight)]);
+            [wash.layer addSublayer:gradient];
+        }
+        UIStackView *tiles = SGPreviewStack(@[SGPreviewArt(48,0,@"music.note"),SGPreviewArt(48,1,@"sun.max"),SGPreviewArt(48,2,@"moon")], UILayoutConstraintAxisHorizontal, 5);
+        tiles.distribution = UIStackViewDistributionEqualSpacing;
+        UIStackView *body = SGPreviewStack(@[SGPreviewLabel(SGL(@"Home"),20,UIFontWeightBold,UIColor.whiteColor), SGPreviewTile(SGL(@"Filter pills"),@"line.3.horizontal.decrease.circle",nil), tiles], UILayoutConstraintAxisVertical, 10);
+        body.translatesAutoresizingMaskIntoConstraints = NO; [wash addSubview:body];
+        [NSLayoutConstraint activateConstraints:@[[body.topAnchor constraintEqualToAnchor:wash.topAnchor constant:10], [body.leadingAnchor constraintEqualToAnchor:wash.leadingAnchor constant:10], [body.trailingAnchor constraintEqualToAnchor:wash.trailingAnchor constant:-10]]];
+        return wash;
+    }
+    NSMutableArray *items = [NSMutableArray array];
+    NSArray *keys = @[SGHideHomePills, SGHideHomeShortcuts, SGHideHomePromo, SGHideHomePreviews];
+    NSArray *icons = @[@"line.3.horizontal.decrease.circle",@"square.grid.2x2",@"rectangle.fill",@"play.rectangle"];
+    for (SGModRow *row in rows) {
+        NSUInteger i = [keys indexOfObject:row.key ?: @""];
+        if (i != NSNotFound && SGPreviewShown(rows,row.key,YES)) [items addObject:SGPreviewTile(SGL(row.title),icons[i],row.key)];
+    }
+    if (!items.count) [items addObject:SGPreviewLabel(SGL(@"None"),14,UIFontWeightRegular,SGPreviewSecondary())];
+    return SGPreviewStack(items, UILayoutConstraintAxisVertical, 8);
+}
+
 UIViewController *SGHomeSettingsPage(void) {
-    SGModRow *color = SGHomeGradientColorRow();
+    __block __weak UIViewController *weakPage;
+    __block __weak SGModRow *weakColor;
+    SGModRow *color = SGHomeGradientColorRow(^{ SGScreenPreviewRefresh(weakPage, 0, weakColor); });
+    weakColor = color;
     color.dimsWithout = SGKeyHomeGradient;
-    return [[SGModPage alloc] initWithTitle:@"Home" intro:nil sections:SGKnownFlags(@[
+    NSArray *sections = SGKnownFlags(@[
         SGSection(nil, @[
             SGFormerly(SGNeedsRestart(SGOptionRow(@"Gradient", nil, SGKeyHomeGradient)), @"Show"),
             color,
@@ -44,5 +85,7 @@ UIViewController *SGHomeSettingsPage(void) {
         SGNotedSection(@"Spotify's own", @[
             SGFlagRow(@"Pull to refresh", @"ios-home-evopage-impl.pull_to_refresh_enabled"),
         ], @"On forces this feature on. Off lets Spotify decide."),
-    ]) footer:nil];
+    ]);
+    UIViewController *page = SGScreenPreviewPage(@"Home", nil, sections, nil, @[@"Gradient", @"On Home"], @[@0,@1,@(-1)], ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) { return nativePreview(context, rows); });
+    weakPage = page; return page;
 }

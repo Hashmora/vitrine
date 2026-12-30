@@ -156,6 +156,14 @@ UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
 - (void)showContext:(NSInteger)context focus:(SGModRow *)row {
     if (context < 0 || context >= (NSInteger)self.contextNames.count) return;
     [self.screenPreview showContext:context row:row rows:[self previewRows]];
+    if (row) {
+        [self.screenPreview layoutIfNeeded];
+        UIView *part = self.screenPreview.focusedPart;
+        for (UIView *v = part.superview; v && v != self.screenPreview; v = v.superview) if ([v isKindOfClass:UIScrollView.class]) {
+            UIScrollView *scroll = (UIScrollView *)v;
+            [scroll scrollRectToVisible:[scroll convertRect:part.bounds fromView:part] animated:NO]; break;
+        }
+    }
     if (row && !UIAccessibilityIsReduceMotionEnabled()) {
         __weak typeof(self) weak = self;
         [self ringInPreview:^UIView *{ return weak.screenPreview.focusedPart; }];
@@ -201,4 +209,8 @@ UIViewController *SGScreenPreviewPage(NSString *title, NSString *intro, NSArray<
     NSString *footer, NSArray<NSString *> *contexts, NSArray<NSNumber *> *sectionContexts, SGScreenPreviewDrawing drawing) {
     SGContextSettingsPage *page = [[SGContextSettingsPage alloc] initWithTitle:title intro:intro sections:sections footer:footer];
     page.contextNames = contexts; page.sectionContexts = sectionContexts; page.drawing = drawing; return page;
+}
+
+void SGScreenPreviewRefresh(UIViewController *page, NSInteger context, SGModRow *row) {
+    if ([page isKindOfClass:SGContextSettingsPage.class]) [(SGContextSettingsPage *)page showContext:context focus:row];
 }

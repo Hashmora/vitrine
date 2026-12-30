@@ -34,7 +34,7 @@ NSInteger SGHomeChoiceValue(SGHomeChoice choice);
 uint32_t SGHomeTint(NSInteger index);         // what the gradient fades at Medium, dark enough for white text
 NSInteger SGHomeTintSwatch(NSInteger index);  // the same hue as bright as a circle needs, or the custom color as picked
 @class SGModRow;
-SGModRow *SGHomeGradientColorRow(void);
+SGModRow *SGHomeGradientColorRow(void (^changed)(void));
 
 UIViewController *SGHomeSettingsPage(void);
 UIViewController *SGLibrarySettingsPage(void);   // Spotify's own flags for Your Library

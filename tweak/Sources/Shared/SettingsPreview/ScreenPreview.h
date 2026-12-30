@@ -7,6 +7,9 @@ typedef UIView *(^SGScreenPreviewDrawing)(NSInteger context, NSArray<SGModRow *>
 UIViewController *SGScreenPreviewPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections,
     NSString *footer, NSArray<NSString *> *contexts, NSArray<NSNumber *> *sectionContexts, SGScreenPreviewDrawing drawing);
 
+// Refresh when a custom settings cell stores a choice outside SGModRow callbacks.
+void SGScreenPreviewRefresh(UIViewController *page, NSInteger context, SGModRow *row);
+
 // Convenience for independent original preview scenes. These do not read
 // account state, start playback, fetch content or change a preference.
 BOOL SGPreviewShown(NSArray<SGModRow *> *rows, NSString *key, BOOL fallback);
