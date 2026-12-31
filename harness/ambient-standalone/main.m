@@ -4,6 +4,7 @@
 #import "Settings/SGModPage.h"
 #import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/Ambient/AmbientSettings.h"
+#import "Shared/Ambient/AmbientScenes.h"
 #import "Shared/Ambient/AmbientRenderer.h"
 #import "Shared/Ambient/AmbientStandalone.h"
 #include <math.h>
@@ -44,7 +45,7 @@ static void rendererChecks(void){
 @end
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    for(NSString *key in @[SGKeyDSP,SGKeyDSPAmbient,SGKeyDSPAmbientSound,SGKeyDSPAmbientLevel]) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    for(NSString *key in @[SGKeyAmbientScene,SGKeyAmbientCustomMix,SGKeyDSP,SGKeyDSPAmbient,SGKeyDSPAmbientSound,SGKeyDSPAmbientLevel]) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
     self.window=[[UIWindow alloc]initWithFrame:UIScreen.mainScreen.bounds];self.window.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
     self.page=(SGModPage*)SGAmbientSettingsPage();self.window.rootViewController=[[UINavigationController alloc]initWithRootViewController:self.page];[self.window makeKeyAndVisible];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{if([NSProcessInfo.processInfo.arguments containsObject:@"demo"])[self demo];else [self tests];});return YES;

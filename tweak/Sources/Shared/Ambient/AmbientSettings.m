@@ -1,5 +1,6 @@
 #import "AmbientSettings.h"
 #import "AmbientStandalone.h"
+#import "AmbientScenes.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
@@ -7,11 +8,13 @@
 
 NSString *SGAmbientSummary(void) {
     if (!SGAmbientStandaloneRunning() && (!SGDSPSwitch(SGKeyDSP) || !SGDSPSwitch(SGKeyDSPAmbient))) return @"Off";
+    if(SGAmbientStandaloneRunning()&&SGAmbientSceneNow()!=SGAmbientSingle)return SGAmbientSceneNames()[SGAmbientSceneNow()];
     NSArray *names = SGDSPAmbientSoundNames();
     return names[(NSUInteger)MAX(0, MIN((NSInteger)names.count-1, (NSInteger)SGDSPNumber(SGKeyDSPAmbientSound)))];
 }
 
 @interface SGAmbientGrid : UIView
+@property(nonatomic,copy) void (^picked)(void);
 - (void)reload;
 @end
 @implementation SGAmbientGrid {
@@ -50,12 +53,13 @@ NSString *SGAmbientSummary(void) {
 }
 - (void)pick:(UIButton *)button {
     // Choice changes only the existing stored sound. Never starts playback or selects another DSP effect.
-    SGDSPSetNumber(SGKeyDSPAmbientSound, button.tag); SGAmbientStandaloneRefresh(); [self reload];
+    SGAmbientSetScene(SGAmbientSingle); SGDSPSetNumber(SGKeyDSPAmbientSound, button.tag); SGAmbientStandaloneRefresh(); [self reload];
+    if(self.picked)self.picked();
 }
 - (void)reload {
-    NSInteger chosen=(NSInteger)SGDSPNumber(SGKeyDSPAmbientSound);
+    uint8_t weights[6];SGAmbientSceneWeights(weights);
     for (UIButton *button in _buttons) {
-        BOOL selected=button.tag==chosen; UIButtonConfiguration *c=button.configuration;
+        BOOL selected=weights[button.tag]>0; UIButtonConfiguration *c=button.configuration;
         c.background.strokeWidth=selected?2:0; c.background.strokeColor=SGAccentMark();
         c.baseBackgroundColor=selected?[SGAccentMark() colorWithAlphaComponent:.15]:SGColorRGB(0x28282C);
         button.configuration=c; button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);
@@ -69,14 +73,28 @@ NSString *SGAmbientSummary(void) {
 @implementation SGAmbientPage
 - (void)viewDidLoad {
     [super viewDidLoad]; self.grid=[SGAmbientGrid new]; [self leadWithPreview:self.grid below:nil];
+    __weak typeof(self) weak=self;self.grid.picked=^{[weak refreshVisibility];[weak.tableView reloadData];};
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(standaloneChanged) name:SGAmbientStandaloneDidChange object:nil];
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.grid reload]; }
-- (void)standaloneChanged { [self.tableView reloadData]; [self refreshVisibility]; }
+- (void)standaloneChanged { [self.grid reload]; [self.tableView reloadData]; [self refreshVisibility]; }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
 @end
 
+// The scene cards contain original symbols on a colored field, not external artwork.
+static UIImage *scenePicture(NSInteger i,CGSize size) {
+    NSArray *symbols=@[@"waveform",@"cloud.rain.fill",@"water.waves",@"moon.stars.fill",@"slider.horizontal.3"];
+    NSArray *colors=@[@0x536375,@0x456F9D,@0x397969,@0x75617B,@0x826D54];
+    i=MAX(0,MIN(4,i));
+    return [[[UIGraphicsImageRenderer alloc]initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+        [SGColorRGB([colors[i] integerValue]) setFill];[ctx fillRect:CGRectMake(0,0,size.width,size.height)];
+        UIImage *icon=[[UIImage systemImageNamed:symbols[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:MIN(size.width,size.height)*.45 weight:UIImageSymbolWeightMedium]] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        [icon drawAtPoint:CGPointMake((size.width-icon.size.width)/2,(size.height-icon.size.height)/2)];
+    }];
+}
+
 UIViewController *SGAmbientSettingsPage(void) {
+    __block __weak SGAmbientPage *weakPage=nil;
     SGModRow *on=SGAppliesAtOnce(SGOptionRow(@"Ambient sound", @"Rain, waves or noise under the music", SGKeyDSPAmbient));
     on.changed=^(BOOL value){ SGDSPSetSwitch(SGKeyDSPAmbient,value); SGAmbientStandaloneRefresh(); };
     SGModRow *level=SGSliderRow(@"Level",nil,0,100,1,^double { return SGDSPNumber(SGKeyDSPAmbientLevel); },
@@ -101,9 +119,23 @@ UIViewController *SGAmbientSettingsPage(void) {
     SGModRow *timer=SGMenuRow(@"Sleep Timer",names,^NSString *{
         NSUInteger index=[durations indexOfObject:@(SGAmbientStandaloneTimerMinutes())];return names[index==NSNotFound?0:index];
     },^(NSInteger index){if(index>=0&&index<(NSInteger)durations.count)SGAmbientStandaloneSetTimerMinutes(durations[(NSUInteger)index].integerValue);});
-    return [[SGAmbientPage alloc] initWithTitle:@"Ambient sound" intro:nil sections:@[
+    SGModRow *scene=SGPictureRow(@"Scene",SGAmbientSceneNames(),^NSInteger{return SGAmbientSceneNow();},^(NSInteger index){
+        SGAmbientSetScene((SGAmbientScene)index);SGAmbientStandaloneRefresh();[weakPage.grid reload];[weakPage refreshVisibility];
+    },^UIImage *(NSInteger index,CGSize size){return scenePicture(index,size);});
+    scene.appliesAtOnce=YES;
+    NSMutableArray *layers=[NSMutableArray array];
+    NSArray *soundNames=SGDSPAmbientSoundNames();
+    for(NSInteger i=0;i<6;i++){
+        SGModRow *layer=SGSliderRow(soundNames[i],nil,0,100,1,^double {uint8_t w[6];SGAmbientCustomWeights(w);return w[i];},
+            ^(double value){SGAmbientSetCustomLayer(i,(NSInteger)lround(value));SGAmbientStandaloneRefresh();[weakPage.grid reload];},
+            ^NSString *(double value){return [NSString stringWithFormat:@"%.0f%%",value];});
+        layer.appliesAtOnce=YES;layer.visible=^BOOL{return SGAmbientSceneNow()==SGAmbientCustom;};[layers addObject:layer];
+    }
+    SGAmbientPage *made=[[SGAmbientPage alloc] initWithTitle:@"Ambient sound" intro:nil sections:@[
         SGSection(@"Sound",@[on,level]),
         SGNotedSection(nil,@[standalone,timer],@"Play ambient sound without playing music. Stops when you leave the app or lose audio output."),
+        SGNotedSection(@"Scene",@[scene],@"Scenes and layers apply only to standalone sound. Choosing an individual sound returns to Single sound."),
+        SGSection(@"Layers",layers),
         SGNotedSection(nil,@[master],@"Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.")
-    ] footer:nil];
+    ] footer:nil];weakPage=made;return made;
 }

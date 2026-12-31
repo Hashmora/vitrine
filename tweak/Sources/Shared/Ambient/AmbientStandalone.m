@@ -1,5 +1,6 @@
 #import "AmbientStandalone.h"
 #import "AmbientRenderer.h"
+#import "AmbientScenes.h"
 #import "Core/SGCore.h"
 #import "Shared/AudioEffects/AudioEffects.h"
 #import <AVFAudio/AVFAudio.h>
@@ -72,7 +73,7 @@ static const double kRate=48000;
 - (void)stopFaded {
     if(!self.engine || !self.running)return;
     self.running=NO;[self.timer invalidate];self.timer=nil;
-    SGAmbientRenderSelect(self.source->state,(int)SGDSPNumber(SGKeyDSPAmbientSound),0);
+    uint8_t weights[6];SGAmbientSceneWeights(weights);SGAmbientRenderSetMix(self.source->state,weights,0);
     NSUInteger ticket=++self.generation;
     [NSNotificationCenter.defaultCenter postNotificationName:SGAmbientStandaloneDidChange object:nil];
     __weak typeof(self) weak=self;
@@ -84,7 +85,7 @@ static const double kRate=48000;
     if(!self.running || !self.source)return;
     // The existing music-mix setting remains authoritative; never create a second ambient layer.
     if(SGDSPSwitch(SGKeyDSP) && SGDSPSwitch(SGKeyDSPAmbient)){[self stopNow];return;}
-    SGAmbientRenderSelect(self.source->state,(int)SGDSPNumber(SGKeyDSPAmbientSound),SGDSPNumber(SGKeyDSPAmbientLevel));
+    uint8_t weights[6];SGAmbientSceneWeights(weights);SGAmbientRenderSetMix(self.source->state,weights,SGDSPNumber(SGKeyDSPAmbientLevel));
 }
 @end
 
@@ -108,6 +109,7 @@ BOOL SGAmbientStandaloneStart(NSError **error){
     SGAmbientSource *source=[SGAmbientSource new];
     source->state=SGAmbientRenderCreate(kRate,(int)SGDSPNumber(SGKeyDSPAmbientSound),SGDSPNumber(SGKeyDSPAmbientLevel));
     if(!source->state){if(error)*error=errorWith(@"Could not start ambient sound.");return NO;}
+    uint8_t weights[6];SGAmbientSceneWeights(weights);SGAmbientRenderSetMix(source->state,weights,SGDSPNumber(SGKeyDSPAmbientLevel));
     AVAudioFormat *format=[[AVAudioFormat alloc]initStandardFormatWithSampleRate:kRate channels:2];
     AVAudioEngine *engine=[AVAudioEngine new];
     AVAudioSourceNode *node=[[AVAudioSourceNode alloc]initWithFormat:format renderBlock:^OSStatus(BOOL *silence,const AudioTimeStamp *timestamp,AVAudioFrameCount frames,AudioBufferList *output){
