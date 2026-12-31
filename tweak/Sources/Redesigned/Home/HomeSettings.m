@@ -6,6 +6,7 @@
 #import "Settings/SGMotion.h"
 #import "Home.h"
 #import "Shared/SettingsPreview/ScreenPreview.h"
+#import "Shared/PreviewArtwork/SGPreviewArtwork.h"
 
 static NSString *const kFirstShelf = @"First shelf";
 
@@ -22,10 +23,11 @@ static UIView *homePreview(NSInteger context, NSArray<SGModRow *> *rows) {
             }
             NSMutableArray *cards = [NSMutableArray array];
             for (NSUInteger i=0;i<3;i++) {
-                UIView *art = SGPreviewArt(45, i, @"music.note");
-                UILabel *footer = SGPreviewLabel(@[@"Dawn",@"Sol",@"Nova"][i], 11, UIFontWeightMedium, UIColor.whiteColor);
-                if (SGEnabled(SGRKeyHomeTopPicksColour)) { footer.backgroundColor = SGColorRGB((NSInteger[]){0x60416E,0x346071,0x8B5645}[i]); footer.layer.cornerRadius=4; footer.clipsToBounds=YES; }
-                UIStackView *card = SGPreviewStack(@[art,footer], UILayoutConstraintAxisVertical, 3); [cards addObject:card];
+                NSArray *urls=@[SGPreviewStarboyArtwork,SGPreviewAfterHoursArtwork,SGPreviewDawnArtwork];
+                UIView *art=SGPreviewRealArt(66,urls[i]);
+                UILabel *footer=SGPreviewLabel(@[@"Starboy",@"After Hours",@"Dawn FM"][i],11,UIFontWeightMedium,UIColor.whiteColor);
+                if (SGEnabled(SGRKeyHomeTopPicksColour)) { footer.backgroundColor = SGColorRGB((NSInteger[]){0x532334,0x652638,0x244961}[i]); footer.layer.cornerRadius=4; footer.clipsToBounds=YES; }
+                UIStackView *card = SGPreviewStack(@[art,footer], UILayoutConstraintAxisVertical, 3); SGPreviewWidth(card,66); [cards addObject:card];
             }
             UIStackView *row = SGPreviewStack(cards,UILayoutConstraintAxisHorizontal,10); row.distribution=UIStackViewDistributionEqualSpacing; row.accessibilityIdentifier=SGRKeyHomeTopPicks; [items addObject:row];
         }
@@ -51,8 +53,8 @@ static UIView *homePreview(NSInteger context, NSArray<SGModRow *> *rows) {
             [items addObject:SGPreviewTile(SGL(row.title),@"square.stack",row.key)];
         }
         if (!items.count) [items addObject:SGPreviewLabel(SGL(@"None seen yet"),14,UIFontWeightMedium,SGPreviewSecondary())];
-        if (items.count > 6) {
-            UIScrollView *scroll = [UIScrollView new]; SGPreviewHeight(scroll, 165);
+        if (items.count > 5) {
+            UIScrollView *scroll = [UIScrollView new]; SGPreviewHeight(scroll, 145);
             UIStackView *list = SGPreviewStack(items, UILayoutConstraintAxisVertical, 5);
             list.translatesAutoresizingMaskIntoConstraints = NO; [scroll addSubview:list];
             [NSLayoutConstraint activateConstraints:@[
@@ -113,5 +115,5 @@ UIViewController *SGRHomeSettingsPage(void) {
         SGNotedSection(@"Shelves", rows, @"The shelves Home has shown in the last 30 days. A shelf is known by its heading, so one "
                                          @"Spotify names differently in another language is listed again."),
     ];
-    return SGScreenPreviewPage(@"Home", SGRestartNote, sections, nil, @[@"Top picks", @"On Home", @"Shelves"], @[@0,@1,@2], ^UIView *(NSInteger context, NSArray<SGModRow *> *all) { return homePreview(context, all); });
+    return SGScreenPreviewCompactPage(@"Home", SGRestartNote, sections, nil, @[@"Top picks", @"On Home", @"Shelves"], @[@0,@1,@2],214, ^UIView *(NSInteger context, NSArray<SGModRow *> *all) { return homePreview(context, all); });
 }

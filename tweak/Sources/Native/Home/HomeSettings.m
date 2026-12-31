@@ -2,6 +2,7 @@
 #import "Settings/SGModPage.h"
 #import "Home.h"
 #import "Shared/SettingsPreview/ScreenPreview.h"
+#import "Shared/PreviewArtwork/SGPreviewArtwork.h"
 #import "Shared/Flags/Flags.h"
 
 // Grayed out while the gradient is off, and set all the same: it can be made ready before it is turned on.
@@ -44,7 +45,7 @@ static UIView *nativePreview(NSInteger context, NSArray<SGModRow *> *rows) {
             gradient.colors = @[(id)tint.CGColor,(id)wash.backgroundColor.CGColor]; gradient.endPoint = CGPointMake(0.5, (CGFloat[]){0.35,0.6,0.82,1}[SGHomeChoiceValue(SGHomeChoiceHeight)]);
             [wash.layer addSublayer:gradient];
         }
-        UIStackView *tiles = SGPreviewStack(@[SGPreviewArt(48,0,@"music.note"),SGPreviewArt(48,1,@"sun.max"),SGPreviewArt(48,2,@"moon")], UILayoutConstraintAxisHorizontal, 5);
+        UIStackView *tiles = SGPreviewStack(@[SGPreviewRealArt(48,SGPreviewStarboyArtwork),SGPreviewRealArt(48,SGPreviewAfterHoursArtwork),SGPreviewRealArt(48,SGPreviewDawnArtwork)], UILayoutConstraintAxisHorizontal, 5);
         tiles.distribution = UIStackViewDistributionEqualSpacing;
         UIStackView *body = SGPreviewStack(@[SGPreviewLabel(SGL(@"Home"),20,UIFontWeightBold,UIColor.whiteColor), SGPreviewTile(SGL(@"Filter pills"),@"line.3.horizontal.decrease.circle",nil), tiles], UILayoutConstraintAxisVertical, 10);
         body.translatesAutoresizingMaskIntoConstraints = NO; [wash addSubview:body];
@@ -86,6 +87,6 @@ UIViewController *SGHomeSettingsPage(void) {
             SGFlagRow(@"Pull to refresh", @"ios-home-evopage-impl.pull_to_refresh_enabled"),
         ], @"On forces this feature on. Off lets Spotify decide."),
     ]);
-    UIViewController *page = SGScreenPreviewPage(@"Home", nil, sections, nil, @[@"Gradient", @"On Home"], @[@0,@1,@(-1)], ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) { return nativePreview(context, rows); });
+    UIViewController *page = SGScreenPreviewCompactPage(@"Home", nil, sections, nil, @[@"Gradient", @"On Home"], @[@0,@1,@(-1)],214, ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) { return nativePreview(context, rows); });
     weakPage = page; return page;
 }

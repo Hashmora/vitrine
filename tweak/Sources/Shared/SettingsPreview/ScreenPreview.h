@@ -6,6 +6,10 @@
 typedef UIView *(^SGScreenPreviewDrawing)(NSInteger context, NSArray<SGModRow *> *rows);
 UIViewController *SGScreenPreviewPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections,
     NSString *footer, NSArray<NSString *> *contexts, NSArray<NSNumber *> *sectionContexts, SGScreenPreviewDrawing drawing);
+UIViewController *SGScreenPreviewCompactPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections,
+    NSString *footer, NSArray<NSString *> *contexts, NSArray<NSNumber *> *sectionContexts, CGFloat height, SGScreenPreviewDrawing drawing);
+UIView *SGPreviewRealArt(CGFloat side, NSString *url);
+
 
 // Refresh when a custom settings cell stores a choice outside SGModRow callbacks.
 void SGScreenPreviewRefresh(UIViewController *page, NSInteger context, SGModRow *row);

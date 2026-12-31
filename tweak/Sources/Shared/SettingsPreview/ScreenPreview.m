@@ -1,4 +1,5 @@
 #import "ScreenPreview.h"
+#import "Shared/PreviewArtwork/SGPreviewArtwork.h"
 #import "Core/SGCore.h"
 #import "Settings/SGPageStyle.h"
 
@@ -61,6 +62,12 @@ UIView *SGPreviewArt(CGFloat side, NSInteger variant, NSString *symbol) {
     UIView *view = [[SGPreviewArtwork alloc] initWithColor:colors[(NSUInteger)variant % 5] symbol:symbol];
     SGPreviewWidth(view, side); SGPreviewHeight(view, side); return view;
 }
+UIView *SGPreviewRealArt(CGFloat side, NSString *url) {
+    UIImageView *v=[UIImageView new]; v.contentMode=UIViewContentModeScaleAspectFill; v.clipsToBounds=YES; v.layer.cornerRadius=4;
+    v.backgroundColor=SGColorRGB(0x15182D); v.image=SGPreviewCachedArtwork(url);
+    __weak UIImageView *weak=v; SGPreviewLoadArtwork(url,^(UIImage *image){ weak.image=image; });
+    SGPreviewHeight(v,side); SGPreviewWidth(v,side); return v;
+}
 UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
     UIStackView *line = SGPreviewStack(@[SGPreviewIcon(symbol ?: @"square.stack", SGPreviewSecondary(), 16),
         SGPreviewLabel(title, 13, UIFontWeightSemibold, UIColor.whiteColor)], UILayoutConstraintAxisHorizontal, 8);
@@ -70,7 +77,7 @@ UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
 }
 
 @interface SGScreenPreview : UIView
-- (instancetype)initWithTitle:(NSString *)title contexts:(NSArray<NSString *> *)contexts drawing:(SGScreenPreviewDrawing)drawing;
+- (instancetype)initWithTitle:(NSString *)title contexts:(NSArray<NSString *> *)contexts drawing:(SGScreenPreviewDrawing)drawing compactHeight:(CGFloat)height;
 - (void)showContext:(NSInteger)context row:(SGModRow *)row rows:(NSArray<SGModRow *> *)rows;
 @property (nonatomic, copy) void (^selected)(NSInteger context);
 @property (nonatomic, readonly) NSInteger context;
@@ -83,32 +90,41 @@ UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
     UILabel *_status;
     SGScreenPreviewDrawing _drawing;
     NSString *_focusIdentifier;
+    CGFloat _compactHeight;
 }
-- (instancetype)initWithTitle:(NSString *)title contexts:(NSArray<NSString *> *)contexts drawing:(SGScreenPreviewDrawing)drawing {
+- (instancetype)initWithTitle:(NSString *)title contexts:(NSArray<NSString *> *)contexts drawing:(SGScreenPreviewDrawing)drawing compactHeight:(CGFloat)height {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
-    _title = title; _drawing = [drawing copy]; self.accessibilityIdentifier = @"contextual-screen-preview";
+    _compactHeight=height; _title = title; _drawing = [drawing copy]; self.accessibilityIdentifier = @"contextual-screen-preview";
     NSMutableArray *names = [NSMutableArray array];
     for (NSString *context in contexts) [names addObject:SGL(context)];
     _selector = [[UISegmentedControl alloc] initWithItems:names];
     _selector.selectedSegmentIndex = 0; _selector.accessibilityLabel = SGL(title); _selector.accessibilityIdentifier = @"contextual-screen-selector";
     [_selector addTarget:self action:@selector(selectedContext) forControlEvents:UIControlEventValueChanged];
-    [self addSubview:_selector];
+    _selector.hidden=height>0; [self addSubview:_selector];
     _card = [UIView new]; _card.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _card.backgroundColor = SGColorRGB(0x252529); _card.layer.cornerRadius = 22;
     _card.layer.cornerCurve = kCACornerCurveContinuous; _card.clipsToBounds = YES;
     _card.isAccessibilityElement = YES; _card.accessibilityTraits = UIAccessibilityTraitImage;
     _card.accessibilityLabel = SGL(title); _card.accessibilityIdentifier = @"contextual-screen-card";
-    [self addSubview:_card]; return self;
+    [self addSubview:_card];
+    if (height>0) {
+        _card.isAccessibilityElement=NO; self.isAccessibilityElement=YES; self.accessibilityTraits=UIAccessibilityTraitButton;
+        self.accessibilityLabel=SGL(title); self.accessibilityHint=SGL(@"Shows the next step");
+        [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(nextContext)]];
+    }
+    return self;
 }
-- (CGSize)sizeThatFits:(CGSize)size { return CGSizeMake(size.width, 272); }
+- (CGSize)sizeThatFits:(CGSize)size { return CGSizeMake(size.width, _compactHeight>0?_compactHeight:272); }
 - (void)layoutSubviews {
     [super layoutSubviews];
     UIEdgeInsets m = self.layoutMargins; CGFloat w = MAX(1, self.bounds.size.width - m.left - m.right);
     _selector.frame = CGRectMake(m.left, 5, w, 32);
-    _card.frame = CGRectMake(m.left, 45, w, MAX(1, self.bounds.size.height - 51));
+    _card.frame = CGRectMake(m.left, _compactHeight>0?12:45, w, MAX(1, self.bounds.size.height - (_compactHeight>0?18:51)));
 }
 - (NSInteger)context { return _selector.selectedSegmentIndex; }
 - (void)selectedContext { if (self.selected) self.selected(self.context); }
+- (void)nextContext { if (_selector.numberOfSegments) { _selector.selectedSegmentIndex=(self.context+1)%_selector.numberOfSegments; [self selectedContext]; } }
+- (BOOL)accessibilityActivate { if (_compactHeight<=0) return [super accessibilityActivate]; [self nextContext]; return YES; }
 - (void)showContext:(NSInteger)context row:(SGModRow *)row rows:(NSArray<SGModRow *> *)rows {
     _selector.selectedSegmentIndex = context; [_content removeFromSuperview]; [_status removeFromSuperview];
     _focusIdentifier = row.key ?: row.menuKey ?: row.title;
@@ -121,7 +137,7 @@ UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
     else if (row.value) { NSString *value = row.value(); if (value.length) status = [NSString stringWithFormat:@"%@  ·  %@", status, value]; }
     _status = SGPreviewLabel(status, 12, UIFontWeightMedium, SGPreviewSecondary());
     _status.accessibilityIdentifier = @"contextual-screen-status"; _status.translatesAutoresizingMaskIntoConstraints = NO;
-    [_card addSubview:_status];
+    _status.hidden=_compactHeight>0; [_card addSubview:_status];
     [NSLayoutConstraint activateConstraints:@[
         [_status.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:12],
         [_status.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-12],
@@ -130,14 +146,14 @@ UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
         [_content.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:12],
         [_content.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-12],
         [_content.topAnchor constraintEqualToAnchor:_card.topAnchor constant:12],
-        [_content.bottomAnchor constraintLessThanOrEqualToAnchor:_status.topAnchor constant:-5]
+        [_content.bottomAnchor constraintLessThanOrEqualToAnchor:(_compactHeight>0?_card.bottomAnchor:_status.topAnchor) constant:-5]
     ]];
     [_content setContentHuggingPriority:UILayoutPriorityDefaultHigh forAxis:UILayoutConstraintAxisVertical];
-    _card.accessibilityValue = status;
+    _card.accessibilityValue = status; if (_compactHeight>0) self.accessibilityValue=status;
 }
 - (UIView *)focusedPart {
     if (!_focusIdentifier.length) return nil;
-    return SGFirstView(_content, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqualToString:self->_focusIdentifier]; }) ?: _status;
+    return SGFirstView(_content, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqualToString:self->_focusIdentifier]; }) ?: (_compactHeight>0?_card:_status);
 }
 @end
 
@@ -146,6 +162,7 @@ UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
 @property (nonatomic, copy) NSArray<NSNumber *> *sectionContexts;
 @property (nonatomic, copy) SGScreenPreviewDrawing drawing;
 @property (nonatomic, strong) SGScreenPreview *screenPreview;
+@property (nonatomic) CGFloat compactHeight;
 @end
 @implementation SGContextSettingsPage
 - (NSArray<SGModRow *> *)previewRows {
@@ -171,7 +188,7 @@ UIView *SGPreviewTile(NSString *title, NSString *symbol, NSString *identifier) {
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.screenPreview = [[SGScreenPreview alloc] initWithTitle:self.title contexts:self.contextNames drawing:self.drawing];
+    self.screenPreview = [[SGScreenPreview alloc] initWithTitle:self.title contexts:self.contextNames drawing:self.drawing compactHeight:self.compactHeight];
     [self leadWithPreview:self.screenPreview below:@[]];
     __weak typeof(self) weak = self;
     self.screenPreview.selected = ^(NSInteger context) { [weak showContext:context focus:nil]; };
@@ -213,4 +230,9 @@ UIViewController *SGScreenPreviewPage(NSString *title, NSString *intro, NSArray<
 
 void SGScreenPreviewRefresh(UIViewController *page, NSInteger context, SGModRow *row) {
     if ([page isKindOfClass:SGContextSettingsPage.class]) [(SGContextSettingsPage *)page showContext:context focus:row];
+}
+
+UIViewController *SGScreenPreviewCompactPage(NSString *title,NSString *intro,NSArray<SGModSection *> *sections,NSString *footer,NSArray<NSString *> *contexts,NSArray<NSNumber *> *sectionContexts,CGFloat height,SGScreenPreviewDrawing drawing) {
+    SGContextSettingsPage *page=(SGContextSettingsPage *)SGScreenPreviewPage(title,intro,sections,footer,contexts,sectionContexts,drawing);
+    page.compactHeight=height; return page;
 }
