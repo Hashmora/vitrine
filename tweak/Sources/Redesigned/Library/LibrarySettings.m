@@ -8,7 +8,7 @@
 static UIView *librarySample(NSInteger context) {
     NSMutableArray *items = [NSMutableArray array];
     UILabel *title = SGPreviewLabel(SGL(@"Library"),20,UIFontWeightBold,UIColor.whiteColor);
-    if (SGHidden(SGRKeyLibraryPlayingColour)) { title.backgroundColor=SGColorRGB(0x5C456B); title.layer.cornerRadius=8; title.clipsToBounds=YES; }
+    if (SGHidden(SGRKeyLibraryPlayingColour)) { title.backgroundColor=SGColorRGB(0x192644); title.layer.cornerRadius=8; title.clipsToBounds=YES; }
     title.accessibilityIdentifier=SGRKeyLibraryPlayingColour; [items addObject:title];
     if (context==3) {
         UIImageView *cover=[[UIImageView alloc] initWithImage:SGRLikedSongsPicture(SGInt(SGRKeyLikedColors,0),64)];
@@ -21,27 +21,21 @@ static UIView *librarySample(NSInteger context) {
         [items addObjectsFromArray:@[chips,add]];
         return SGPreviewStack(items,UILayoutConstraintAxisVertical,7);
     }
-    UIStackView *filters=SGPreviewStack(@[SGPreviewTile(SGL(@"Playlists"),@"music.note.list",nil),SGPreviewTile(SGL(@"Artists"),@"person.fill",nil),SGPreviewTile(SGL(@"Albums"),@"square.stack",nil)],UILayoutConstraintAxisHorizontal,5);
-    filters.distribution=UIStackViewDistributionFillEqually; [items addObject:filters];
+    [items addObject:SGPreviewLibraryFilters(YES)];
     if (context==2 || SGHidden(SGRKeyLibraryPinnedRow)) {
         BOOL row=SGHidden(SGRKeyLibraryPinnedRow);
         NSMutableArray *pins=[NSMutableArray array];
         for(NSUInteger i=0;i<3;i++) {
-            if(row) [pins addObject:SGPreviewArt(43,i,@"pin.fill")];
-            else [pins addObject:SGPreviewTile(@[@"Dawn",@"Sol",@"Nova"][i],@"pin.fill",nil)];
+            if(row) [pins addObject:SGPreviewLibraryCover(i,43)];
+            else [pins addObject:SGPreviewLibraryRow(i,YES,YES)];
         }
         UIStackView *strip=SGPreviewStack(pins,row?UILayoutConstraintAxisHorizontal:UILayoutConstraintAxisVertical,5);
         if(row) strip.distribution=UIStackViewDistributionEqualSpacing; strip.accessibilityIdentifier=SGRKeyLibraryPinnedRow;
         [items addObject:strip];
     }
     if(context!=2) {
-        if(context==1) {
-            UIStackView *grid=SGPreviewStack(@[SGPreviewArt(SGHidden(SGRKeyLibraryPinnedRow)?43:65,0,@"music.note"),SGPreviewArt(SGHidden(SGRKeyLibraryPinnedRow)?43:65,1,@"person.fill"),SGPreviewArt(SGHidden(SGRKeyLibraryPinnedRow)?43:65,2,@"square.stack")],UILayoutConstraintAxisHorizontal,7);
-            grid.distribution=UIStackViewDistributionEqualSpacing; [items addObject:grid];
-        } else {
-            for(NSUInteger i=0;i<(SGHidden(SGRKeyLibraryPinnedRow)?1:2);i++) [items addObject:SGPreviewStack(@[SGPreviewArt(29,i,@"music.note"),SGPreviewLabel(@[@"Dawn",@"Sol"][i],14,UIFontWeightSemibold,UIColor.whiteColor),SGPreviewIcon(@"ellipsis",SGPreviewSecondary(),16)],UILayoutConstraintAxisHorizontal,8)];
-        }
-        [items addObject:SGPreviewLabel(SGL(@"Layout preview only"),11,UIFontWeightRegular,SGPreviewSecondary())];
+        if (context==1) [items addObject:SGPreviewLibraryGrid(SGHidden(SGRKeyLibraryPinnedRow))];
+        else for (NSUInteger i=0;i<(SGHidden(SGRKeyLibraryPinnedRow)?1:3);i++) [items addObject:SGPreviewLibraryRow(i,NO,NO)];
     }
     return SGPreviewStack(items,UILayoutConstraintAxisVertical,5);
 }
@@ -70,5 +64,5 @@ UIViewController *SGRLibrarySettingsPage(void) {
         SGSection(@"Pinned items", @[pinned]),
         SGSection(@"Playlists", @[liked, chips, add]),
     ];
-    return SGScreenPreviewPage(@"Library", SGRestartNote, sections, @"To move a pinned item in Your Library, hold it until it lifts, then drag right away. The order stays on this device.", @[@"List",@"Grid",@"Pinned items",@"Playlists"], @[@0,@2,@3], ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) { return librarySample(context); });
+    return SGScreenPreviewCompactPage(@"Library", SGRestartNote, sections, @"To move a pinned item in Your Library, hold it until it lifts, then drag right away. The order stays on this device.", @[@"List",@"Grid",@"Pinned items",@"Playlists"], @[@0,@2,@3],236, ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) { return librarySample(context); });
 }

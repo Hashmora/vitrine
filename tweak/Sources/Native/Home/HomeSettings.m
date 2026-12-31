@@ -25,16 +25,11 @@ UIViewController *SGLibrarySettingsPage(void) {
     ]);
     // Native Library settings are remote flags; a local demonstration must neither force nor
     // imply that a server-gated capability is enabled. The layout selector is preview-only.
-    return SGScreenPreviewPage(@"Library", nil, sections, @"To move a pinned item in Your Library, hold it until it lifts, then drag right away. The order stays on this device.", @[@"List",@"Compact",@"Grid"], @[@(-1)], ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) {
+    return SGScreenPreviewCompactPage(@"Library", nil, sections, @"To move a pinned item in Your Library, hold it until it lifts, then drag right away. The order stays on this device.", @[@"List",@"Compact",@"Grid"], @[@(-1)],236, ^UIView *(NSInteger context, NSArray<SGModRow *> *rows) {
         NSMutableArray *items=[NSMutableArray arrayWithObject:SGPreviewLabel(SGL(@"Library"),20,UIFontWeightBold,UIColor.whiteColor)];
-        UIStackView *chips=SGPreviewStack(@[SGPreviewTile(SGL(@"Playlists"),@"music.note.list",nil),SGPreviewTile(SGL(@"Artists"),@"person.fill",nil)],UILayoutConstraintAxisHorizontal,6);
-        chips.distribution=UIStackViewDistributionFillEqually; [items addObject:chips];
-        if(context==2) {
-            UIStackView *grid=SGPreviewStack(@[SGPreviewArt(62,0,@"music.note"),SGPreviewArt(62,1,@"person.fill"),SGPreviewArt(62,2,@"square.stack")],UILayoutConstraintAxisHorizontal,8);
-            grid.distribution=UIStackViewDistributionEqualSpacing;[items addObject:grid];
-        } else {
-            for(NSUInteger i=0;i<3;i++) [items addObject:SGPreviewStack(@[SGPreviewArt(context?22:31,i,@"music.note"),SGPreviewLabel(@[@"Dawn",@"Sol",@"Nova"][i],14,UIFontWeightMedium,UIColor.whiteColor)],UILayoutConstraintAxisHorizontal,8)];
-        }
+        [items addObject:SGPreviewLibraryFilters(NO)];
+        if (context==2) [items addObject:SGPreviewLibraryGrid(NO)];
+        else for (NSUInteger i=0;i<3;i++) [items addObject:SGPreviewLibraryRow(i,context==1,NO)];
         [items addObject:SGPreviewLabel(SGL(@"Layout preview only"),11,UIFontWeightRegular,SGPreviewSecondary())];
         return SGPreviewStack(items,UILayoutConstraintAxisVertical,5);
     });
