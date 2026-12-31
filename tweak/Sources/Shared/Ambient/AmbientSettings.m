@@ -11,6 +11,55 @@ NSString *SGAmbientSummary(void) {
     return names[(NSUInteger)MAX(0, MIN((NSInteger)names.count-1, (NSInteger)SGDSPNumber(SGKeyDSPAmbientSound)))];
 }
 
+// The actual sound choice is still one UIButton, but the artwork is a small
+// round neutral plate with a separate caption (rather than a tinted rectangle).
+@interface SGAmbientSoundButton : UIButton
+- (instancetype)initWithName:(NSString *)name symbol:(NSString *)symbol;
+- (void)showSelection:(BOOL)selected;
+@end
+@implementation SGAmbientSoundButton {
+    UIView *_disc;
+    UIImageView *_icon;
+    UILabel *_caption;
+}
+- (instancetype)initWithName:(NSString *)name symbol:(NSString *)symbol {
+    if (!(self=[super initWithFrame:CGRectZero])) return nil;
+    _disc=[UIView new]; _disc.userInteractionEnabled=NO;
+    _disc.layer.cornerCurve=kCACornerCurveContinuous;
+    _icon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:27 weight:UIImageSymbolWeightMedium]]];
+    _icon.contentMode=UIViewContentModeScaleAspectFit; _icon.tintColor=UIColor.whiteColor; _icon.userInteractionEnabled=NO;
+    [_disc addSubview:_icon]; [self addSubview:_disc];
+    _caption=[UILabel new]; _caption.text=name; _caption.textAlignment=NSTextAlignmentCenter;
+    _caption.font=[UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:11 weight:UIFontWeightMedium]];
+    _caption.adjustsFontForContentSizeCategory=YES; _caption.adjustsFontSizeToFitWidth=YES;
+    _caption.minimumScaleFactor=.75; _caption.numberOfLines=2; _caption.userInteractionEnabled=NO;
+    [self addSubview:_caption];
+    self.isAccessibilityElement=YES; self.accessibilityLabel=name;
+    _disc.isAccessibilityElement=_icon.isAccessibilityElement=_caption.isAccessibilityElement=NO;
+    [self showSelection:NO]; return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
+    CGFloat diameter=MIN(70,MAX(1,w*.68));
+    _disc.frame=CGRectMake((w-diameter)/2,4,diameter,diameter);
+    _disc.layer.cornerRadius=diameter/2;
+    CGFloat side=MIN(30,diameter*.5);
+    _icon.frame=CGRectMake((diameter-side)/2,(diameter-side)/2,side,side);
+    _caption.frame=CGRectMake(2,CGRectGetMaxY(_disc.frame)+7,MAX(1,w-4),MAX(1,h-CGRectGetMaxY(_disc.frame)-8));
+}
+- (void)showSelection:(BOOL)selected {
+    _disc.backgroundColor=selected?[SGAccentMark() colorWithAlphaComponent:.15]:SGColorRGB(0x303034);
+    _disc.layer.borderWidth=selected?1.5:0;
+    _disc.layer.borderColor=SGAccentMark().CGColor;
+    _caption.textColor=[UIColor colorWithWhite:1 alpha:selected?.95:.64];
+    self.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);
+}
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted]; _disc.alpha=highlighted?.70:1;
+}
+@end
+
 @interface SGAmbientGrid : UIView
 - (void)reload;
 @end
@@ -20,33 +69,37 @@ NSString *SGAmbientSummary(void) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     NSArray *names = SGDSPAmbientSoundNames();
-    NSArray *icons = @[@"cloud.rain.fill", @"water.waves", @"wind", @"waveform", @"waveform.path", @"waveform.path.ecg"];
-    NSArray *colors = @[@0x4C8DC8, @0x4EAAA0, @0x839CB1, @0xDEDFE7, @0xD18BBD, @0xB28E72];
+    NSArray *icons = @[@"cloud.rain", @"water.waves", @"wind", @"waveform", @"waveform.path", @"waveform.path.ecg"];
     NSMutableArray *buttons = [NSMutableArray array];
     for (NSInteger i=0; i<(NSInteger)names.count; i++) {
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        UIButtonConfiguration *c = UIButtonConfiguration.filledButtonConfiguration;
-        c.title = SGL(names[i]); c.image = [UIImage systemImageNamed:icons[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightMedium]];
-        c.imagePlacement = NSDirectionalRectEdgeTop; c.imagePadding = 7; c.cornerStyle = UIButtonConfigurationCornerStyleFixed;
-        c.background.cornerRadius = 14; c.baseBackgroundColor = SGColorRGB(0x28282C); c.baseForegroundColor = SGColorRGB([colors[i] integerValue]);
-        c.contentInsets = NSDirectionalEdgeInsetsMake(6,5,6,5);
-        b.configuration = c; b.tag = i; b.accessibilityIdentifier = [NSString stringWithFormat:@"ambient-sound-%ld",(long)i];
-        b.titleLabel.adjustsFontSizeToFitWidth = YES; b.titleLabel.minimumScaleFactor = 0.7;
+        SGAmbientSoundButton *b=[[SGAmbientSoundButton alloc] initWithName:SGL(names[i]) symbol:icons[i]];
+        b.tag=i; b.accessibilityIdentifier=[NSString stringWithFormat:@"ambient-sound-%ld",(long)i];
         [b addTarget:self action:@selector(pick:) forControlEvents:UIControlEventTouchUpInside];
         [self addSubview:b]; [buttons addObject:b];
     }
     _buttons = buttons; [self reload]; return self;
 }
 - (NSInteger)columnsFor:(CGFloat)width { return width < 285 || UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? 2 : 3; }
+- (CGFloat)heightForButtonWidth:(CGFloat)width {
+    CGFloat diameter=MIN(70,MAX(1,width*.68));
+    CGFloat caption=MAX(28,[UIFontMetrics.defaultMetrics scaledValueForValue:28]);
+    return 4+diameter+7+caption;
+}
 - (CGSize)sizeThatFits:(CGSize)size {
-    UIEdgeInsets m=self.layoutMargins; NSInteger cols=[self columnsFor:size.width-m.left-m.right];
-    NSInteger rows=((NSInteger)_buttons.count+cols-1)/cols;
-    return CGSizeMake(size.width, 8 + rows*76 + (rows-1)*8 + 8);
+    UIEdgeInsets m=self.layoutMargins; CGFloat w=MAX(1,size.width-m.left-m.right);
+    NSInteger cols=[self columnsFor:w], rows=((NSInteger)_buttons.count+cols-1)/cols;
+    CGFloat bw=MAX(1,(w-(cols-1)*8)/cols), bh=[self heightForButtonWidth:bw];
+    return CGSizeMake(size.width,8+rows*bh+(rows-1)*5+8);
 }
 - (void)layoutSubviews {
     [super layoutSubviews]; UIEdgeInsets m=self.layoutMargins; CGFloat w=MAX(1,self.bounds.size.width-m.left-m.right);
-    NSInteger cols=[self columnsFor:w]; CGFloat bw=MAX(1,(w-(cols-1)*8)/cols);
-    for (UIButton *b in _buttons) b.frame=CGRectMake(m.left+(b.tag%cols)*(bw+8),8+(b.tag/cols)*84,bw,76);
+    NSInteger cols=[self columnsFor:w]; CGFloat bw=MAX(1,(w-(cols-1)*8)/cols), bh=[self heightForButtonWidth:bw];
+    BOOL rtl=self.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+    for (UIButton *b in _buttons) {
+        NSInteger col=b.tag%cols;
+        if (rtl) col=cols-1-col;
+        b.frame=CGRectMake(m.left+col*(bw+8),8+(b.tag/cols)*(bh+5),bw,bh);
+    }
 }
 - (void)pick:(UIButton *)button {
     // Choice changes only the existing stored sound. Never starts playback or selects another DSP effect.
@@ -54,12 +107,7 @@ NSString *SGAmbientSummary(void) {
 }
 - (void)reload {
     NSInteger chosen=(NSInteger)SGDSPNumber(SGKeyDSPAmbientSound);
-    for (UIButton *button in _buttons) {
-        BOOL selected=button.tag==chosen; UIButtonConfiguration *c=button.configuration;
-        c.background.strokeWidth=selected?2:0; c.background.strokeColor=SGAccentMark();
-        c.baseBackgroundColor=selected?[SGAccentMark() colorWithAlphaComponent:.15]:SGColorRGB(0x28282C);
-        button.configuration=c; button.accessibilityTraits=UIAccessibilityTraitButton|(selected?UIAccessibilityTraitSelected:0);
-    }
+    for (SGAmbientSoundButton *button in _buttons) [button showSelection:button.tag==chosen];
 }
 @end
 
@@ -91,7 +139,7 @@ UIViewController *SGAmbientSettingsPage(void) {
         [alert addAction:[UIAlertAction actionWithTitle:SGL(@"OK") style:UIAlertActionStyleCancel handler:nil]]; SGPresentDark(alert);
         [SGTopController() presentViewController:alert animated:YES completion:nil];
     });
-    SGWithSymbol(standalone,@"play.circle");
+    SGWithSymbol(standalone,@"power");
     NSArray<NSNumber *> *durations=@[@0,@15,@30,@60,@120];
     NSDateComponentsFormatter *formatter=[NSDateComponentsFormatter new];formatter.unitsStyle=NSDateComponentsFormatterUnitsStyleShort;
     formatter.allowedUnits=NSCalendarUnitHour|NSCalendarUnitMinute;
@@ -101,6 +149,7 @@ UIViewController *SGAmbientSettingsPage(void) {
     SGModRow *timer=SGMenuRow(@"Sleep Timer",names,^NSString *{
         NSUInteger index=[durations indexOfObject:@(SGAmbientStandaloneTimerMinutes())];return names[index==NSNotFound?0:index];
     },^(NSInteger index){if(index>=0&&index<(NSInteger)durations.count)SGAmbientStandaloneSetTimerMinutes(durations[(NSUInteger)index].integerValue);});
+    SGWithSymbol(timer,@"moon");
     return [[SGAmbientPage alloc] initWithTitle:@"Ambient sound" intro:nil sections:@[
         SGSection(@"Sound",@[on,level]),
         SGNotedSection(nil,@[standalone,timer],@"Play ambient sound without playing music. Stops when you leave the app or lose audio output."),
