@@ -24,6 +24,7 @@ const char *const SGLanguage_pl[] = {
     " (current)", " (bieżące)",
     "%@ tracks · open in Spotify", "Utwory: %@ · otwórz w Spotify",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · Urządzenie %@ · Pamięć podręczna %@\n\nUtwory zapisane w tej kopii mogą przestać działać offline. Rejestracja i wolne miejsce zostaną sprawdzone po wykonaniu polecenia.",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "Dźwięk otoczenia zależy od przełącznika efektów audio i muzyki. Wybór dźwięku nie rozpoczyna odtwarzania.",
     "Ambient sound", "Dźwięk otoczenia",
     "Spotify's label for a song or episode with a video", "Etykieta Spotify przy utworze lub odcinku z wideo",
     "Video available", "Dostępne wideo",

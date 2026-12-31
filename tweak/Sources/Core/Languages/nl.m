@@ -24,6 +24,7 @@ const char *const SGLanguage_nl[] = {
     " (current)", " (huidig)",
     "%@ tracks · open in Spotify", "%@ nummers · openen in Spotify",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · Apparaat %@ · Cache %@\n\nGecachete nummers op dit apparaat kunnen offline onbeschikbaar worden. De registratie en vrije plek worden daarna gecontroleerd.",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "Omgevingsgeluid volgt de schakelaar voor audio-effecten en de muziek. Een geluid kiezen start niets.",
     "Ambient sound", "Omgevingsgeluid",
     "Spotify's label for a song or episode with a video", "Het label van Spotify bij een nummer of aflevering met video",
     "Video available", "Video beschikbaar",

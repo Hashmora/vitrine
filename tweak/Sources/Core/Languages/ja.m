@@ -24,6 +24,7 @@ const char *const SGLanguage_ja[] = {
     " (current)", " (現在)",
     "%@ tracks · open in Spotify", "%@曲 · Spotifyで開く",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · デバイス %@ · キャッシュ %@\n\nこのコピーにキャッシュされた曲は、オフラインで利用できなくなる場合があります。登録と空き枠は、この操作のあとで確認されます。",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "環境音はオーディオエフェクトと音楽の再生に従います。音を選んでも再生は開始されません。",
     "Ambient sound", "環境音",
     "Spotify's label for a song or episode with a video", "ビデオがある曲やエピソードに付くSpotifyのラベル",
     "Video available", "ビデオありの表示",

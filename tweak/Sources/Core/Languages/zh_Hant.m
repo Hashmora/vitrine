@@ -24,6 +24,7 @@ const char *const SGLanguage_zh_Hant[] = {
     " (current)", "（目前）",
     "%@ tracks · open in Spotify", "%@ 首曲目 · 在 Spotify 中開啟",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · 裝置 %@ · 快取 %@\n\n此裝置上快取的曲目可能無法再離線播放。命令完成後會檢查註冊和空餘名額。",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "環境音跟隨音訊效果開關和音樂。選擇聲音不會開始播放。",
     "Ambient sound", "環境音",
     "Spotify's label for a song or episode with a video", "Spotify 為帶影片的歌曲或單集顯示的標籤",
     "Video available", "有影片可用",

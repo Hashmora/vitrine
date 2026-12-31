@@ -24,6 +24,7 @@ const char *const SGLanguage_zh_Hans[] = {
     " (current)", "（当前）",
     "%@ tracks · open in Spotify", "%@ 首曲目 · 在 Spotify 中打开",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · 设备 %@ · 缓存 %@\n\n此设备上缓存的曲目可能无法再离线播放。命令完成后会检查注册和空余名额。",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "环境音跟随音频效果开关和音乐。选择声音不会开始播放。",
     "Ambient sound", "环境音",
     "Spotify's label for a song or episode with a video", "Spotify 为带视频的歌曲或单集显示的标签",
     "Video available", "有视频可用",

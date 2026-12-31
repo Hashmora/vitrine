@@ -24,6 +24,7 @@ const char *const SGLanguage_vi[] = {
     " (current)", " (hiện tại)",
     "%@ tracks · open in Spotify", "%@ bài · mở trong Spotify",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · Thiết bị %@ · Bộ nhớ đệm %@\n\nCác bài đã lưu trên thiết bị này có thể không còn phát ngoại tuyến được. Đăng ký và chỗ trống sẽ được kiểm tra sau lệnh.",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "Âm thanh nền phụ thuộc công tắc hiệu ứng âm thanh và nhạc. Chọn âm thanh ở đây không bắt đầu phát.",
     "Ambient sound", "Âm thanh nền",
     "Spotify's label for a song or episode with a video", "Nhãn của Spotify cho bài hát hoặc tập có video",
     "Video available", "Có video",

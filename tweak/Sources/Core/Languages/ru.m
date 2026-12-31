@@ -25,6 +25,7 @@ const char *const SGLanguage_ru[] = {
     " (current)", " (текущее)",
     "%@ tracks · open in Spotify", "Треков: %@ · открыть в Spotify",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · Устройство %@ · Кэш %@\n\nСохранённые треки на этом устройстве могут стать недоступны офлайн. После команды Pixie проверит регистрацию и свободный слот.",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "Фоновый звук зависит от переключателя аудиоэффектов и музыки. Выбор звука здесь не запускает воспроизведение.",
     "Ambient sound", "Фоновый звук",
     "Spotify's label for a song or episode with a video", "Метка Spotify у трека или выпуска с видео",
     "Video available", "Доступно видео",

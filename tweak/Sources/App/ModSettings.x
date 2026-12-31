@@ -30,6 +30,7 @@
 #import "Shared/AdBlock/AdBlock.h"
 #import "Shared/Flags/Flags.h"
 #import "Shared/AudioEffects/AudioEffectsPage.h"
+#import "Shared/Ambient/AmbientSettings.h"
 #import "Shared/AutoMix/AutoMix.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/ListeningStats/ListeningStats.h"
@@ -164,13 +165,16 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *stage = pageRow(@"Stage", @"person.wave.2.fill", SGColorRGB(kSoundTile), ^UIViewController *{ return SGStageSettingsPage(YES); });
     stage.value = ^NSString *{ return onOrOff(SGStageOn()); };
     stage.visible = ^BOOL { return SGSingOSSupported(); };
+    SGModRow *ambient = pageRow(@"Ambient sound", @"waveform.path", SGColorRGB(kSoundTile), ^UIViewController *{ return SGAmbientSettingsPage(); });
+    ambient.value = ^NSString *{ return SGAmbientSummary(); };
+    ambient.searchAliases=SGDSPAmbientSoundNames();
     // AutoMix sets Spotify's own Automix and Crossfade, which its player does under either look.
     SGModRow *autoMix = pageRow(@"AutoMix", @"arrow.triangle.merge", SGColorRGB(kSoundTile), ^UIViewController *{ return SGAutoMixSettingsPage(); });
     autoMix.value = ^NSString *{ return SGAutoMixSummary(); };
     // Vibrations hook Spotify's own controls and its audio, so they answer under either look.
     SGModRow *vibrations = pageRow(@"Vibrations", @"waveform", SGColorRGB(kSoundTile), ^UIViewController *{ return SGVibrationsSettingsPage(); });
     vibrations.value = ^NSString *{ return SGVibrationsSummary(); };
-    [sections addObject:SGSection(@"Sound & vibrations", @[sing, stage, audioEffects, autoMix, vibrations])];
+    [sections addObject:SGSection(@"Sound & vibrations", @[sing, stage, audioEffects, ambient, autoMix, vibrations])];
 
     SGModRow *lockScreen = pageRow(@"Lock screen", @"lock.iphone", SGColorRGB(kOutsideTile), ^UIViewController *{ return SGLockScreenWidgetPage(); });
     // Below iOS 26 its page has no artwork to pick.

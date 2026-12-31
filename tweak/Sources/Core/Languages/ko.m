@@ -24,6 +24,7 @@ const char *const SGLanguage_ko[] = {
     " (current)", " (현재)",
     "%@ tracks · open in Spotify", "트랙 %@개 · Spotify에서 열기",
     "%@ · Device %@ · Cache %@\n\nCached tracks on this copy may become unavailable offline. The registration and free slot will be verified after the command.", "%@ · 기기 %@ · 캐시 %@\n\n이 기기에 저장된 트랙을 오프라인에서 사용할 수 없게 될 수 있습니다. 등록과 빈 슬롯은 명령 후에 확인합니다.",
+    "Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.", "주변 소리는 오디오 효과와 음악에 따릅니다. 소리를 선택해도 재생이 시작되지 않습니다.",
     "Ambient sound", "주변 소리",
     "Spotify's label for a song or episode with a video", "비디오가 있는 곡이나 에피소드에 표시되는 Spotify 라벨",
     "Video available", "비디오 사용 가능 표시",
