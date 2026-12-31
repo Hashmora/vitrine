@@ -1,11 +1,12 @@
 #import "AmbientSettings.h"
+#import "AmbientStandalone.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Shared/AudioEffects/AudioEffects.h"
 
 NSString *SGAmbientSummary(void) {
-    if (!SGDSPSwitch(SGKeyDSP) || !SGDSPSwitch(SGKeyDSPAmbient)) return @"Off";
+    if (!SGAmbientStandaloneRunning() && (!SGDSPSwitch(SGKeyDSP) || !SGDSPSwitch(SGKeyDSPAmbient))) return @"Off";
     NSArray *names = SGDSPAmbientSoundNames();
     return names[(NSUInteger)MAX(0, MIN((NSInteger)names.count-1, (NSInteger)SGDSPNumber(SGKeyDSPAmbientSound)))];
 }
@@ -49,7 +50,7 @@ NSString *SGAmbientSummary(void) {
 }
 - (void)pick:(UIButton *)button {
     // Choice changes only the existing stored sound. Never starts playback or selects another DSP effect.
-    SGDSPSetNumber(SGKeyDSPAmbientSound, button.tag); [self reload];
+    SGDSPSetNumber(SGKeyDSPAmbientSound, button.tag); SGAmbientStandaloneRefresh(); [self reload];
 }
 - (void)reload {
     NSInteger chosen=(NSInteger)SGDSPNumber(SGKeyDSPAmbientSound);
@@ -68,20 +69,41 @@ NSString *SGAmbientSummary(void) {
 @implementation SGAmbientPage
 - (void)viewDidLoad {
     [super viewDidLoad]; self.grid=[SGAmbientGrid new]; [self leadWithPreview:self.grid below:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(standaloneChanged) name:SGAmbientStandaloneDidChange object:nil];
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.grid reload]; }
+- (void)standaloneChanged { [self.tableView reloadData]; [self refreshVisibility]; }
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
 @end
 
 UIViewController *SGAmbientSettingsPage(void) {
     SGModRow *on=SGAppliesAtOnce(SGOptionRow(@"Ambient sound", @"Rain, waves or noise under the music", SGKeyDSPAmbient));
-    on.changed=^(BOOL value){ SGDSPSetSwitch(SGKeyDSPAmbient,value); };
+    on.changed=^(BOOL value){ SGDSPSetSwitch(SGKeyDSPAmbient,value); SGAmbientStandaloneRefresh(); };
     SGModRow *level=SGSliderRow(@"Level",nil,0,100,1,^double { return SGDSPNumber(SGKeyDSPAmbientLevel); },
-        ^(double value){ SGDSPSetNumber(SGKeyDSPAmbientLevel,value); },
+        ^(double value){ SGDSPSetNumber(SGKeyDSPAmbientLevel,value); SGAmbientStandaloneRefresh(); },
         ^NSString *(double value){ return [NSString stringWithFormat:@"%.0f%%",value]; });
     level.appliesAtOnce=YES;
     SGModRow *master=SGStatRow(@"Audio effects",^NSString *{ return SGDSPSwitch(SGKeyDSP)?@"On":@"Off"; });
+    SGModRow *standalone=SGStatActionRow(@"Standalone sound", nil, ^NSString *{return SGAmbientStandaloneRunning()?@"Stop":@"Start";}, ^{
+        if(SGAmbientStandaloneRunning()){SGAmbientStandaloneStop();return;}
+        NSError *error=nil;if(SGAmbientStandaloneStart(&error))return;
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:SGL(@"Ambient sound") message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"OK") style:UIAlertActionStyleCancel handler:nil]]; SGPresentDark(alert);
+        [SGTopController() presentViewController:alert animated:YES completion:nil];
+    });
+    SGWithSymbol(standalone,@"play.circle");
+    NSArray<NSNumber *> *durations=@[@0,@15,@30,@60,@120];
+    NSDateComponentsFormatter *formatter=[NSDateComponentsFormatter new];formatter.unitsStyle=NSDateComponentsFormatterUnitsStyleShort;
+    formatter.allowedUnits=NSCalendarUnitHour|NSCalendarUnitMinute;
+    NSMutableArray *names=[NSMutableArray arrayWithObject:SGL(@"Off")];
+    for(NSNumber *minutes in [durations subarrayWithRange:NSMakeRange(1,durations.count-1)])
+        [names addObject:[formatter stringFromTimeInterval:minutes.integerValue*60]?:minutes.stringValue];
+    SGModRow *timer=SGMenuRow(@"Sleep Timer",names,^NSString *{
+        NSUInteger index=[durations indexOfObject:@(SGAmbientStandaloneTimerMinutes())];return names[index==NSNotFound?0:index];
+    },^(NSInteger index){if(index>=0&&index<(NSInteger)durations.count)SGAmbientStandaloneSetTimerMinutes(durations[(NSUInteger)index].integerValue);});
     return [[SGAmbientPage alloc] initWithTitle:@"Ambient sound" intro:nil sections:@[
         SGSection(@"Sound",@[on,level]),
+        SGNotedSection(nil,@[standalone,timer],@"Play ambient sound without playing music. Stops when you leave the app or lose audio output."),
         SGNotedSection(nil,@[master],@"Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.")
     ] footer:nil];
 }

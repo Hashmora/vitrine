@@ -9,13 +9,13 @@ OUT=$(dirname "$0")/build
 rm -rf "$OUT"; mkdir -p "$OUT/AmbientSettingsPageHarness.app"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-xcrun -sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -g -O0 \
+xcrun -sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_AMBIENT_HARNESS=1 \
     -I"$SRC" -I"$FX" -isysroot "$SDK" -Wall -Werror -Wno-deprecated-declarations \
     "$(dirname "$0")/../app-stubs.m" "$(dirname "$0")/main.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" \
-    "$FX"/AudioEffectsSettings.m "$SRC"/Shared/Ambient/AmbientSettings.m \
+    "$FX"/AudioEffectsSettings.m "$SRC"/Shared/Ambient/AmbientSettings.m "$SRC"/Shared/Ambient/AmbientRenderer.m "$SRC"/Shared/Ambient/AmbientStandalone.m "$FX"/SGDSPAmbient.m \
     "$SRC"/Settings/SGPage.m "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGRestartBar.m "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGPictureCell.m "$SRC"/Settings/SGGlowSwitch.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGBackdropLuma.m "$SRC"/Core/SGLegacyGlass.m "$SRC"/Core/SGGlassTouch.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
-    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework UniformTypeIdentifiers -framework Accelerate -framework Foundation \
+    -framework AVFAudio -framework AudioToolbox -framework UIKit -framework QuartzCore -framework CoreGraphics -framework UniformTypeIdentifiers -framework Accelerate -framework Foundation \
     -o "$OUT/AmbientSettingsPageHarness.app/AmbientSettingsPageHarness"
 
 cat > "$OUT/AmbientSettingsPageHarness.app/Info.plist" <<'PLIST'
