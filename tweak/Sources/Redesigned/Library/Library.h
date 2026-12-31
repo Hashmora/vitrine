@@ -32,6 +32,7 @@ void SGRLibraryWash(UIView *page, UIView *header);
 
 // LibrarySettings.m, for Mod Settings (App/ModSettings.x).
 UIViewController *SGRLibrarySettingsPage(void);
+UIViewController *SGRLikedSongsSettingsPage(void);
 
 // LibraryPinnedRow.x. The pinned items as a row of large covers over the list. Read at launch.
 #define SGRKeyLibraryPinnedRow @"spotifyglass.redesign.library.pinnedRow"

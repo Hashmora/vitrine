@@ -1,17 +1,23 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRMiniatures.h"
 #import "Redesigned/Playlist/Playlist.h"
 #import "Library.h"
+#import "Shared/SettingsPreview/ScreenPreview.h"
 
-UIViewController *SGRLibrarySettingsPage(void) {
-    SGModRow *chips = SGOptionRow(@"Glass playlist chips", @"Liked Songs' genres and a playlist's Add, Mix and Edit on Liquid Glass", SGRKeyPlaylistGlassChips);
-    chips.visible = ^BOOL { return SGRedesignAvailable(); };
-    SGModRow *add = SGOptionRow(@"Glass add buttons", @"Add songs in a playlist and Import in Local Files on Liquid Glass", SGRKeyGlassAddButtons);
-    add.visible = ^BOOL { return SGRedesignAvailable(); };
-    SGModRow *pinned = SGOptionRow(@"Pinned items in a row", @"Large covers above the list in Your Library, scrolled sideways", SGRKeyLibraryPinnedRow);
-    pinned.visible = ^BOOL { return SGRLibraryPinnedRowAvailable(); };
-    SGModRow *liked = SGAppliesAtOnce(SGPictureRow(@"Liked Songs colors",
+static SGModRow *likedChipsRow(void) {
+    SGModRow *row = SGOptionRow(@"Glass playlist chips", @"Liked Songs' genres and a playlist's Add, Mix and Edit on Liquid Glass", SGRKeyPlaylistGlassChips);
+    row.visible = ^BOOL { return SGRedesignAvailable(); };
+    return row;
+}
+static SGModRow *likedAddRow(void) {
+    SGModRow *row = SGOptionRow(@"Glass add buttons", @"Add songs in a playlist and Import in Local Files on Liquid Glass", SGRKeyGlassAddButtons);
+    row.visible = ^BOOL { return SGRedesignAvailable(); };
+    return row;
+}
+static SGModRow *likedColorRow(void) {
+    return SGAppliesAtOnce(SGPictureRow(@"Liked Songs colors",
         @[@"Spotify", @"Sunset", @"Ocean", @"Forest", @"Berry", @"Graphite", @"Accent"],
         ^NSInteger { return SGInt(SGRKeyLikedColors, 0); },
         ^(NSInteger index) {
@@ -22,11 +28,90 @@ UIViewController *SGRLibrarySettingsPage(void) {
         },
         // The cover is square and the card is not: drawn square, the card cuts its sides.
         ^UIImage *(NSInteger index, CGSize size) { return SGRLikedSongsPicture(index, size.height); }));
+}
+
+static UIView *likedChip(NSString *label, BOOL glass, BOOL selected, NSString *identifier) {
+    UILabel *word=SGPreviewLabel(label,11,UIFontWeightSemibold,UIColor.whiteColor);
+    word.textAlignment=NSTextAlignmentCenter;
+    UIStackView *chip=SGPreviewStack(@[word],UILayoutConstraintAxisHorizontal,0);
+    chip.layoutMarginsRelativeArrangement=YES;chip.layoutMargins=UIEdgeInsetsMake(2,7,2,7);
+    chip.backgroundColor=selected?[UIColor colorWithWhite:1 alpha:.29]:[UIColor colorWithWhite:1 alpha:glass?.16:.09];
+    chip.layer.cornerRadius=glass?13:7;chip.layer.borderColor=[UIColor colorWithWhite:1 alpha:glass?.25:0].CGColor;
+    chip.layer.borderWidth=glass?1:0;chip.accessibilityIdentifier=identifier;SGPreviewHeight(chip,26);
+    return chip;
+}
+static UIView *likedSong(NSInteger index,BOOL compact) {
+    NSArray *titles=@[@"Blue Hour",@"Open Sky",@"Quiet Current"];
+    NSArray *artists=@[@"Sample Artist",@"Original Example",@"Sample Artist"];
+    UILabel *title=SGPreviewLabel(titles[index],13,UIFontWeightSemibold,UIColor.whiteColor);
+    UILabel *artist=SGPreviewLabel(artists[index],11,UIFontWeightRegular,SGPreviewSecondary());
+    UIStackView *names=SGPreviewStack(compact?@[title]:@[title,artist],UILayoutConstraintAxisVertical,1);
+    UIImageView *mark=SGPreviewIcon(@"checkmark.circle.fill",SGAccentMark(),16);
+    UILabel *time=SGPreviewLabel(@[@"3:05",@"4:12",@"2:46"][index],10,UIFontWeightRegular,SGPreviewSecondary());
+    time.textAlignment=NSTextAlignmentRight;SGPreviewWidth(time,32);
+    UIStackView *line=SGPreviewStack(@[SGPreviewArt(compact?23:31,index,@"music.note"),names,time,mark],UILayoutConstraintAxisHorizontal,6);
+    line.accessibilityIdentifier=compact?@"liked-compact-sample":@"liked-track-sample";
+    return line;
+}
+static UIView *likedSample(NSInteger context) {
+    NSInteger choice=SGInt(SGRKeyLikedColors,0);BOOL glass=SGHidden(SGRKeyPlaylistGlassChips),addGlass=SGHidden(SGRKeyGlassAddButtons);
+    UIImage *picture=SGRLikedSongsPicture(choice,96);
+    UIImageView *cover=[[UIImageView alloc]initWithImage:picture];cover.contentMode=UIViewContentModeScaleAspectFill;cover.clipsToBounds=YES;cover.layer.cornerRadius=8;
+    cover.accessibilityIdentifier=@"Liked Songs colors";SGPreviewWidth(cover,64);SGPreviewHeight(cover,64);
+    UILabel *title=SGPreviewLabel(SGL(@"Liked Songs"),18,UIFontWeightBold,UIColor.whiteColor);
+    UILabel *count=SGPreviewLabel([NSString stringWithFormat:@"%@ · 1:32:18",[NSString stringWithFormat:SGL(@"%lu tracks"),(unsigned long)24]],11,UIFontWeightRegular,SGPreviewSecondary());
+    UIStackView *name=SGPreviewStack(@[title,count],UILayoutConstraintAxisVertical,3);
+    UIView *miniHeader=SGPreviewStack(@[cover,name],UILayoutConstraintAxisHorizontal,10);
+    UIView *buttons=SGPreviewStack(@[likedChip(SGL(@"Play"),YES,YES,nil),likedChip(SGL(@"Shuffle"),YES,NO,nil),
+        likedChip(SGL(@"Add songs"),addGlass,NO,SGRKeyGlassAddButtons)],UILayoutConstraintAxisHorizontal,6);
+    UIView *filters=SGPreviewStack(@[likedChip(SGL(@"Rock"),glass,YES,SGRKeyPlaylistGlassChips),likedChip(@"Jazz",glass,NO,nil),likedChip(SGL(@"Downloaded"),glass,NO,nil)],UILayoutConstraintAxisHorizontal,5);
+    ((UIStackView*)filters).distribution=UIStackViewDistributionFillEqually;
+    UIView *find=SGPreviewStack(@[SGPreviewTile(SGL(@"Find on this page"),@"magnifyingglass",nil),
+        SGPreviewTile(SGL(@"Sort"),@"arrow.up.arrow.down",nil)],UILayoutConstraintAxisHorizontal,5);
+    ((UIStackView*)find).distribution=UIStackViewDistributionFillProportionally;
+    NSMutableArray *parts=[NSMutableArray new];
+    if(context==0){
+        [parts addObjectsFromArray:@[miniHeader,buttons,likedSong(0,NO)]];
+    }else if(context==1){
+        [parts addObject:count];[parts addObjectsFromArray:@[filters,find,buttons,likedSong(0,YES)]];
+    }else if(context==2){
+        [parts addObjectsFromArray:@[count,find,likedSong(0,NO),likedSong(1,NO),likedSong(2,NO)]];
+    }else{
+        UIStackView *normal=SGPreviewStack(@[SGPreviewLabel(SGL(@"List"),13,UIFontWeightSemibold,UIColor.whiteColor),likedSong(0,NO)],UILayoutConstraintAxisVertical,5);
+        UIStackView *compact=SGPreviewStack(@[SGPreviewLabel(SGL(@"Compact"),13,UIFontWeightSemibold,UIColor.whiteColor),likedSong(1,YES),likedSong(2,YES)],UILayoutConstraintAxisVertical,5);
+        [parts addObjectsFromArray:@[normal,compact,SGPreviewLabel(SGL(@"Layout preview only"),11,UIFontWeightRegular,SGPreviewSecondary())]];
+    }
+    UIStackView *stack=SGPreviewStack(parts,UILayoutConstraintAxisVertical,5);
+    // Follows the chosen cover in this illustrative card, without reading the user's library.
+    UIView *surface=[UIView new];surface.layer.cornerRadius=12;surface.clipsToBounds=YES;
+    UIImageView *tint=[[UIImageView alloc]initWithImage:picture];tint.alpha=.24;tint.contentMode=UIViewContentModeScaleAspectFill;
+    tint.translatesAutoresizingMaskIntoConstraints=NO;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    [surface addSubview:tint];[surface addSubview:stack];tint.accessibilityIdentifier=@"liked-cover-tint";
+    [NSLayoutConstraint activateConstraints:@[
+        [tint.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor],[tint.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor],
+        [tint.topAnchor constraintEqualToAnchor:surface.topAnchor],[tint.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor],
+        [stack.leadingAnchor constraintEqualToAnchor:surface.leadingAnchor constant:8],[stack.trailingAnchor constraintEqualToAnchor:surface.trailingAnchor constant:-8],
+        [stack.topAnchor constraintEqualToAnchor:surface.topAnchor constant:6],[stack.bottomAnchor constraintEqualToAnchor:surface.bottomAnchor constant:-6]
+    ]];
+    return surface;
+}
+UIViewController *SGRLikedSongsSettingsPage(void) {
+    return SGScreenPreviewPage(@"Liked Songs",nil,@[
+        SGSection(@"Header",@[likedColorRow()]),
+        SGNotedSection(@"Filters",@[likedChipsRow(),likedAddRow()],@"These options also apply to playlists. Other layouts, counts and track names are illustrative."),
+    ],SGRestartNote,@[@"Header",@"Filters",@"Tracks",@"Layout"],@[@0,@1],^UIView*(NSInteger context,NSArray<SGModRow*>*rows){return likedSample(context);});
+}
+
+UIViewController *SGRLibrarySettingsPage(void) {
+    SGModRow *pinned = SGOptionRow(@"Pinned items in a row", @"Large covers above the list in Your Library, scrolled sideways", SGRKeyLibraryPinnedRow);
+    pinned.visible = ^BOOL { return SGRLibraryPinnedRowAvailable(); };
+    SGModRow *chips=likedChipsRow(),*add=likedAddRow(),*liked=likedColorRow();
     return [[SGModPage alloc] initWithTitle:@"Library" intro:SGRestartNote sections:@[
         SGSection(nil, @[
             SGRWithLooks(SGOptionRow(@"Playing song's color", @"Your Library takes the color of the song in the player", SGRKeyLibraryPlayingColour),
                          SGRMiniatureLibrary, SGRMiniatureLibraryColor),
             pinned,
+            SGPageRow(@"Liked Songs", ^UIViewController *{return SGRLikedSongsSettingsPage();}),
             liked,
             chips,
             add,
