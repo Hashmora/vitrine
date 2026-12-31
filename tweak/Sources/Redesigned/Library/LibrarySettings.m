@@ -53,6 +53,23 @@ static UIView *likedSong(NSInteger index,BOOL compact) {
     line.accessibilityIdentifier=compact?@"liked-compact-sample":@"liked-track-sample";
     return line;
 }
+@interface SGLikedPreviewWash : UIView
+@end
+@implementation SGLikedPreviewWash
++ (Class)layerClass{return CAGradientLayer.class;}
+@end
+static UIColor *likedCorner(UIImage *picture,BOOL end){
+    CGImageRef image=picture.CGImage;if(!image)return SGColorRGB(0x47474C);
+    size_t width=CGImageGetWidth(image),height=CGImageGetHeight(image);
+    if(!width||!height)return SGColorRGB(0x47474C);
+    CGImageRef pixel=CGImageCreateWithImageInRect(image,CGRectMake(end?width-1:0,end?height-1:0,1,1));
+    if(!pixel)return SGColorRGB(0x47474C);
+    uint8_t rgba[4]={0};CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx=CGBitmapContextCreate(rgba,1,1,8,4,space,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    if(ctx){CGContextDrawImage(ctx,CGRectMake(0,0,1,1),pixel);CGContextRelease(ctx);}
+    CGColorSpaceRelease(space);CGImageRelease(pixel);
+    return [UIColor colorWithRed:rgba[0]/255.0 green:rgba[1]/255.0 blue:rgba[2]/255.0 alpha:1];
+}
 static UIView *likedSample(NSInteger context) {
     NSInteger choice=SGInt(SGRKeyLikedColors,0);BOOL glass=SGHidden(SGRKeyPlaylistGlassChips),addGlass=SGHidden(SGRKeyGlassAddButtons);
     UIImage *picture=SGRLikedSongsPicture(choice,96);
@@ -84,7 +101,8 @@ static UIView *likedSample(NSInteger context) {
     UIStackView *stack=SGPreviewStack(parts,UILayoutConstraintAxisVertical,5);
     // Follows the chosen cover in this illustrative card, without reading the user's library.
     UIView *surface=[UIView new];surface.layer.cornerRadius=12;surface.clipsToBounds=YES;
-    UIImageView *tint=[[UIImageView alloc]initWithImage:picture];tint.alpha=.24;tint.contentMode=UIViewContentModeScaleAspectFill;
+    SGLikedPreviewWash *tint=[SGLikedPreviewWash new];tint.alpha=.29;
+    CAGradientLayer *wash=(CAGradientLayer*)tint.layer;wash.colors=@[(id)likedCorner(picture,NO).CGColor,(id)likedCorner(picture,YES).CGColor];wash.startPoint=CGPointZero;wash.endPoint=CGPointMake(1,1);
     tint.translatesAutoresizingMaskIntoConstraints=NO;stack.translatesAutoresizingMaskIntoConstraints=NO;
     [surface addSubview:tint];[surface addSubview:stack];tint.accessibilityIdentifier=@"liked-cover-tint";
     [NSLayoutConstraint activateConstraints:@[
