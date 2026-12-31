@@ -2,6 +2,11 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
+#import "Shared/PreviewArtwork/SGPreviewArtwork.h"
+
+// The real album metadata is a proper name, not a localisable UI string.
+static NSString *const SGRLightSampleTitle = @"Starboy";
+static NSString *const SGRLightSampleArtist = @"The Weeknd";
 
 @interface SGRLightPreview : UIView
 @property(nonatomic) SGRLightZone selection;
@@ -12,7 +17,7 @@
     UIView *_phone,*_cover;
     CAGradientLayer *_coverFill;
     UILabel *_title,*_subtitle;
-    UIImageView *_mark,*_play,*_back,*_forward;
+    UIImageView *_mark,*_coverImage,*_play,*_back,*_forward;
     SGRLightDecoration *_lights;
     NSArray<UIButton *> *_buttons,*_targets;
 }
@@ -27,9 +32,31 @@ static UIImageView *icon(NSString *symbol,CGFloat size){
     _cover=[UIView new];_cover.layer.cornerRadius=9;_cover.clipsToBounds=YES;[_phone addSubview:_cover];
     _coverFill=[CAGradientLayer layer];_coverFill.colors=@[(id)SGColorRGB(0x2F4D83).CGColor,(id)SGColorRGB(0x8B6BBD).CGColor];_coverFill.startPoint=CGPointZero;_coverFill.endPoint=CGPointMake(1,1);[_cover.layer addSublayer:_coverFill];
     _mark=icon(@"music.note",27);[_cover addSubview:_mark];
-    _title=[UILabel new];_title.text=SGL(@"Player preview");_title.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];_title.textColor=UIColor.whiteColor;_title.textAlignment=NSTextAlignmentCenter;_title.adjustsFontSizeToFitWidth=YES;[_phone addSubview:_title];
-    _subtitle=[UILabel new];_subtitle.text=SGL(@"Artwork");_subtitle.font=[UIFont systemFontOfSize:10];_subtitle.textColor=[UIColor colorWithWhite:1 alpha:.7];_subtitle.textAlignment=NSTextAlignmentCenter;_subtitle.adjustsFontSizeToFitWidth=YES;[_phone addSubview:_subtitle];
-    _play=icon(@"pause.circle.fill",25);_back=icon(@"backward.fill",15);_forward=icon(@"forward.fill",15);
+    _coverImage=[[UIImageView alloc]initWithImage:SGPreviewCachedArtwork(SGPreviewStarboyArtwork)];
+    _coverImage.contentMode=UIViewContentModeScaleAspectFill;
+    _coverImage.clipsToBounds=YES;[_cover addSubview:_coverImage];
+    __weak typeof(self) weakPreview=self;
+    SGPreviewLoadArtwork(SGPreviewStarboyArtwork,^(UIImage *art){
+        SGRLightPreview *preview=weakPreview;
+        if(!preview||!art)return;
+        preview->_coverImage.image=art;preview->_mark.hidden=YES;
+        // Sample an average colour from the same real, illustrative album cover.
+        uint8_t sample[4]={0};
+        CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+        CGContextRef context=CGBitmapContextCreate(sample,1,1,8,4,space,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+        if(context&&art.CGImage){
+            CGContextSetInterpolationQuality(context,kCGInterpolationHigh);
+            CGContextDrawImage(context,CGRectMake(0,0,1,1),art.CGImage);
+            CGFloat largest=MAX(sample[0],MAX(sample[1],sample[2]));
+            CGFloat gain=largest>0?MAX(1.,190./largest):1.;
+            preview->_lights.artworkColor=[UIColor colorWithRed:MIN(255.,sample[0]*gain)/255. green:MIN(255.,sample[1]*gain)/255. blue:MIN(255.,sample[2]*gain)/255. alpha:1];
+            [preview->_lights reload];
+        }
+        if(context)CGContextRelease(context);CGColorSpaceRelease(space);
+    });
+    _title=[UILabel new];_title.text=SGRLightSampleTitle;_title.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];_title.textColor=UIColor.whiteColor;_title.textAlignment=NSTextAlignmentCenter;_title.adjustsFontSizeToFitWidth=YES;[_phone addSubview:_title];
+    _subtitle=[UILabel new];_subtitle.text=SGRLightSampleArtist;_subtitle.font=[UIFont systemFontOfSize:10];_subtitle.textColor=[UIColor colorWithWhite:1 alpha:.7];_subtitle.textAlignment=NSTextAlignmentCenter;_subtitle.adjustsFontSizeToFitWidth=YES;[_phone addSubview:_subtitle];
+    _play=icon(@"pause.fill",24);_back=icon(@"backward.fill",15);_forward=icon(@"forward.fill",15);
     for(UIView *v in @[_back,_play,_forward])[_phone addSubview:v];
     NSMutableArray *buttons=[NSMutableArray array],*targets=[NSMutableArray array];
     NSArray *names=SGRLightZoneNames(),*symbols=@[@"rectangle.inset.filled",@"square.dashed",@"photo.fill",@"playpause"];
@@ -46,7 +73,7 @@ static UIImageView *icon(NSString *symbol,CGFloat size){
     [super layoutSubviews];UIEdgeInsets m=self.layoutMargins;CGFloat available=MAX(1,self.bounds.size.width-m.left-m.right),w=MIN(400,available);
     CGFloat x=m.left+(available-w)/2;BOOL rtl=self.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
     CGFloat pw=MIN(166,MAX(116,w*.45)),h=230,y=8,side=MIN(pw-28,113);_phone.frame=CGRectMake(rtl?x+w-pw:x,y,pw,h);_lights.frame=_phone.bounds;
-    _cover.frame=CGRectMake((pw-side)/2,37,side,side);_coverFill.frame=_cover.bounds;_mark.frame=_cover.bounds;
+    _cover.frame=CGRectMake((pw-side)/2,37,side,side);_coverFill.frame=_cover.bounds;_mark.frame=_cover.bounds;_coverImage.frame=_cover.bounds;
     _title.frame=CGRectMake(10,CGRectGetMaxY(_cover.frame)+10,pw-20,15);
     _subtitle.frame=CGRectMake(10,CGRectGetMaxY(_title.frame),pw-20,12);
     _play.frame=CGRectMake((pw-28)/2,191,28,28);_back.frame=CGRectMake(20,191,28,28);_forward.frame=CGRectMake(pw-48,191,28,28);
