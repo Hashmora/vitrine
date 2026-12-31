@@ -379,6 +379,7 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     return YES;
 }
 - (void)fillQueueSummary:(UICollectionViewListCell *)footer {
+    if([footer.layer.mask.name isEqualToString:@"vitrine.queue.supplementary.occlusion"]){footer.layer.mask=nil;footer.accessibilityElementsHidden=NO;}
     UIListContentConfiguration *content=UIListContentConfiguration.subtitleCellConfiguration;
     content.text=_summaryTitle?:SGL(@"Queue");
     content.secondaryText=_summaryDetail?:SGL(@"Duration unavailable");
@@ -402,6 +403,7 @@ static const NSInteger kPlayed = -1, kHeading = -2;
         UICollectionViewListCell *footer=(id)[_list supplementaryViewForElementKind:UICollectionElementKindSectionFooter atIndexPath:path];
         if(footer)[self fillQueueSummary:footer];
     }
+    [self updateScrollHeading];
 }
 - (NSCollectionLayoutSection *)section:(NSInteger)index in:(id<NSCollectionLayoutEnvironment>)environment {
     if([self partAt:index]==kHeading)return SGRQueueHeadingSpacer(_spacerHeight);
@@ -525,6 +527,7 @@ static const NSInteger kPlayed = -1, kHeading = -2;
 }
 
 - (void)fillHeader:(UICollectionViewListCell *)header at:(NSInteger)section {
+    if([header.layer.mask.name isEqualToString:@"vitrine.queue.supplementary.occlusion"]){header.layer.mask=nil;header.accessibilityElementsHidden=NO;}
     NSInteger part = [self partAt:section];
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
     UIListContentConfiguration *content = UIListContentConfiguration.plainHeaderConfiguration;
@@ -575,6 +578,7 @@ static const NSInteger kPlayed = -1, kHeading = -2;
         if ([self partAt:path.section] != part) continue;
         [self fillHeader:(UICollectionViewListCell *)[_list supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:path] at:path.section];
     }
+    [self updateScrollHeading];
 }
 
 // Only add commands where the unmodified capability report is usable. If an account
@@ -1066,7 +1070,10 @@ static NSString *queueDuration(NSTimeInterval seconds){
         if (first && first < (NSInteger)sections.count)
             _next = CGRectGetMinY([_list layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader atIndexPath:[NSIndexPath indexPathForItem:0 inSection:first]].frame);
         CGFloat foot = MAX(kFade+22, _list.bounds.size.height - (all - _next));
-        if (fabs(_list.contentInset.bottom - foot) > 0.5) _list.contentInset = UIEdgeInsetsMake(0, 0, foot, 0);
+        // The native sticky section header must stop directly BELOW the
+        // fixed five controls, rather than at the bare collection-view edge.
+        if (fabs(_list.contentInset.bottom - foot) > 0.5||fabs(_list.contentInset.top-_controlHeight)>.5)
+            _list.contentInset = UIEdgeInsetsMake(_controlHeight, 0, foot, 0);
         if (!_scrolled && fabs(_list.contentOffset.y - _next) > 0.5) _list.contentOffset = CGPointMake(0, _next);
         [_list layoutIfNeeded];
         _height = _list.contentSize.height;
@@ -1088,16 +1095,19 @@ static NSString *queueDuration(NSTimeInterval seconds){
     CGFloat top=back>0?-fmin(back,self.bounds.size.height):SGRQueueHeadingOffset(slide,0,_trackHeadingHeight);
     _headingOffset=top;
     [CATransaction begin];[CATransaction setDisableActions:YES];
-    _quick.frame=CGRectMake(0,_trackHeadingHeight-slide,self.bounds.size.width,_controlHeight);
+    CGFloat controlsY=SGRQueuePinnedControlsOrigin(_list.contentOffset.y,_next,_trackHeadingHeight);
+    _quick.frame=CGRectMake(0,controlsY,self.bounds.size.width,_controlHeight);
     _quick.hidden=_controlHeight<=0||CGRectGetMaxY(_quick.frame)<=.5||CGRectGetMinY(_quick.frame)>=self.bounds.size.height;
     _quick.accessibilityElementsHidden=_quick.hidden;
-    _visibleTop=back>0?0:fmax(0,_spacerHeight-slide);
+    _visibleTop=back>0?0:CGRectGetMaxY(_quick.frame);
     for(NSIndexPath *path in [_list indexPathsForVisibleSupplementaryElementsOfKind:UICollectionElementKindSectionHeader]){
         if([self partAt:path.section]!=SGQueuePartComing)continue;
         UICollectionViewListCell *header=(id)[_list supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:path];
         if(!header)continue;
         CGRect frame=[header convertRect:header.bounds toView:self];
-        BOOL pinned=CGRectGetMinY(frame)<1&&CGRectGetMaxY(frame)>0;
+        BOOL pinned=CGRectGetMinY(frame)<=_controlHeight+1&&CGRectGetMaxY(frame)>_controlHeight;
+        // The native header is pushed off by the following section; its
+        // exposed portion still occludes rows while the controls stay pinned.
         if(pinned)_visibleTop=fmax(_visibleTop,CGRectGetMaxY(frame));
     }
     // Keep the genuine player field visible through the sticky title while
@@ -1106,6 +1116,29 @@ static NSString *queueDuration(NSTimeInterval seconds){
     for(SGRQueueCell *cell in _list.visibleCells){
         CGRect frame=[cell convertRect:cell.bounds toView:self];
         cell.queueOcclusion=fmax(0,_visibleTop-CGRectGetMinY(frame));
+    }
+    // A nonsticky Queued/Autoplay heading or the real footer may pass behind
+    // the pinned controls as well. Clip its content rather than leaving text
+    // or an accessory visible between the translucent capsules.
+    for(NSString *kind in @[UICollectionElementKindSectionHeader,UICollectionElementKindSectionFooter]){
+        for(NSIndexPath *path in [_list indexPathsForVisibleSupplementaryElementsOfKind:kind]){
+            NSInteger part=[self partAt:path.section];
+            if(part==kHeading)continue;
+            UICollectionReusableView *view=[_list supplementaryViewForElementKind:kind atIndexPath:path];
+            if(!view)continue;
+            BOOL continuation=[kind isEqualToString:UICollectionElementKindSectionHeader]&&part==SGQueuePartComing;
+            CGFloat boundary=continuation?(back>0?0:CGRectGetMaxY(_quick.frame)):_visibleTop;
+            CGRect frame=[view convertRect:view.bounds toView:self];
+            CGFloat cut=fmax(0,fmin(view.bounds.size.height,boundary-CGRectGetMinY(frame)));
+            CALayer *mask=[view.layer.mask.name isEqualToString:@"vitrine.queue.supplementary.occlusion"]?view.layer.mask:nil;
+            if(cut<.25){
+                if(mask){view.layer.mask=nil;view.accessibilityElementsHidden=NO;}
+            }else if(!view.layer.mask||mask){
+                if(!mask){mask=[CALayer layer];mask.name=@"vitrine.queue.supplementary.occlusion";mask.backgroundColor=UIColor.blackColor.CGColor;view.layer.mask=mask;}
+                mask.frame=CGRectMake(0,cut,view.bounds.size.width,fmax(0,view.bounds.size.height-cut));
+                view.accessibilityElementsHidden=cut>=view.bounds.size.height-.5;
+            }
+        }
     }
     [CATransaction commit];
     if(self.headingScrolled)self.headingScrolled(top);

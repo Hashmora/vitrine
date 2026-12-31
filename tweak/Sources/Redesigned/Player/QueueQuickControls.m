@@ -181,6 +181,10 @@ CGFloat SGRQueueHeadingOpacity(CGFloat offset,CGFloat height){
     if(!isfinite(offset)||!isfinite(height)||height<=0)return 1;
     return fmax(0,fmin(1,1-offset/fmax(1,height*.40)));
 }
+CGFloat SGRQueuePinnedControlsOrigin(CGFloat contentOffset,CGFloat headingStart,CGFloat trackHeadingHeight){
+    if(!isfinite(contentOffset)||!isfinite(headingStart)||!isfinite(trackHeadingHeight))return 0;
+    return fmax(0,fmax(0,trackHeadingHeight)-(contentOffset-headingStart));
+}
 NSCollectionLayoutSection *SGRQueueHeadingSpacer(CGFloat height){
     NSCollectionLayoutSize *itemSize=[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension absoluteDimension:1]];
     NSCollectionLayoutItem *item=[NSCollectionLayoutItem itemWithLayoutSize:itemSize];

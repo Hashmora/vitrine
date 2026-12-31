@@ -53,5 +53,7 @@ void SGRQueueResetEntry(UICollectionViewCell *cell);
 // The real queue content includes a measured, noninteractive leading spacer.
 CGFloat SGRQueueHeadingOffset(CGFloat contentOffset, CGFloat headingStart, CGFloat headingHeight);
 CGFloat SGRQueueHeadingOpacity(CGFloat offset, CGFloat headingHeight);
+// The action row moves with the cover until it reaches the top, then stays.
+CGFloat SGRQueuePinnedControlsOrigin(CGFloat contentOffset, CGFloat headingStart, CGFloat trackHeadingHeight);
 NSCollectionLayoutSection *SGRQueueHeadingSpacer(CGFloat height);
 void SGRQueuePinContinueHeader(NSCollectionLayoutSection *section);

@@ -64,6 +64,8 @@ NSString *SGL(NSString *english){return english;}
             [self check:capsule&&fabs(capsule.bounds.size.height-39)<.1&&fabs(capsule.bounds.size.width-(width-3))<.1 text:@"visible capsules smaller with unchanged accessible 44-point target"];
             [self check:SGRQueueHeadingOffset(150,100,100)==50&&SGRQueueHeadingOffset(350,100,100)==100&&SGRQueueHeadingOffset(40,100,100)==0 text:@"heading displacement clamps to real measured spacer"];
             [self check:SGRQueueHeadingOpacity(0,100)==1&&SGRQueueHeadingOpacity(25,100)>0&&SGRQueueHeadingOpacity(75,100)==0 text:@"heading fades before colliding with fixed navigation"];
+            [self check:SGRQueuePinnedControlsOrigin(100,100,90)==90&&SGRQueuePinnedControlsOrigin(124,100,90)==66&&SGRQueuePinnedControlsOrigin(190,100,90)==0&&SGRQueuePinnedControlsOrigin(870,100,90)==0 text:@"five actions move with cover then remain fixed during deep scroll"];
+            [self check:SGRQueuePinnedControlsOrigin(70,100,90)==120&&SGRQueuePinnedControlsOrigin(100,100,90)==90 text:@"reverse scroll restores the natural cover and controls geometry"];
             [self check:buttons[0].enabled&&buttons[1].enabled&&!buttons[2].enabled&&buttons[3].enabled&&buttons[4].enabled text:@"legitimate controls and readonly AutoMix"];
             self.quick.accent=[UIColor colorWithRed:.72 green:.18 blue:.23 alpha:1];
             CGFloat ar=0,ag=0,ab=0,aa=0,ir=0,ig=0,ib=0,ia=0;
@@ -158,10 +160,10 @@ NSString *SGL(NSString *english){return english;}
                 if(index==1)SGRQueuePinContinueHeader(section);return section;
             }];
             self.scrollProbe=[[UICollectionView alloc]initWithFrame:CGRectMake(0,95,self.host.view.bounds.size.width,390) collectionViewLayout:probeLayout];
-            self.scrollProbe.backgroundColor=UIColor.blackColor;self.scrollProbe.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+            self.scrollProbe.backgroundColor=UIColor.blackColor;self.scrollProbe.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.scrollProbe.contentInset=UIEdgeInsetsMake(50,0,0,0);
             [self.scrollProbe registerClass:UICollectionViewListCell.class forCellWithReuseIdentifier:@"row"];
             [self.scrollProbe registerClass:UICollectionReusableView.class forSupplementaryViewOfKind:UICollectionElementKindSectionHeader withReuseIdentifier:@"testHead"];
-            self.scrollProbe.dataSource=self;[self.host.view addSubview:self.scrollProbe];[self.scrollProbe reloadData];[self.scrollProbe layoutIfNeeded];
+            self.scrollProbe.dataSource=self;[self.host.view addSubview:self.scrollProbe];[self.scrollProbe reloadData];self.scrollProbe.contentOffset=CGPointZero;[self.scrollProbe layoutIfNeeded];
         }];
         [self after:3.1 block:^{
             UICollectionView *probe=self.scrollProbe;[probe layoutIfNeeded];
@@ -172,7 +174,14 @@ NSString *SGL(NSString *english){return english;}
             probe.contentOffset=CGPointMake(0,245);[probe layoutIfNeeded];
             UICollectionReusableView *visible=[probe supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:heading];
             CGRect pinned=visible?[visible convertRect:visible.bounds toView:self.host.view]:CGRectNull;
-            [self check:visible&&!CGRectIsNull(pinned)&&fabs(CGRectGetMinY(pinned)-CGRectGetMinY(probe.frame))<2 text:@"actual Continue playing header pins at viewport top"];
+            [self check:visible&&!CGRectIsNull(pinned)&&fabs(CGRectGetMinY(pinned)-CGRectGetMinY(probe.frame)-50)<2 text:@"actual Continue playing header pins below the fixed 50-point action row"];
+            // An armed current-track sleep boundary expands the SAME action
+            // area: the native pinned heading follows the changed inset.
+            probe.contentInset=UIEdgeInsetsMake(92,0,0,0);probe.contentOffset=CGPointMake(0,280);[probe layoutIfNeeded];
+            visible=[probe supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:heading];
+            pinned=visible?[visible convertRect:visible.bounds toView:self.host.view]:CGRectNull;
+            [self check:visible&&!CGRectIsNull(pinned)&&fabs(CGRectGetMinY(pinned)-CGRectGetMinY(probe.frame)-92)<2 text:@"expanded current-track sleep controls retain a separate pinned header below"];
+            probe.contentInset=UIEdgeInsetsMake(50,0,0,0);
             probe.contentOffset=CGPointMake(0,probe.contentSize.height-probe.bounds.size.height);[probe layoutIfNeeded];
             visible=[probe supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:heading];
             CGRect final=visible?[visible convertRect:visible.bounds toView:self.host.view]:CGRectNull;
