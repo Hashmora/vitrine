@@ -133,15 +133,30 @@ static NSString *showOf(SPTPlayerTrack *episode) {
 #pragma mark - the list
 
 // What played has no part of its own: it is not in Spotify's list of what comes.
-static const NSInteger kPlayed = -1;
+static const NSInteger kPlayed = -1, kHeading = -2;
 
 @interface SGRQueueCell : UICollectionViewListCell
 @property (nonatomic, copy) NSString *identifier;
+@property (nonatomic) CGFloat queueOcclusion;
 // Made when VoiceOver asks: what a row offers changes with its place, and a move fills no row anew.
 @property (nonatomic, copy) NSArray<UIAccessibilityCustomAction *> *(^actions)(void);
 @end
 @implementation SGRQueueCell
-- (void)prepareForReuse { [super prepareForReuse]; SGRQueueResetEntry(self); }
+- (void)prepareForReuse { [super prepareForReuse]; SGRQueueResetEntry(self); self.queueOcclusion=0; }
+- (void)setQueueOcclusion:(CGFloat)points {
+    _queueOcclusion=fmax(0,fmin(self.bounds.size.height,points));
+    if(_queueOcclusion<.25){
+        if([self.layer.mask.name isEqualToString:@"vitrine.queue.occlusion"])self.layer.mask=nil;
+        self.accessibilityElementsHidden=NO;return;
+    }
+    CALayer *mask=[self.layer.mask.name isEqualToString:@"vitrine.queue.occlusion"]?self.layer.mask:nil;
+    if(!mask){mask=[CALayer layer];mask.name=@"vitrine.queue.occlusion";mask.backgroundColor=UIColor.blackColor.CGColor;self.layer.mask=mask;}
+    mask.frame=CGRectMake(0,_queueOcclusion,self.bounds.size.width,fmax(0,self.bounds.size.height-_queueOcclusion));
+    self.accessibilityElementsHidden=_queueOcclusion>=self.bounds.size.height-.5;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return point.y>=_queueOcclusion&&[super pointInside:point withEvent:event];
+}
 - (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions { return self.actions(); }
 @end
 
@@ -186,8 +201,10 @@ static const NSInteger kPlayed = -1;
 - (id)_contextMenuInteraction:(UIContextMenuInteraction *)interaction styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration;
 @end
 @interface SGRQueueList : UICollectionView
+@property(nonatomic,copy)void(^didLayout)(void);
 @end
 @implementation SGRQueueList
+- (void)layoutSubviews {[super layoutSubviews];if(self.didLayout)self.didLayout();}
 - (id)_contextMenuInteraction:(UIContextMenuInteraction *)interaction styleForMenuWithConfiguration:(UIContextMenuConfiguration *)configuration {
     id style = [UICollectionView instancesRespondToSelector:_cmd] ? [super _contextMenuInteraction:interaction styleForMenuWithConfiguration:configuration] : nil;
     return SGRMenuStyle(style, self);
@@ -220,6 +237,8 @@ static const NSInteger kPlayed = -1;
 @end
 
 @interface SGRQueueView () <SGQueueEditPlayer, SGPlayerStateObserver, SGAutoplayObserver, UICollectionViewDelegate>
+- (void)updateScrollHeading;
+- (void)positionFutureBoundary;
 @end
 
 @implementation SGRQueueView {
@@ -259,7 +278,8 @@ static const NSInteger kPlayed = -1;
     BOOL _autoplayWasOff;                                     // since the list opened: its heading stays under the finger
     __weak UISwitch *_switch;
     CGFloat _height;                                          // of all rows, as it was measured last
-    CGFloat _next;                                            // where what comes begins, down the list
+    CGFloat _next;                                            // where the real heading spacer begins
+    CGFloat _spacerHeight, _controlHeight, _headingOffset, _visibleTop;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -279,10 +299,11 @@ static const NSInteger kPlayed = -1;
     _list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     _list.prefetchingEnabled = NO;   // a row made ahead is not among the visible ones that a late cover or name is put in
     _list.delegate = self;
+    ((SGRQueueList*)_list).didLayout=^{SGRQueueView *view=weakSelf;if(view&&!view->_placing){[view updateScrollHeading];[view positionFutureBoundary];}};
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;   // its menu's too, on a phone in light mode
     SGRHideTopEdge(_list);
     [_list addGestureRecognizer:[SGRQueueHold new]];
-    _listViewport=[UIView new];_listViewport.clipsToBounds=YES;[self addSubview:_listViewport];[_listViewport addSubview:_list];
+    self.clipsToBounds=YES;_listViewport=[UIView new];_listViewport.clipsToBounds=YES;[self addSubview:_listViewport];[_listViewport addSubview:_list];
     _quick=[SGRQueueQuickControls new];_quick.hidesTrackHeading=YES;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(quickArtworkChanged:) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(futureWillResign:) name:UIApplicationWillResignActiveNotification object:nil];
@@ -320,6 +341,14 @@ static const NSInteger kPlayed = -1;
     UICollectionViewSupplementaryRegistration *headers = [UICollectionViewSupplementaryRegistration
         registrationWithSupplementaryClass:UICollectionViewListCell.class elementKind:UICollectionElementKindSectionHeader
         configurationHandler:^(UICollectionViewListCell *header, NSString *kind, NSIndexPath *path) { [weakSelf fillHeader:header at:path.section]; }];
+    // A different native reuse registration ensures the inert spacer can
+    // never transfer accessibility or interaction flags to real headers.
+    UICollectionViewSupplementaryRegistration *spacer=[UICollectionViewSupplementaryRegistration
+        registrationWithSupplementaryClass:UICollectionReusableView.class elementKind:UICollectionElementKindSectionHeader
+        configurationHandler:^(UICollectionReusableView *view,NSString *kind,NSIndexPath *path){
+            view.backgroundColor=UIColor.clearColor;view.isAccessibilityElement=NO;
+            view.accessibilityElementsHidden=YES;view.userInteractionEnabled=NO;
+        }];
     _source = [[UICollectionViewDiffableDataSource alloc] initWithCollectionView:_list cellProvider:^(UICollectionView *list, NSIndexPath *path, id identifier) {
         return [list dequeueConfiguredReusableCellWithRegistration:rows forIndexPath:path item:identifier];
     }];
@@ -327,9 +356,11 @@ static const NSInteger kPlayed = -1;
         registrationWithSupplementaryClass:UICollectionViewListCell.class elementKind:UICollectionElementKindSectionFooter
         configurationHandler:^(UICollectionViewListCell *footer,NSString *kind,NSIndexPath *path){[weakSelf fillQueueSummary:footer];}];
     _source.supplementaryViewProvider = ^(UICollectionView *list, NSString *kind, NSIndexPath *path) {
-        return [kind isEqualToString:UICollectionElementKindSectionFooter]?
-            [list dequeueConfiguredReusableSupplementaryViewWithRegistration:footers forIndexPath:path]:
-            [list dequeueConfiguredReusableSupplementaryViewWithRegistration:headers forIndexPath:path];
+        if([kind isEqualToString:UICollectionElementKindSectionFooter])
+            return [list dequeueConfiguredReusableSupplementaryViewWithRegistration:footers forIndexPath:path];
+        if([weakSelf partAt:path.section]==kHeading)
+            return [list dequeueConfiguredReusableSupplementaryViewWithRegistration:spacer forIndexPath:path];
+        return [list dequeueConfiguredReusableSupplementaryViewWithRegistration:headers forIndexPath:path];
     };
     _source.reorderingHandlers.canReorderItemHandler = ^BOOL(NSString *identifier) { return ![identifier hasPrefix:@"<"]; };
     _source.reorderingHandlers.didReorderHandler = ^(NSDiffableDataSourceTransaction *transaction) { [weakSelf dropped:transaction]; };
@@ -373,6 +404,7 @@ static const NSInteger kPlayed = -1;
     }
 }
 - (NSCollectionLayoutSection *)section:(NSInteger)index in:(id<NSCollectionLayoutEnvironment>)environment {
+    if([self partAt:index]==kHeading)return SGRQueueHeadingSpacer(_spacerHeight);
     UICollectionLayoutListConfiguration *list = [[UICollectionLayoutListConfiguration alloc] initWithAppearance:UICollectionLayoutListAppearancePlain];
     list.backgroundColor = UIColor.clearColor;
     list.showsSeparators = NO;
@@ -384,8 +416,10 @@ static const NSInteger kPlayed = -1;
         list.trailingSwipeActionsConfigurationProvider = ^UISwipeActionsConfiguration *(NSIndexPath *path) { return [weakSelf swipeAt:path]; };
     }
     NSCollectionLayoutSection *section = [NSCollectionLayoutSection sectionWithListConfiguration:list layoutEnvironment:environment];
-    // They have no ground of their own, so rows would show through one that stayed.
-    for (NSCollectionLayoutBoundarySupplementaryItem *header in section.boundarySupplementaryItems) header.pinToVisibleBounds = NO;
+    // Only the context heading stays while its own section scrolls; the other
+    // sections keep their original native behavior.
+    for(NSCollectionLayoutBoundarySupplementaryItem *item in section.boundarySupplementaryItems)item.pinToVisibleBounds=NO;
+    if([self partAt:index]==SGQueuePartComing)SGRQueuePinContinueHeader(section);
     section.contentInsets = NSDirectionalEdgeInsetsMake(0, 0, 12, 0);
     return section;
 }
@@ -706,7 +740,7 @@ static NSArray<SGQueueEntry*> *sleepReportedEntries(id future){
     if(!attributes){_futureBoundary.hidden=YES;return;}
     CGRect row=[_list convertRect:attributes.frame toView:self];
     CGFloat y=CGRectGetMaxY(row);
-    if(y<CGRectGetMinY(_listViewport.frame)+16||y>CGRectGetMaxY(_listViewport.frame)-16){_futureBoundary.hidden=YES;return;}
+    if(y<fmax(CGRectGetMinY(_listViewport.frame),_visibleTop)+16||y>CGRectGetMaxY(_listViewport.frame)-16){_futureBoundary.hidden=YES;return;}
     _futureBoundary.hidden=NO;_futureBoundary.frame=CGRectMake(_margin,y-15,MAX(1,self.bounds.size.width-2*_margin),30);
     CGFloat width=_futureBoundary.bounds.size.width;
     _futureStroke.frame=_futureBoundary.bounds;UIBezierPath *line=[UIBezierPath bezierPath];[line moveToPoint:CGPointMake(0,15)];[line addLineToPoint:CGPointMake(width,15)];_futureStroke.path=line.CGPath;
@@ -943,6 +977,9 @@ static NSString *queueDuration(NSTimeInterval seconds){
         [snapshot appendSectionsWithIdentifiers:@[@(kPlayed)]];
         [snapshot appendItemsWithIdentifiers:played];
     }
+    // A real, empty layout section represents the now-playing cover and action
+    // row. It is not a fake queue item and can never be selected or reordered.
+    [snapshot appendSectionsWithIdentifiers:@[@(kHeading)]];
     SGAutoplay shown = _autoplay;
     _autoplay = [self autoplayHere];
     if (_autoplay == SGAutoplayOff) _autoplayWasOff = YES;
@@ -992,6 +1029,7 @@ static NSString *queueDuration(NSTimeInterval seconds){
     if (kept) _list.contentOffset = CGPointMake(0, MAX(0, CGRectGetMinY([_list layoutAttributesForItemAtIndexPath:[_source indexPathForItemIdentifier:kept]].frame) - y));
     else if (_scrolled && !edit && before.numberOfItems) _list.contentOffset = CGPointMake(0, MAX(0, _list.contentOffset.y + _next - from));
     _placing = NO;
+    [self updateScrollHeading];
     [self nameContext];
     [self showAutoplayAfter:shown];
 }
@@ -1000,6 +1038,8 @@ static NSString *queueDuration(NSTimeInterval seconds){
 // where Spotify drops the oldest one, the others are counted anew.
 - (NSString *)rowKeptIn:(NSDiffableDataSourceSnapshot<NSNumber *, NSString *> *)snapshot of:(NSDictionary<NSString *, SPTPlayerTrack *> *)old at:(CGFloat *)y {
     for (NSIndexPath *path in [_list.indexPathsForVisibleItems sortedArrayUsingSelector:@selector(compare:)]) {
+        UICollectionViewLayoutAttributes *attr=[_list layoutAttributesForItemAtIndexPath:path];
+        if(attr&&CGRectGetMaxY([_list convertRect:attr.frame toView:self])<=_visibleTop+.5)continue;
         NSString *row = [_source itemIdentifierForIndexPath:path], *kept = nil;
         if (![row hasPrefix:@"<"]) kept = [snapshot indexOfItemIdentifier:row ?: @""] == NSNotFound ? nil : row;
         else if (old[row].UID.length && [snapshot indexOfSectionIdentifier:@(kPlayed)] != NSNotFound)
@@ -1019,7 +1059,8 @@ static NSString *queueDuration(NSTimeInterval seconds){
     // Rows that come on screen are measured only then, which moves what is under them.
     for (int pass = 0; pass < 3; pass++) {
         NSArray<NSNumber *> *sections = _source.snapshot.sectionIdentifiers;
-        NSInteger first = [sections.firstObject integerValue] == kPlayed ? 1 : 0;
+        NSInteger first = [sections indexOfObject:@(kHeading)];
+        if(first==NSNotFound)first=0;
         CGFloat all = _list.contentSize.height;
         _next = first == 0 ? 0 : all;
         if (first && first < (NSInteger)sections.count)
@@ -1032,8 +1073,43 @@ static NSString *queueDuration(NSTimeInterval seconds){
         if (fabs(_height - all) < 0.5) break;
     }
     _placing = NO;
+    [self updateScrollHeading];
 }
 
+- (CGFloat)headingOffset{return _headingOffset;}
+- (void)setTrackHeadingHeight:(CGFloat)height{
+    height=isfinite(height)?fmax(0,height):0;
+    if(fabs(_trackHeadingHeight-height)<.5)return;
+    _trackHeadingHeight=height;[self setNeedsLayout];
+}
+- (void)updateScrollHeading {
+    CGFloat back=fmax(0,_next-_list.contentOffset.y);
+    CGFloat slide=back>0?-back:SGRQueueHeadingOffset(_list.contentOffset.y,_next,_spacerHeight);
+    CGFloat top=back>0?-fmin(back,self.bounds.size.height):SGRQueueHeadingOffset(slide,0,_trackHeadingHeight);
+    _headingOffset=top;
+    [CATransaction begin];[CATransaction setDisableActions:YES];
+    _quick.frame=CGRectMake(0,_trackHeadingHeight-slide,self.bounds.size.width,_controlHeight);
+    _quick.hidden=_controlHeight<=0||CGRectGetMaxY(_quick.frame)<=.5||CGRectGetMinY(_quick.frame)>=self.bounds.size.height;
+    _quick.accessibilityElementsHidden=_quick.hidden;
+    _visibleTop=back>0?0:fmax(0,_spacerHeight-slide);
+    for(NSIndexPath *path in [_list indexPathsForVisibleSupplementaryElementsOfKind:UICollectionElementKindSectionHeader]){
+        if([self partAt:path.section]!=SGQueuePartComing)continue;
+        UICollectionViewListCell *header=(id)[_list supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:path];
+        if(!header)continue;
+        CGRect frame=[header convertRect:header.bounds toView:self];
+        BOOL pinned=CGRectGetMinY(frame)<1&&CGRectGetMaxY(frame)>0;
+        if(pinned)_visibleTop=fmax(_visibleTop,CGRectGetMaxY(frame));
+    }
+    // Keep the genuine player field visible through the sticky title while
+    // clipping only the song rows underneath it. No flat-color overlay over
+    // the artwork gradient, and no clipped row can steal a tap or VoiceOver.
+    for(SGRQueueCell *cell in _list.visibleCells){
+        CGRect frame=[cell convertRect:cell.bounds toView:self];
+        cell.queueOcclusion=fmax(0,_visibleTop-CGRectGetMinY(frame));
+    }
+    [CATransaction commit];
+    if(self.headingScrolled)self.headingScrolled(top);
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds = self.bounds;
@@ -1041,19 +1117,30 @@ static NSString *queueDuration(NSTimeInterval seconds){
     if (height < 1) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    CGFloat controls=[_quick heightForRoom:height];
-    CGRect listBounds=CGRectMake(0,0,bounds.size.width,MAX(1,height-controls));
-    _quick.hidden=controls<=0;_quick.frame=CGRectMake(0,0,bounds.size.width,controls);
-    _listViewport.frame=CGRectMake(0,controls,bounds.size.width,listBounds.size.height);
+    CGFloat oldSpacer=_spacerHeight, oldOffset=_list.contentOffset.y,oldNext=_next;
+    _controlHeight=[_quick heightForRoom:MAX(0,height-_trackHeadingHeight)];
+    _spacerHeight=_trackHeadingHeight+_controlHeight;
+    BOOL changed=fabs(oldSpacer-_spacerHeight)>.5;
+    CGRect listBounds=CGRectMake(0,0,bounds.size.width,height);
+    _listViewport.frame=listBounds;
     _fade.frame = listBounds;
     CGFloat listHeight=listBounds.size.height;
     _fade.locations = @[@0, @(MIN(.45,kFade / 2 / listHeight)), @(MAX(.55,1 - kFade / listHeight)), @1];
     [CATransaction commit];
     _placing = YES;
     if (!CGRectEqualToRect(_list.frame, listBounds)) _list.frame = listBounds;
+    if(changed)[_list.collectionViewLayout invalidateLayout];
     _empty.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
-    _empty.frame = CGRectInset(listBounds, _margin, 0);
-    [self settle];[self positionFutureBoundary];
+    _empty.frame = CGRectInset(CGRectMake(0,_spacerHeight,bounds.size.width,fmax(1,height-_spacerHeight)),_margin,0);
+    [self settle];
+    // Changing the timer or rotating adjusts the spacer, not the row under
+    // the finger. An already scrolled position follows the measured change.
+    if(changed&&_scrolled&&oldSpacer>0&&oldOffset-oldNext>=oldSpacer){
+        _placing=YES;
+        _list.contentOffset=CGPointMake(0,fmax(0,oldOffset+_next-oldNext+_spacerHeight-oldSpacer));
+        _placing=NO;
+    }
+    [self updateScrollHeading];[self positionFutureBoundary];
 }
 
 - (void)setMargin:(CGFloat)margin {
@@ -1225,6 +1312,7 @@ static BOOL lacks(SPTPlayerTrack *track) {
 // taller than it had guessed.
 - (void)scrollViewDidScroll:(UIScrollView *)scroll {
     if (_placing) return;
+    [self updateScrollHeading];
     [self positionFutureBoundary];
     if (scroll.isTracking || scroll.isDecelerating || fabs(scroll.contentSize.height - _height) < 0.5) { _scrolled = YES; return; }
     _height = scroll.contentSize.height;

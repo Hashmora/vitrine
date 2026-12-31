@@ -49,3 +49,9 @@ NSArray *SGRQueueProjectedEnds(NSArray *durations,NSTimeInterval currentLeft,NSD
 NSTimeInterval SGRQueueRowEntryDelay(NSUInteger index);
 void SGRQueueAnimateEntry(UICollectionViewCell *cell,NSUInteger index,BOOL reduceMotion);
 void SGRQueueResetEntry(UICollectionViewCell *cell);
+
+// The real queue content includes a measured, noninteractive leading spacer.
+CGFloat SGRQueueHeadingOffset(CGFloat contentOffset, CGFloat headingStart, CGFloat headingHeight);
+CGFloat SGRQueueHeadingOpacity(CGFloat offset, CGFloat headingHeight);
+NSCollectionLayoutSection *SGRQueueHeadingSpacer(CGFloat height);
+void SGRQueuePinContinueHeader(NSCollectionLayoutSection *section);

@@ -172,6 +172,50 @@ static UIColor *queuePillColor(UIColor *source) {
     }
     return pill;
 }
+CGFloat SGRQueueHeadingOffset(CGFloat contentOffset,CGFloat headingStart,CGFloat headingHeight){
+    if(!isfinite(contentOffset)||!isfinite(headingStart)||!isfinite(headingHeight))return 0;
+    return fmax(0,fmin(fmax(0,headingHeight),contentOffset-headingStart));
+}
+CGFloat SGRQueueHeadingOpacity(CGFloat offset,CGFloat height){
+    // Fade while rising into the fixed navigation header, not behind its buttons.
+    if(!isfinite(offset)||!isfinite(height)||height<=0)return 1;
+    return fmax(0,fmin(1,1-offset/fmax(1,height*.40)));
+}
+NSCollectionLayoutSection *SGRQueueHeadingSpacer(CGFloat height){
+    NSCollectionLayoutSize *itemSize=[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension absoluteDimension:1]];
+    NSCollectionLayoutItem *item=[NSCollectionLayoutItem itemWithLayoutSize:itemSize];
+    NSCollectionLayoutGroup *group=[NSCollectionLayoutGroup verticalGroupWithLayoutSize:itemSize subitems:@[item]];
+    NSCollectionLayoutSection *section=[NSCollectionLayoutSection sectionWithGroup:group];
+    NSCollectionLayoutSize *size=[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension absoluteDimension:fmax(1,height)]];
+    NSCollectionLayoutBoundarySupplementaryItem *spacer=[NSCollectionLayoutBoundarySupplementaryItem boundarySupplementaryItemWithLayoutSize:size elementKind:UICollectionElementKindSectionHeader alignment:NSRectAlignmentTop];
+    section.boundarySupplementaryItems=@[spacer];return section;
+}
+void SGRQueuePinContinueHeader(NSCollectionLayoutSection *section){
+    for(NSCollectionLayoutBoundarySupplementaryItem *item in section.boundarySupplementaryItems)
+        if([item.elementKind isEqualToString:UICollectionElementKindSectionHeader]){
+            item.pinToVisibleBounds=YES;item.zIndex=10;
+        }
+}
+// Keep the full native 44-point target and accessibility frame while shrinking
+// only the visible colored capsule. The glyph and legitimate action don't move.
+@interface SGRQueuePillButton : UIButton
+@property(nonatomic,strong)CALayer *capsule;
+@property(nonatomic,strong)UIColor *fill;
+@end
+@implementation SGRQueuePillButton
+- (void)setBackgroundColor:(UIColor *)color{
+    _fill=color;
+    if(!_capsule){_capsule=[CALayer layer];_capsule.cornerCurve=kCACornerCurveContinuous;[self.layer insertSublayer:_capsule atIndex:0];}
+    _capsule.backgroundColor=color.CGColor;
+}
+- (UIColor *)backgroundColor{return _fill;}
+- (void)layoutSubviews{
+    [super layoutSubviews];
+    _capsule.frame=CGRectInset(self.bounds,1.5,2.5);
+    _capsule.cornerRadius=_capsule.bounds.size.height/2;
+}
+@end
+
 @interface SGRQueueQuickControls ()
 @property(nonatomic,strong)UIScrollView *scroll;
 @property(nonatomic,strong)NSArray<UIButton*> *buttons;
@@ -197,7 +241,7 @@ static UIColor *queuePillColor(UIColor *source) {
     NSMutableArray *buttons=[NSMutableArray array];
     __weak typeof(self) weak=self;
     for(NSInteger i=0;i<SGRQueueQuickCount;i++){
-        UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];
+        UIButton *b=[[SGRQueuePillButton alloc]initWithFrame:CGRectZero];
         // Use explicit images/backgrounds so UIKit does not gray the active,
         // read-only AutoMix state just because it has no permitted action.
         b.imageView.contentMode=UIViewContentModeScaleAspectFit;

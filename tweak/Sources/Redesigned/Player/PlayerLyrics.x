@@ -47,6 +47,7 @@
 #import "Redesigned/Theme/PlayerSkin.h"
 #import "Player.h"
 #import "PlayerQueue.h"
+#import "QueueQuickControls.h"
 
 static const CGFloat kThumbSide = 72;          // the cover once the lyrics are up
 static const CGFloat kThumbGap = 11;           // between the thumbnail and the title beside it
@@ -120,6 +121,7 @@ static void setOpen(BOOL open, BOOL animated);
 @property (nonatomic, readonly) UIView *stage;       // holds the lines' view or the queue's
 @property (nonatomic, readonly) SGRKaraokeView *lyrics;
 @property (nonatomic, readonly) SGRQueueView *queue;
+@property (nonatomic) CGFloat queueCollapse;
 - (void)dropQueue;
 @property (nonatomic) BOOL looking;                  // says that the lines are being looked for, where they will be
 - (void)hideCoverList:(UIView *)list;
@@ -271,6 +273,7 @@ static void setOpen(BOOL open, BOOL animated);
 - (void)dropQueue {
     [_queue removeFromSuperview];
     _queue = nil;
+    self.queueCollapse=0;
 }
 
 @end
@@ -297,6 +300,7 @@ typedef struct {
     CGRect cover;     // where Spotify draws the cover now, in the player; over a transcript, where it would
     CGRect thumb;     // where it goes
     CGRect stage;     // where the lines go
+    CGFloat queueHeading; // actual cover/title space preceding the real queue rows
     CGFloat anchor;   // where the sung line rests, in the player: the same with the lines alone and not
     CGFloat lift;     // how far the title row rises
     CGFloat shift;    // how far the title slides right to clear the thumbnail (left, right to left), 0 when it sits under it
@@ -391,9 +395,12 @@ static SGRLyricsLayout layoutIn(UIView *host) {
     // The queue's heading comes with room of its own, and the row is taller than what is in it.
     if (sg_queue && title) lines = MAX(CGRectGetMaxY(l.thumb), CGRectGetMidY(l.thumb) + title.bounds.size.height / 2) + SGRGrid;
     // The title row's width: all of a phone's, and the column in the middle of an iPad's full screen player.
-    l.stage = CGRectMake(CGRectGetMinX(row), lines, row.size.width, CGRectGetMinY(bar) - kLyricsBottom - lines);
-    l.anchor = lines + SGKaraokeAnchorIn(l.stage.size.height);
-    l.ok = l.stage.size.height > kLivingHeight / 2 && l.lift < 0;
+    CGFloat end=CGRectGetMinY(bar)-kLyricsBottom;
+    CGFloat start=sg_queue?bandTop:lines;
+    l.queueHeading=sg_queue?fmax(0,lines-start):0;
+    l.stage = CGRectMake(CGRectGetMinX(row), start, row.size.width, end-start);
+    l.anchor = lines + SGKaraokeAnchorIn(end-lines);
+    l.ok = end-lines > kLivingHeight / 2 && l.lift < 0;
     return l;
 }
 
@@ -427,6 +434,10 @@ static void placeTitleRow(SGRLyricsLayout l) {
     if (!info) return;
     [SGRowIn(info) layoutIfNeeded];
     CGFloat lift = sg_open ? l.lift : 0, shift = sg_open ? l.shift : 0;
+    if(sg_open&&sg_queue){
+        SGRPlayerLyricsOverlay *overlay=objc_getAssociatedObject(sg_host,&kOverlayKey);
+        lift-=overlay.queueCollapse;
+    }
     CGAffineTransform rise = CGAffineTransformMakeTranslation(0, round(lift));
     if (!CGAffineTransformEqualToTransform(info.transform, rise)) info.transform = rise;
     UIView *title = sg_titleElement;
@@ -492,6 +503,10 @@ CGRect SGRPlayerLyricsThumbFrameIn(UIView *host) {
 }
 
 BOOL SGRPlayerLyricsThumbShown(void) {
+    if(sg_open&&sg_queue){
+        SGRPlayerLyricsOverlay *overlay=objc_getAssociatedObject(sg_host,&kOverlayKey);
+        if(overlay.queueCollapse>0&&SGRQueueHeadingOpacity(overlay.queueCollapse,layoutIn(sg_host).queueHeading)<.05)return NO;
+    }
     return sg_open && (!sg_alone || keepsTitle());
 }
 
@@ -501,6 +516,7 @@ void SGRPlayerSetLyricsThumbHidden(BOOL hidden) {
     SGRPlayerLyricsOverlay *overlay = host ? objc_getAssociatedObject(host, &kOverlayKey) : nil;
     if (!overlay) return;
     overlay.thumb.alpha = (hidden || (sg_alone && !keepsTitle())) ? 0.0 : 1.0;
+    if(sg_queue&&sg_open&&overlay.queueCollapse>0&& !hidden)overlay.thumb.alpha=SGRQueueHeadingOpacity(overlay.queueCollapse,layoutIn(host).queueHeading);
 }
 
 #pragma mark - the screen stays on
@@ -535,9 +551,42 @@ static void syncAwake(void) {
 static void setAlone(BOOL alone, BOOL animated);
 
 // The lines or the queue in the stage, one of them at a time.
+static CGAffineTransform thumbTransform(SGRLyricsLayout l);
+static void applyQueueHeading(SGRPlayerLyricsOverlay *overlay,SGRLyricsLayout l){
+    if(!sg_open||!sg_queue)return;
+    CGFloat offset=overlay.queueCollapse;
+    CGAffineTransform t=thumbTransform(l);
+    t.ty-=offset;
+    overlay.thumb.transform=t;
+    CGFloat alpha=SGRQueueHeadingOpacity(offset,l.queueHeading);
+    if(offset<0)alpha=fmax(0,fmin(1,(l.stage.size.height-l.queueHeading+offset)/fmax(1,l.queueHeading)));
+    overlay.thumb.alpha=sg_thumbKeptHidden?0:alpha;
+    overlay.thumb.accessibilityElementsHidden=alpha<.05;
+    UIView *info=sg_info.viewIfLoaded;
+    info.alpha=alpha;
+    info.accessibilityElementsHidden=alpha<.05;
+    placeTitleRow(l);
+}
+static void resetQueueHeading(SGRPlayerLyricsOverlay *overlay){
+    overlay.queueCollapse=0;
+    overlay.thumb.accessibilityElementsHidden=NO;
+    UIView *info=sg_info.viewIfLoaded;
+    info.accessibilityElementsHidden=NO;
+    info.alpha=1;
+}
 static void fillStage(SGRPlayerLyricsOverlay *overlay, SGRLyricsLayout l) {
     if (sg_queue) {
-        overlay.queue.margin = round(MIN(CGRectGetMinX(l.thumb) - CGRectGetMinX(l.stage), CGRectGetMaxX(l.stage) - CGRectGetMaxX(l.thumb)));
+        SGRQueueView *queue=overlay.queue;
+        queue.margin = round(MIN(CGRectGetMinX(l.thumb) - CGRectGetMinX(l.stage), CGRectGetMaxX(l.stage) - CGRectGetMaxX(l.thumb)));
+        queue.trackHeadingHeight=l.queueHeading;
+        __weak SGRPlayerLyricsOverlay *weak=overlay;
+        queue.headingScrolled=^(CGFloat offset){
+            SGRPlayerLyricsOverlay *current=weak;
+            if(!current||!current.superview||!sg_open||!sg_queue)return;
+            if(fabs(current.queueCollapse-offset)<.25)return;
+            current.queueCollapse=offset;
+            if(!sg_moving){SGRLyricsLayout live=layoutIn(sg_host);if(live.ok)applyQueueHeading(current,live);}
+        };
         return;
     }
     overlay.lyrics.anchor = l.anchor - CGRectGetMinY(l.stage);
@@ -556,6 +605,7 @@ static void fillStage(SGRPlayerLyricsOverlay *overlay, SGRLyricsLayout l) {
 // measurement. Bounds and a center, not a frame, since both views can be under a transform.
 static void place(SGRPlayerLyricsOverlay *overlay, UIView *host, SGRLyricsLayout l) {
     overlay.frame = CGRectUnion(l.cover, CGRectUnion(l.thumb, l.stage));
+    overlay.clipsToBounds=sg_queue;
     CGRect cover = [overlay convertRect:l.cover fromView:host], stage = [overlay convertRect:l.stage fromView:host];
     overlay.thumb.bounds = (CGRect){CGPointZero, cover.size};
     overlay.thumb.center = CGPointMake(CGRectGetMidX(cover), CGRectGetMidY(cover));
@@ -895,6 +945,8 @@ static void setOpen(BOOL open, BOOL animated) {
     NSUInteger transition = ++sg_lyricsTransition;
     if (!open) setAlone(NO, NO);
     else if (host.window) sg_playerVisible = YES;
+    SGRPlayerLyricsOverlay *oldOverlay=objc_getAssociatedObject(host,&kOverlayKey);
+    BOOL closingCollapsed=!open&&sg_queue&&fabs(oldOverlay.queueCollapse)>.25;
     BOOL styled = SGRPlayerSkinShowing();   // it goes with this change as the lyrics open, and comes with it as they close
     sg_open = open;
     syncAwake();
@@ -909,6 +961,7 @@ static void setOpen(BOOL open, BOOL animated) {
         [UIView performWithoutAnimation:^{
             [overlay restoreCovers];
             [overlay removeFromSuperview];
+            if(sg_queue)resetQueueHeading(overlay);
             [overlay dropQueue];
             [overlay.thumb.layer removeAllAnimations];
             [overlay.stage.layer removeAllAnimations];
@@ -927,10 +980,12 @@ static void setOpen(BOOL open, BOOL animated) {
     CGAffineTransform away = thumbTransform(l);
     // Over an animated artwork or a full width cover the card is hidden, so the thumbnail fades where it sits rather than flying
     // to or from an empty slot. Under a style, and with a transcript, there is no slot at all.
-    BOOL fades = styled || l.words || SGRPlayerCoverReplaced();
+    BOOL fades = styled || l.words || SGRPlayerCoverReplaced() || closingCollapsed;
     // The state it starts from, so the animation has both ends of every value and nothing jumps into it.
-    overlay.thumb.transform = open && !fades ? CGAffineTransformIdentity : away;
-    overlay.thumb.alpha = open && fades ? 0 : 1;
+    if(!closingCollapsed){
+        overlay.thumb.transform = open && !fades ? CGAffineTransformIdentity : away;
+        overlay.thumb.alpha = open && fades ? 0 : 1;
+    }
     overlay.cover.layer.cornerRadius = thumbRadius(l, fades || !open);
     // Under Reduce Motion, and a style, the lines only fade, without growing.
     CGAffineTransform entering = styled || SGRReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeScale(kLyricsEnterScale, kLyricsEnterScale);
@@ -953,6 +1008,7 @@ static void setOpen(BOOL open, BOOL animated) {
     // Moves and fades apart, as in setAlone: Reduce Motion takes the move and keeps the thumbnail's fade over
     // an animated artwork and the chips'.
     void (^move)(void) = ^{
+        if(!open&&sg_queue)resetQueueHeading(overlay);
         overlay.thumb.transform = open || fades ? away : CGAffineTransformIdentity;
         overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
         if (!styled) placeTitleRow(l);
@@ -974,7 +1030,7 @@ static void setOpen(BOOL open, BOOL animated) {
         sg_moving = NO;
         // The video, its chip and the small cover, or the transcript, have left VoiceOver's reach, or are back in it.
         if (video) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
-        if (open) return;
+        if (open){if(sg_queue)applyQueueHeading(overlay,l);return;}
         if (styled) [UIView performWithoutAnimation:^{ placeTitleRow(l); }];
         [overlay restoreCovers];
         [overlay removeFromSuperview];
@@ -1021,9 +1077,10 @@ static void swap(void) {
     if (!l.ok || !overlay.superview) return;
     setAlone(NO, YES);
     sg_queue = !sg_queue;
+    if(!sg_queue){resetQueueHeading(overlay);overlay.thumb.alpha=sg_thumbKeptHidden?0:1;}
     l = layoutIn(host);
     [UIView transitionWithView:overlay.stage duration:kLyricsIn options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
-                    animations:^{ place(overlay, host, l); } completion:nil];
+                    animations:^{ place(overlay, host, l);overlay.thumb.transform=thumbTransform(l);placeTitleRow(l);if(sg_queue)applyQueueHeading(overlay,l); } completion:nil];
     tellLooking();
     syncAwake();
     SGRPlayerLyricsChanged();
@@ -1106,6 +1163,7 @@ static void replace(void) {
         overlay.lyrics.alpha = 1.0;
     }
     if (!sg_queue) overlay.lyrics.frame = overlay.stage.bounds;
+    else applyQueueHeading(overlay,l);
     [overlay hideCoverList:coverList(host, l)];
     [overlay hideSmallCover:l.small];
 }

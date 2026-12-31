@@ -5,6 +5,10 @@
 @interface SGRQueueView : UIView
 // From the view's sides to the covers and the handles.
 @property (nonatomic) CGFloat margin;
+// Measured cover/title area above the controls, in the same scrolling content.
+@property (nonatomic) CGFloat trackHeadingHeight;
+@property (nonatomic, copy) void (^headingScrolled)(CGFloat offset);
+@property (nonatomic, readonly) CGFloat headingOffset;
 @end
 
 // Whether the queue button opens this list now. Spotify's own page opens with the switch off, with Spotify's DJ or Vitrine

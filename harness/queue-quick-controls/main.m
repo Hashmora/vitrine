@@ -5,7 +5,7 @@ NSString *SGL(NSString *english){return english;}
 @property(nonatomic,strong)UIWindow *window;
 @property(nonatomic,strong)UIViewController *host;
 @property(nonatomic,strong)SGRQueueQuickControls *quick;
-@property(nonatomic,strong)UICollectionView *list;
+@property(nonatomic,strong)UICollectionView *list,*scrollProbe;
 @property(nonatomic,strong)UILabel *heading;
 @property(nonatomic)BOOL rows;
 @property(nonatomic)SGRQueueQuickInput input;
@@ -60,6 +60,10 @@ NSString *SGL(NSString *english){return english;}
             CGFloat width=buttons[0].bounds.size.width;
             BOOL equal=YES;for(UIButton*b in buttons)equal&=fabs(b.bounds.size.width-width)<.1&&b.bounds.size.height>=44;
             [self check:equal&&width>=44 text:@"equally spaced touch targets"];
+            CALayer *capsule=[buttons[0] valueForKey:@"capsule"];
+            [self check:capsule&&fabs(capsule.bounds.size.height-39)<.1&&fabs(capsule.bounds.size.width-(width-3))<.1 text:@"visible capsules smaller with unchanged accessible 44-point target"];
+            [self check:SGRQueueHeadingOffset(150,100,100)==50&&SGRQueueHeadingOffset(350,100,100)==100&&SGRQueueHeadingOffset(40,100,100)==0 text:@"heading displacement clamps to real measured spacer"];
+            [self check:SGRQueueHeadingOpacity(0,100)==1&&SGRQueueHeadingOpacity(25,100)>0&&SGRQueueHeadingOpacity(75,100)==0 text:@"heading fades before colliding with fixed navigation"];
             [self check:buttons[0].enabled&&buttons[1].enabled&&!buttons[2].enabled&&buttons[3].enabled&&buttons[4].enabled text:@"legitimate controls and readonly AutoMix"];
             self.quick.accent=[UIColor colorWithRed:.72 green:.18 blue:.23 alpha:1];
             CGFloat ar=0,ag=0,ab=0,aa=0,ir=0,ig=0,ib=0,ia=0;
@@ -144,6 +148,39 @@ NSString *SGL(NSString *english){return english;}
         [self after:2.5 block:^{
             BOOL stable=YES;for(UICollectionViewCell*c in self.list.visibleCells)stable&=c.alpha==1&&CGAffineTransformIsIdentity(c.transform);
             [self check:stable&&self.list.visibleCells.count>0 text:@"row entry completes with untouched geometry"];
+            // Exercise the same native spacer and sticky supplementary helper
+            // against a real compositional layout with an empty leading section.
+            UICollectionViewCompositionalLayout *probeLayout=[[UICollectionViewCompositionalLayout alloc]initWithSectionProvider:^NSCollectionLayoutSection *(NSInteger index,id<NSCollectionLayoutEnvironment> env){
+                if(index==0)return SGRQueueHeadingSpacer(140);
+                UICollectionLayoutListConfiguration *config=[[UICollectionLayoutListConfiguration alloc]initWithAppearance:UICollectionLayoutListAppearancePlain];
+                config.headerMode=UICollectionLayoutListHeaderModeSupplementary;config.headerTopPadding=0;config.showsSeparators=NO;
+                NSCollectionLayoutSection *section=[NSCollectionLayoutSection sectionWithListConfiguration:config layoutEnvironment:env];
+                if(index==1)SGRQueuePinContinueHeader(section);return section;
+            }];
+            self.scrollProbe=[[UICollectionView alloc]initWithFrame:CGRectMake(0,95,self.host.view.bounds.size.width,390) collectionViewLayout:probeLayout];
+            self.scrollProbe.backgroundColor=UIColor.blackColor;self.scrollProbe.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
+            [self.scrollProbe registerClass:UICollectionViewListCell.class forCellWithReuseIdentifier:@"row"];
+            [self.scrollProbe registerClass:UICollectionReusableView.class forSupplementaryViewOfKind:UICollectionElementKindSectionHeader withReuseIdentifier:@"testHead"];
+            self.scrollProbe.dataSource=self;[self.host.view addSubview:self.scrollProbe];[self.scrollProbe reloadData];[self.scrollProbe layoutIfNeeded];
+        }];
+        [self after:3.1 block:^{
+            UICollectionView *probe=self.scrollProbe;[probe layoutIfNeeded];
+            UICollectionViewLayoutAttributes *spacer=[probe layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader atIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
+            NSIndexPath *heading=[NSIndexPath indexPathForItem:0 inSection:1];
+            UICollectionViewLayoutAttributes *natural=[probe layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader atIndexPath:heading];
+            [self check:spacer&&fabs(spacer.frame.size.height-140)<1&&natural&&CGRectGetMinY(natural.frame)>=139 text:@"actual empty leading spacer reserves cover and pills and no fake row"];
+            probe.contentOffset=CGPointMake(0,245);[probe layoutIfNeeded];
+            UICollectionReusableView *visible=[probe supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:heading];
+            CGRect pinned=visible?[visible convertRect:visible.bounds toView:self.host.view]:CGRectNull;
+            [self check:visible&&!CGRectIsNull(pinned)&&fabs(CGRectGetMinY(pinned)-CGRectGetMinY(probe.frame))<2 text:@"actual Continue playing header pins at viewport top"];
+            probe.contentOffset=CGPointMake(0,probe.contentSize.height-probe.bounds.size.height);[probe layoutIfNeeded];
+            visible=[probe supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:heading];
+            CGRect final=visible?[visible convertRect:visible.bounds toView:self.host.view]:CGRectNull;
+            [self check:!visible||CGRectGetMaxY(final)<=CGRectGetMinY(probe.frame)+2 text:@"Continue playing releases after the next section"];
+            probe.contentOffset=CGPointMake(0,0);[probe layoutIfNeeded];
+            natural=[probe layoutAttributesForSupplementaryElementOfKind:UICollectionElementKindSectionHeader atIndexPath:heading];
+            [self check:natural&&CGRectGetMinY(natural.frame)>=139 text:@"returning to beginning restores cover spacer and real heading"];
+            [probe removeFromSuperview];self.scrollProbe=nil;
             NSUInteger pass=0;for(NSString*s in self.checks)if([s hasPrefix:@"PASS"])pass++;
             [self.checks addObject:[NSString stringWithFormat:@"%lu/%lu passed",(unsigned long)pass,(unsigned long)self.checks.count]];
             [[self.checks componentsJoinedByString:@"\n"] writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"verification.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -151,7 +188,12 @@ NSString *SGL(NSString *english){return english;}
     }
     return YES;
 }
-- (NSInteger)collectionView:(UICollectionView*)list numberOfItemsInSection:(NSInteger)section{return self.rows?12:0;}
+- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)list{return list==self.scrollProbe?3:1;}
+- (NSInteger)collectionView:(UICollectionView*)list numberOfItemsInSection:(NSInteger)section{return list==self.scrollProbe?(section==0?0:12):(self.rows?12:0);}
+- (UICollectionReusableView *)collectionView:(UICollectionView*)list viewForSupplementaryElementOfKind:(NSString*)kind atIndexPath:(NSIndexPath*)path{
+    UICollectionReusableView *view=[list dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:@"testHead" forIndexPath:path];
+    view.backgroundColor=path.section==0?UIColor.clearColor:UIColor.darkGrayColor;return view;
+}
 - (UICollectionViewCell*)collectionView:(UICollectionView*)list cellForItemAtIndexPath:(NSIndexPath*)path{
     UICollectionViewListCell*cell=[list dequeueReusableCellWithReuseIdentifier:@"row" forIndexPath:path];
     NSArray *titles=@[@"Morning Current",@"Soft Horizon",@"Quiet Circuit",@"Blue Window",@"Afterglow",@"Night Signal"];
