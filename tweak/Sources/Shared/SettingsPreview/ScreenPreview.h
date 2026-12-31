@@ -6,6 +6,11 @@
 typedef UIView *(^SGScreenPreviewDrawing)(NSInteger context, NSArray<SGModRow *> *rows);
 UIViewController *SGScreenPreviewPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections,
     NSString *footer, NSArray<NSString *> *contexts, NSArray<NSNumber *> *sectionContexts, SGScreenPreviewDrawing drawing);
+// Compact card-only variant, with the original contexts cycled by tapping the
+// sample (or VoiceOver activation) and still selected automatically by settings.
+UIViewController *SGScreenCompactPreviewPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections,
+    NSString *footer, NSArray<NSString *> *contexts, NSArray<NSNumber *> *sectionContexts, SGScreenPreviewDrawing drawing);
+
 
 // Convenience for independent original preview scenes. These do not read
 // account state, start playback, fetch content or change a preference.

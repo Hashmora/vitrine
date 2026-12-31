@@ -39,6 +39,10 @@ static NSArray<UIView*> *all(UIView *root){
     UIView *preview=part(self.page.view,@"contextual-screen-preview");
     [self check:preview.window&&self.selector.numberOfSegments==4 text:@"real dedicated Liked Songs settings page"];
     [self check:self.page.previewStays text:@"pinned preview"];
+    [self check:self.selector.hidden&&part(self.card,@"contextual-screen-status").hidden&&preview.bounds.size.height<=180 text:@"single compact card without duplicate selector/status"];
+    [preview accessibilityActivate];
+    [self check:self.selector.selectedSegmentIndex==1 text:@"accessible card tap cycles the illustrative context"];
+    [self choose:0];
     CGFloat y=[preview convertRect:preview.bounds toView:self.window].origin.y;
     CGFloat height=preview.bounds.size.height;
     SGModRow *colors=self.page.settingsSections[0].rows[0];NSArray<UIControl*>*cards=[self colors];
