@@ -87,13 +87,13 @@
 
 - (CGSize)sizeThatFits:(CGSize)size {
     CGFloat barHeight = [_tabBar sizeThatFits:CGSizeMake(size.width, CGFLOAT_MAX)].height;
-    return CGSizeMake(size.width, MAX(1, MIN(232,size.width*.61)) + MAX(0,barHeight-56));
+    return CGSizeMake(size.width, MAX(1, MIN(210,size.width*.55)) + MAX(0,barHeight-56));
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat full=self.bounds.size.width, column=MAX(1,full-16), height=[_tabBar sizeThatFits:CGSizeMake(column,CGFLOAT_MAX)].height;
-    CGFloat bottom=MAX(1,self.bounds.size.height-10), top=MAX(12,bottom-height-64);
+    CGFloat bottom=MAX(1,self.bounds.size.height-2), top=MAX(12,bottom-height-64);
     _shelf.frame=CGRectMake(0,0,full,MAX(1,top+18));
     CGFloat art=(full-32-16)/3;
     for(NSUInteger i=0;i<3;i++) _covers[i].frame=CGRectMake(16+i*(art+8),14,art,art);

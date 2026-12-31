@@ -219,7 +219,7 @@ static NSArray *visibleSubviews(UIView *view) {
     UITableViewCell *changedCell=[native tableView:native.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
     SGMiniPlayerPreview *changedMini=(SGMiniPlayerPreview *)find(changedCell,SGMiniPlayerPreview.class);
     [changedCell layoutIfNeeded]; [changedMini layoutIfNeeded];
-    [self check:[changedMini.accessibilityValue containsString:@"Artist"] text:@"native two-line sample follows stored option"];
+    [self check:[changedMini.accessibilityValue containsString:@"The Weeknd"] text:@"native two-line sample follows stored option"];
     [self check:visibleSubviews(changedMini.subviews.firstObject).count>=initialCount text:@"native sample reflects configured controls"];
     SGSetEnabled(SGHideBarConnect,NO);
     SGSetFlagOverride(@"ios-feature-nowplayingbar.two_lines_information_unit",nil);

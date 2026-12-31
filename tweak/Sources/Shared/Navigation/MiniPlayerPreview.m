@@ -2,6 +2,8 @@
 #import "Settings/SGModPage.h"
 #import "MiniPlayerPreview.h"
 
+static NSString *const kSampleTitle=@"Starboy", *const kSampleArtist=@"The Weeknd";
+
 // Original vector covers, cached once. No external images or network.
 UIImage *SGMiniPreviewArtwork(NSUInteger index) {
     static NSArray<UIImage *> *images;
@@ -12,7 +14,25 @@ UIImage *SGMiniPreviewArtwork(NSUInteger index) {
         for(NSUInteger i=0;i<colors.count;i++) {
             UIImage *cover=[[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(128,128)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
                 [SGColorRGB(colors[i].integerValue) setFill]; UIRectFill(CGRectMake(0,0,128,128));
-                UIColor *dark=SGColorRGB(i==0?0x101D3F:i==1?0x13353F:0x111113);
+                if(i==0) {
+                    // Original graphic: a deep-blue burst over a red night sky.
+                    [SGColorRGB(0x101D3F) setFill];
+                    UIBezierPath *halo=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(12,26,104,104)]; [halo fill];
+                    UIBezierPath *burst=[UIBezierPath bezierPath];
+                    [burst moveToPoint:CGPointMake(64,39)];
+                    [burst addLineToPoint:CGPointMake(72,73)]; [burst addLineToPoint:CGPointMake(104,81)];
+                    [burst addLineToPoint:CGPointMake(72,90)]; [burst addLineToPoint:CGPointMake(64,119)];
+                    [burst addLineToPoint:CGPointMake(56,90)]; [burst addLineToPoint:CGPointMake(24,81)];
+                    [burst addLineToPoint:CGPointMake(56,73)]; [burst closePath];
+                    [SGColorRGB(0x417FED) setFill]; [burst fill];
+                    NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new]; paragraph.alignment=NSTextAlignmentCenter;
+                    [@"STARBOY" drawInRect:CGRectMake(4,4,120,21) withAttributes:@{
+                        NSFontAttributeName:[UIFont systemFontOfSize:17 weight:UIFontWeightHeavy],
+                        NSForegroundColorAttributeName:SGColorRGB(0xF9D54A), NSParagraphStyleAttributeName:paragraph
+                    }];
+                    return;
+                }
+                UIColor *dark=SGColorRGB(i==1?0x13353F:0x111113);
                 [dark setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(28,26,72,100) cornerRadius:32] fill];
                 for(NSUInteger j=0;j<12;j++) {
                     [[UIColor colorWithWhite:1 alpha:.12] setStroke];
@@ -22,6 +42,7 @@ UIImage *SGMiniPreviewArtwork(NSUInteger index) {
                 }
                 [SGColorRGB(i==0?0xF9D54A:0xA6DDE0) setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(45,34,38,38)] fill];
                 [dark setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(40,55,48,53) cornerRadius:19] fill];
+
             }];
             [covers addObject:cover];
         }
@@ -30,7 +51,7 @@ UIImage *SGMiniPreviewArtwork(NSUInteger index) {
     return images[index%images.count];
 }
 
-// Use synthetic artwork and localized generic track names. Swiping only changes this sample.
+// Original illustration and a Starboy sample label. Swiping changes only this demo.
 @implementation SGMiniPlayerPreview {
     UIView *_plate, *_tint, *_art, *_progress;
     UIImageView *_artMark, *_play, *_next, *_device, *_like, *_queue;
@@ -100,8 +121,8 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
                         [UIColor colorWithRed:0.47 green:0.29 blue:0.49 alpha:1],
                         [UIColor colorWithRed:0.15 green:0.41 blue:0.37 alpha:1]];
     _art.backgroundColor = colors[_sample]; _artMark.image=SGMiniPreviewArtwork(_sample);
-    _track.text = [NSString stringWithFormat:@"%@ %lu", SGL(@"Track"), (unsigned long)_sample + 1];
-    _artist.text = SGL(@"Artist");
+    _track.text = _sample == 0 ? kSampleTitle : [NSString stringWithFormat:@"%@ %lu", SGL(@"Track"), (unsigned long)_sample + 1];
+    _artist.text = _sample == 0 ? kSampleArtist : SGL(@"Artist");
     self.accessibilityValue = _state.twoLines ? [NSString stringWithFormat:@"%@, %@", _track.text, _artist.text] : _track.text;
 }
 
