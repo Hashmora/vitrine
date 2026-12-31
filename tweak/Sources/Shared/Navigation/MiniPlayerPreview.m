@@ -1,5 +1,34 @@
 #import "Core/SGCore.h"
+#import "Settings/SGModPage.h"
 #import "MiniPlayerPreview.h"
+
+// Original vector covers, cached once. No external images or network.
+UIImage *SGMiniPreviewArtwork(NSUInteger index) {
+    static NSArray<UIImage *> *images;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray<UIImage *> *covers=[NSMutableArray array];
+        NSArray<NSNumber *> *colors=@[@0xBB1D45,@0x157B81,@0x302E39];
+        for(NSUInteger i=0;i<colors.count;i++) {
+            UIImage *cover=[[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(128,128)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                [SGColorRGB(colors[i].integerValue) setFill]; UIRectFill(CGRectMake(0,0,128,128));
+                UIColor *dark=SGColorRGB(i==0?0x101D3F:i==1?0x13353F:0x111113);
+                [dark setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(28,26,72,100) cornerRadius:32] fill];
+                for(NSUInteger j=0;j<12;j++) {
+                    [[UIColor colorWithWhite:1 alpha:.12] setStroke];
+                    UIBezierPath *path=[UIBezierPath bezierPath];
+                    [path moveToPoint:CGPointMake(0,10+j*10)]; [path addLineToPoint:CGPointMake(128,4+j*10+(j%3)*3)];
+                    path.lineWidth=.8; [path stroke];
+                }
+                [SGColorRGB(i==0?0xF9D54A:0xA6DDE0) setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(45,34,38,38)] fill];
+                [dark setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(40,55,48,53) cornerRadius:19] fill];
+            }];
+            [covers addObject:cover];
+        }
+        images=[covers copy];
+    });
+    return images[index%images.count];
+}
 
 // Use synthetic artwork and localized generic track names. Swiping only changes this sample.
 @implementation SGMiniPlayerPreview {
@@ -39,7 +68,7 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
     _art = [UIView new];
     _art.accessibilityIdentifier = @"mini-player-preview-artwork";
     _art.layer.cornerCurve = kCACornerCurveContinuous;
-    _artMark = mark(@"music.note", 18);
+    _art.clipsToBounds=YES; _artMark=[UIImageView new]; _artMark.contentMode=UIViewContentModeScaleAspectFill;
     [_art addSubview:_artMark];
     _track = textLabel(13, UIColor.whiteColor);
     _artist = textLabel(11, [UIColor colorWithWhite:1 alpha:0.72]);
@@ -70,7 +99,7 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
     NSArray *colors = @[[UIColor colorWithRed:0.24 green:0.39 blue:0.62 alpha:1],
                         [UIColor colorWithRed:0.47 green:0.29 blue:0.49 alpha:1],
                         [UIColor colorWithRed:0.15 green:0.41 blue:0.37 alpha:1]];
-    _art.backgroundColor = colors[_sample];
+    _art.backgroundColor = colors[_sample]; _artMark.image=SGMiniPreviewArtwork(_sample);
     _track.text = [NSString stringWithFormat:@"%@ %lu", SGL(@"Track"), (unsigned long)_sample + 1];
     _artist.text = SGL(@"Artist");
     self.accessibilityValue = _state.twoLines ? [NSString stringWithFormat:@"%@, %@", _track.text, _artist.text] : _track.text;
@@ -108,7 +137,7 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
     CGFloat art = _state.compact ? 30 : 36;
     _art.frame = CGRectMake(10, (height - art) / 2, art, art);
     _art.layer.cornerRadius = _state.circle ? art / 2 : 6.5;
-    _artMark.frame = CGRectInset(_art.bounds, 6, 6);
+    _artMark.frame = _art.bounds;
     CGFloat left = CGRectGetMaxX(_art.frame) + 8, right = width - 10;
     // Keep at least a readable sample title; narrower previews omit secondary controls before clipping them.
     CGFloat buttonWidth = width < 220 ? 22 : 28;

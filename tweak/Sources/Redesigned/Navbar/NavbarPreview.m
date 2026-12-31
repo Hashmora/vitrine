@@ -6,11 +6,26 @@
     SGMiniPlayerPreview *_miniPlayer;
     UISegmentedControl *_mode;
     UIImageView *_leading, *_trailing;
+    UIButton *_shelf;
+    UIImageView *_covers[3];
     BOOL _compactTabs;
 }
 
 - (instancetype)initWithTabBar:(UIView *)tabBar {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    self.backgroundColor=UIColor.blackColor; self.layer.cornerRadius=25;
+    self.layer.cornerCurve=kCACornerCurveContinuous; self.layer.borderWidth=1;
+    self.layer.borderColor=[UIColor colorWithWhite:1 alpha:.15].CGColor; self.clipsToBounds=YES;
+    _shelf=[UIButton buttonWithType:UIButtonTypeCustom]; _shelf.accessibilityLabel=SGL(@"Tab bar preview");
+    _shelf.accessibilityHint=SGL(@"Shows the next step"); _shelf.accessibilityIdentifier=@"navbar-preview-shelf";
+    [_shelf addTarget:self action:@selector(toggleSampleMode) forControlEvents:UIControlEventTouchUpInside];
+    [self addSubview:_shelf];
+    for(NSUInteger i=0;i<3;i++) {
+        UIImageView *cover=[[UIImageView alloc] initWithImage:SGMiniPreviewArtwork(i)];
+        cover.contentMode=UIViewContentModeScaleAspectFill; cover.clipsToBounds=YES;
+        cover.layer.cornerRadius=9; cover.layer.cornerCurve=kCACornerCurveContinuous;
+        [_shelf addSubview:cover]; _covers[i]=cover;
+    }
     _tabBar = tabBar;
     [self addSubview:_tabBar];
     _miniPlayer = [SGMiniPlayerPreview new];
@@ -19,7 +34,7 @@
     _mode.selectedSegmentIndex = 0;
     _mode.accessibilityLabel = SGL(@"Tab bar preview");
     [_mode addTarget:self action:@selector(modePicked:) forControlEvents:UIControlEventValueChanged];
-    [self addSubview:_mode];
+    _mode.hidden=YES; [self addSubview:_mode];
     _leading = [UIImageView new];
     _trailing = [UIImageView new];
     for (UIImageView *icon in @[_leading, _trailing]) {
@@ -44,6 +59,10 @@
 
 - (void)selectExpanded { _mode.selectedSegmentIndex = 0; }
 
+- (void)toggleSampleMode {
+    if (![_mode isEnabledForSegmentAtIndex:1]) return;
+    _mode.selectedSegmentIndex=self.minimized?0:1; [self modePicked:_mode];
+}
 - (void)modePicked:(UISegmentedControl *)sender { if (self.modeChanged) self.modeChanged(); }
 
 - (void)showState:(SGMiniPlayerPreviewState)state leading:(UIImage *)leading trailing:(UIImage *)trailing
@@ -68,25 +87,26 @@
 
 - (CGSize)sizeThatFits:(CGSize)size {
     CGFloat barHeight = [_tabBar sizeThatFits:CGSizeMake(size.width, CGFLOAT_MAX)].height;
-    return CGSizeMake(size.width, 32 + 8 + 64 + barHeight);
+    return CGSizeMake(size.width, MAX(1, MIN(232,size.width*.61)) + MAX(0,barHeight-56));
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat column = self.bounds.size.width;
-    CGFloat height = [_tabBar sizeThatFits:CGSizeMake(column, CGFLOAT_MAX)].height;
-    _mode.frame = CGRectMake(0, 0, column, 32);
-    CGFloat top = CGRectGetMaxY(_mode.frame) + 8;
-    _tabBar.frame = CGRectMake(0, top + 64, column, height);
-    CGFloat circle = MIN(_compactTabs ? 48 : 56, MAX(40, floor(column * 0.18)));
-    CGFloat mid = top + (64 + height - circle) / 2;
-    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    CGFloat leading = self.minimized && !_leading.hidden ? circle + 6 : 0;
-    CGFloat trailing = self.minimized && !_trailing.hidden ? circle + 6 : 0;
-    _miniPlayer.frame = CGRectMake(rtl ? trailing : leading, self.minimized ? mid + (circle - 62) / 2 : top,
-                                  MAX(0, column - leading - trailing), 62);
-    _leading.frame = CGRectMake(rtl ? column - circle : 0, mid, circle, circle);
-    _trailing.frame = CGRectMake(rtl ? 0 : column - circle, mid, circle, circle);
-    _leading.layer.cornerRadius = _trailing.layer.cornerRadius = circle / 2;
+    CGFloat full=self.bounds.size.width, column=MAX(1,full-16), height=[_tabBar sizeThatFits:CGSizeMake(column,CGFLOAT_MAX)].height;
+    CGFloat bottom=MAX(1,self.bounds.size.height-10), top=MAX(12,bottom-height-64);
+    _shelf.frame=CGRectMake(0,0,full,MAX(1,top+18));
+    CGFloat art=(full-32-16)/3;
+    for(NSUInteger i=0;i<3;i++) _covers[i].frame=CGRectMake(16+i*(art+8),14,art,art);
+    _tabBar.frame=CGRectMake(8,top+64,column,height);
+    CGFloat circle=MIN(_compactTabs?48:56,MAX(40,floor(column*.18)));
+    CGFloat mid=bottom-(circle+6);
+    BOOL rtl=self.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat leading=self.minimized&&!_leading.hidden?circle+6:0;
+    CGFloat trailing=self.minimized&&!_trailing.hidden?circle+6:0;
+    _miniPlayer.frame=CGRectMake(8+(rtl?trailing:leading),self.minimized?mid+(circle-62)/2:top,MAX(0,column-leading-trailing),62);
+    _leading.frame=CGRectMake(rtl?full-8-circle:8,mid,circle,circle);
+    _trailing.frame=CGRectMake(rtl?8:full-8-circle,mid,circle,circle);
+    _leading.layer.cornerRadius=_trailing.layer.cornerRadius=circle/2;
+
 }
 @end

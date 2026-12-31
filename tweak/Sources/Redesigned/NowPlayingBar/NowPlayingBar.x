@@ -1924,7 +1924,8 @@ static void styleNowPlayingBar(UIViewController *container) {
     SGForEachView(bar, ^(UIView *v) {
         if (![v isKindOfClass:UIVisualEffectView.class] && !SGKeepsColor(v) && !SGRIsStripAvatar(v) && SGIsVisibleColor(v.layer.backgroundColor)) {
             [sgr_nowPlayingPainted addObject:v];
-            SGRRememberMiniPlayerCardPaint(v, [UIColor colorWithCGColor:v.layer.backgroundColor]);
+            CGColorRef paint = v.layer.backgroundColor;
+            if (paint) SGRRememberMiniPlayerCardPaint(v, [UIColor colorWithCGColor:paint]);
         }
     });
     // The card stays while it still holds the track with no strip in it, whatever Spotify paints after.

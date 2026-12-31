@@ -896,9 +896,9 @@ static const CGFloat kCheckCenter = 26;   // a 17pt symbol at a row's 16pt margi
     NSDictionary *first = nil, *last = nil;
     NSArray *apart = SGEnabled(SGRKeyNavbar) ? SGRNavbarSplitShown() : @[];
     NSSet *apartIDs = [NSSet setWithArray:[apart valueForKey:SGRNavbarID]];
-    for (NSDictionary *entry in shown) if (![apartIDs containsObject:entry[SGRNavbarID]]) {
-        first = entry;
-        break;
+    for (NSDictionary *entry in shown) {
+        NSString *identifier=entry[SGRNavbarID];
+        if (identifier && ![apartIDs containsObject:identifier]) { first=entry; break; }
     }
     first = first ?: shown.firstObject;
     if (apart.count) last = apart.lastObject;

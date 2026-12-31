@@ -129,11 +129,11 @@ static void runPinnedPreviewChecks(SGModPage *page) {
     CGRect far = [preview convertRect:preview.bounds toView:window];
     check(fabs(CGRectGetMinY(initial)-CGRectGetMinY(far)) < 1 && table.contentOffset.y > start + 180,
           @"pinned while scrolling to Mini player controls");
-    CGPoint tapPoint = [mode convertPoint:CGPointMake(CGRectGetMidX(mode.bounds), CGRectGetMidY(mode.bounds)) toView:window];
+    UIButton *shelf=nil; for(UIView *view in preview.subviews) if ([view.accessibilityIdentifier isEqualToString:@"navbar-preview-shelf"]) shelf=(UIButton *)view;
+    CGPoint tapPoint = [shelf convertPoint:CGPointMake(CGRectGetMidX(shelf.bounds), 12) toView:window];
     UIView *hit = [window hitTest:tapPoint withEvent:nil];
-    check(hit == mode || [hit isDescendantOfView:mode], @"pinned segmented control receives hits over scrolled rows");
-    mode.selectedSegmentIndex = 1;
-    [mode sendActionsForControlEvents:UIControlEventValueChanged];
+    check(mode.hidden && shelf && (hit == shelf || [hit isDescendantOfView:shelf]), @"pinned album shelf receives hits without a visible mode selector");
+    [shelf sendActionsForControlEvents:UIControlEventTouchUpInside];
     [page.view layoutIfNeeded];
     check(preview.minimized, @"switch to Minimized while scrolled");
     NSString *before = mini.accessibilityValue;
@@ -165,7 +165,7 @@ static void runPinnedPreviewChecks(SGModPage *page) {
         NSIndexPath *lastPath = [NSIndexPath indexPathForRow:lastRow inSection:lastSection];
         [table scrollToRowAtIndexPath:lastPath atScrollPosition:UITableViewScrollPositionBottom animated:NO];
         [page.view setNeedsLayout]; [page.view layoutIfNeeded]; [table layoutIfNeeded];
-        scroll(table.contentOffset.y);
+        scroll(MAX(table.contentOffset.y,table.contentSize.height-table.bounds.size.height+table.adjustedContentInset.bottom));
         CGRect pinned = [preview convertRect:preview.bounds toView:window];
         check(fabs(CGRectGetMinY(initial)-CGRectGetMinY(pinned)) < 1, @"pinned through final settings row");
         UITableViewCell *lastCell = [table cellForRowAtIndexPath:lastPath];
