@@ -287,7 +287,7 @@ const char *const SGLanguage_zh_Hans[] = {
     "Pulse", "脉动",
     "Reset zone", "重置区域",
     "Reset all zones", "重置所有区域",
-    "Preview only. The player lighting is not applied yet.", "仅预览。灯光尚未应用于播放器。",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "灯光跟随重新设计的播放器。遮挡或不支持的界面保持不变。",
     "The pulse is decorative and not synchronized with music.", "脉动仅为装饰，不与音乐同步。",
     "Artwork", "封面图",
     "Artwork background", "封面图背景",

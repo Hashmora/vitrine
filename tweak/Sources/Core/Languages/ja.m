@@ -287,7 +287,7 @@ const char *const SGLanguage_ja[] = {
     "Pulse", "パルス",
     "Reset zone", "ゾーンをリセット",
     "Reset all zones", "すべてのゾーンをリセット",
-    "Preview only. The player lighting is not applied yet.", "プレビューのみ。プレーヤーの照明はまだ適用されていません。",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "照明はリデザインされたプレーヤーに従います。隠れた画面や非対応の画面は変更されません。",
     "The pulse is decorative and not synchronized with music.", "パルスは装飾用で、音楽とは同期しません。",
     "Artwork", "アートワーク",
     "Artwork background", "アートワークの背景",

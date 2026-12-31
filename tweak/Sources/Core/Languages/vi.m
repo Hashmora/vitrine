@@ -287,7 +287,7 @@ const char *const SGLanguage_vi[] = {
     "Pulse", "Nhấp nháy",
     "Reset zone", "Đặt lại vùng",
     "Reset all zones", "Đặt lại tất cả vùng",
-    "Preview only. The player lighting is not applied yet.", "Chỉ xem trước. Ánh sáng chưa được áp dụng cho trình phát.",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "Ánh sáng theo trình phát được thiết kế lại. Màn hình bị che hoặc không hỗ trợ vẫn không đổi.",
     "The pulse is decorative and not synchronized with music.", "Nhịp sáng chỉ để trang trí, không đồng bộ với nhạc.",
     "Artwork", "Ảnh bìa",
     "Artwork background", "Nền ảnh bìa",

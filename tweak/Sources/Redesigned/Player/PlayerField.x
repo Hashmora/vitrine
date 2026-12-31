@@ -19,6 +19,8 @@
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Player.h"
+#import "Lighting/LightZones.h"
+#import "Shared/Player/PlayerEvents.h"
 #import "Redesigned/Theme/PlayerSkin.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 
@@ -56,8 +58,23 @@ static BOOL fieldHeld(void) {
     return SGPlayerState().isPaused || SGRPlayerMotionShowing() || SGRPlayerVisualiserShowing() || SGRPlayerSkinShowing();
 }
 
+void SGRPlayerLightingRefresh(void) {
+    SGRArtworkField *field=sg_field;
+    if(!field)return;
+    if(!SGRLightEnabled()){SGRLightRemove(field);return;}
+    BOOL visible=SGPlayerIsOpen()&&!SGRPlayerIsTransitioning()&&!SGRPlayerCoveredBySheet()&&!SGRCoveredByWindow(field)&&
+      !SGRPlayerMotionShowing()&&!SGRPlayerVisualiserShowing()&&!SGRPlayerSkinShowing()&&!SGRPlayerVideoShowing();
+    if(!visible){SGRLightRemove(field);return;}
+    CGRect viewport=SGRLightViewportIn(field);
+    CGRect art=(SGRPlayerLyricsOpen()||SGRPlayerQueueOpen()||SGRPlayerStageOpen())?CGRectNull:SGRPlayerCoverFrameIn(field);
+    CGRect controls=SGRPlayerLightControlsIn(field);
+    UIColor *palette=SGRLightTintForFieldColor(field.fieldColor,SGRNowPlayingArtwork(NULL,NULL)!=nil);
+    SGRLightApply(field,viewport,art,controls,palette,visible,!SGPlayerState().isPaused);
+}
+
 void SGRPlayerHoldField(void) {
     sg_field.motionHeld = fieldHeld();
+    SGRPlayerLightingRefresh();
 }
 
 #pragma mark - the field
@@ -142,6 +159,7 @@ static SGRArtworkField *fieldIn(UIView *plane) {
     if (!CGRectEqualToRect(field.frame, plane.bounds)) field.frame = plane.bounds;
     SGRPlayerMotionFieldLaidOut();
     SGRPlayerVisualiserUpdate();
+    SGRPlayerLightingRefresh();
 }
 
 - (void)backgroundViewModel:(id)model didChangeColor:(id)color playerState:(id)state {
@@ -275,7 +293,13 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
     SGAddPlayerStateObserver(sg_coverWatcher);
     [NSNotificationCenter.defaultCenter addObserverForName:SGRNowPlayingArtworkDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         showArtwork(sg_field, YES);
+        SGRPlayerLightingRefresh();
     }];
+    for (NSNotificationName name in @[SGRLightZonesChanged,SGRFieldColorChangedNotification,SGPlayerTransitionNotification,SGPlayerTransitionEndedNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note){
+            dispatch_async(dispatch_get_main_queue(),^{SGRPlayerLightingRefresh();});
+        }];
+    }
     SGRequireClasses(@[
         @"_TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController",
         @"_TtC35NowPlaying_ContentLayerPlatformImpl24AccessibleCollectionView",

@@ -112,7 +112,7 @@ UIViewController *SGRLightSettingsPage(void){
     SGModRow *reset=SGEraseRow(@"Reset zone",nil,^{SGRLightResetZone(weakPage.selectedZone);[weakPage refreshZone];});
     SGModRow *resetAll=SGEraseRow(@"Reset all zones",nil,^{SGRLightResetAll();[weakPage refreshZone];});
     SGRLightPage *page=[[SGRLightPage alloc]initWithTitle:@"Light Zones" intro:nil sections:@[
-        SGNotedSection(nil,@[master],@"Preview only. The player lighting is not applied yet."),
+        SGNotedSection(nil,@[master],@"Lighting follows the redesigned player. Covered or unsupported screens stay unchanged."),
         SGNotedSection(@"Light Zones",@[mode,color,brightness,spread,pulse,speed],@"The pulse is decorative and not synchronized with music."),
         SGSection(nil,@[reset,resetAll])
     ] footer:nil];

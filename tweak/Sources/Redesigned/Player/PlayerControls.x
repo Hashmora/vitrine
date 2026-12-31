@@ -26,6 +26,7 @@
 #import "Shared/SponsorBlock/SGSponsorBlockOverlay.h"
 #import "PlayerChip.h"
 #import "Player.h"
+#import "Lighting/LightZones.h"
 #import "PlayerChorus.h"
 
 static const CGFloat kSkipGlyphSize = 32, kPlayGlyphSize = 44;
@@ -43,6 +44,12 @@ static CFTimeInterval sg_tappedUntil;
 static BOOL sg_tappedPaused;
 static __weak SGRGlyphView *sg_playGlyph;
 static __weak UIView *sg_controlsHost;
+static __weak UIView *sg_lightControlsRow;
+CGRect SGRPlayerLightControlsIn(UIView *field){
+    UIView *row=sg_lightControlsRow;if(!row.window||row.window!=field.window)return CGRectNull;
+    for(UIView*v=row;v&&v!=row.window;v=v.superview)if(v.hidden||v.alpha<.01)return CGRectNull;
+    return [field convertRect:row.bounds fromView:row];
+}
 
 void SGRPlayerVanish(UIView *view) {
     if (!view) return;
@@ -327,6 +334,7 @@ void SGRPlayerPlayGlyphIn(UIView *host) {
     skipGlyph(host, @"SPTNowPlayingNextTrackButton", &kNextKey, @"forward.fill");
     SGRPlayerPlayGlyphIn(host);
     hideShuffleAndRepeat(host, row);
+    sg_lightControlsRow=row;SGRPlayerLightingRefresh();
 }
 %end
 

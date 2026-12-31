@@ -43,6 +43,8 @@
 #import "Shared/VitrineDJ/VitrineDJ.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Player.h"
+#import "Lighting/LightZones.h"
+#import "Redesigned/ContextMenu/ContextMenu.h"
 #import "SGRLyricLine.h"
 #import "PlayerChorus.h"
 #import "PlayerLandscape.h"
@@ -169,6 +171,7 @@ static id<SPTPlayer> player(void) {
 
 - (void)colorArtist {
     _artist.textColor = SGRPlayerArtistColor(_field);
+    [self refreshLights];
 }
 
 - (void)applyFonts {
@@ -329,6 +332,7 @@ static id<SPTPlayer> player(void) {
     [center addObserver:self selector:@selector(artworkChanged) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(colorArtist) name:SGRFieldColorChangedNotification object:_field];
     [center addObserver:self selector:@selector(holdField) name:SGRPlayerMotionDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(refreshLights) name:SGRLightZonesChanged object:nil];
     [center addObserver:self selector:@selector(showRoute) name:SGRPlayerRouteDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(wake) name:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(wake) name:UIAccessibilitySwitchControlStatusDidChangeNotification object:nil];
@@ -363,6 +367,7 @@ static id<SPTPlayer> player(void) {
 - (void)fadeControls {
     _controls.alpha = [self linesOverControls] ? 0 : 1;
     _volume.alpha = _controls.alpha;
+    [self refreshLights];
 }
 
 // The lyrics have taken the place of the controls, which they do not beside them.
@@ -471,6 +476,7 @@ static id<SPTPlayer> player(void) {
     [super viewDidLayoutSubviews];
     if (_sides.two) {
         [self layOutSides];
+        [self refreshLights];
         return;
     }
     CGFloat width = self.view.bounds.size.width, height = self.view.bounds.size.height, rows = MIN(height, kTallest);
@@ -489,6 +495,7 @@ static id<SPTPlayer> player(void) {
     _volume.frame = CGRectMake(left, row(kVolumeRow) - kVolumeHeight / 2, column, kVolumeHeight);
     [self placeFoot:round(height - (1 - kFootRow) * rows) left:left right:right];
     [self placeStage];
+    [self refreshLights];
 }
 
 - (void)placeStage {
@@ -562,6 +569,16 @@ static id<SPTPlayer> player(void) {
 // Still under a clip, as the portrait player's field is: two moving pictures would each cost their own.
 - (void)holdField {
     _field.motionHeld = SGPlayerState().isPaused || SGRPlayerMotionClip(NULL);
+    [self refreshLights];
+}
+- (void)refreshLights {
+    if(!_field||!SGRLightEnabled()){SGRLightRemove(_field);return;}
+    BOOL visible=self.viewIfLoaded.window&&!self.presentedViewController&&!SGRCoveredByWindow(self.view)&&!SGRPlayerMotionClip(NULL)&&!SGRPlayerVideoShowing()&&!SGRSystemMenuShowsSheet();
+    if(!visible){SGRLightRemove(_field);return;}
+    CGRect art=_cover.hidden||_cover.alpha<.01?CGRectNull:[_field convertRect:_cover.bounds fromView:_cover];
+    CGRect controls=_controls.alpha<.01||_controls.hidden?CGRectNull:[_field convertRect:CGRectUnion(_previous.frame,CGRectUnion(_play.frame,_next.frame)) fromView:_controls];
+    UIColor *palette=SGRLightTintForFieldColor(_field.fieldColor,SGRNowPlayingArtwork(NULL,NULL)!=nil);
+    SGRLightApply(_field,SGRLightViewportIn(_field),art,controls,palette,visible,!SGPlayerState().isPaused);
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {

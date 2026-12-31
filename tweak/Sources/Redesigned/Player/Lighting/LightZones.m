@@ -1,6 +1,7 @@
 #import "LightZones.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import <stdatomic.h>
 NSNotificationName const SGRLightZonesChanged=@"SGRLightZonesChanged";
 static NSString *key(SGRLightZone zone){
     return @[@"spotifyglass.redesign.player.lightZones.edge",@"spotifyglass.redesign.player.lightZones.rim",
@@ -31,7 +32,13 @@ SGRLightSpec SGRLightRead(SGRLightZone zone){
     return (SGRLightSpec){mode>SGRLightFromArtwork?SGRLightNone:mode,(NSInteger)((m>>16)&0xffffff),
         percent((m>>2)&127),percent((m>>9)&127),percent((m>>41)&127),(BOOL)((m>>40)&1)};
 }
-void SGRLightNotify(void){[NSNotificationCenter.defaultCenter postNotificationName:SGRLightZonesChanged object:nil];}
+static _Atomic uint64_t revision=1;
+uint64_t SGRLightRevision(void){
+    static dispatch_once_t once;
+    dispatch_once(&once,^{SGObservePrefs(^{atomic_fetch_add_explicit(&revision,1,memory_order_relaxed);});});
+    return atomic_load_explicit(&revision,memory_order_relaxed);
+}
+void SGRLightNotify(void){atomic_fetch_add_explicit(&revision,1,memory_order_relaxed);[NSNotificationCenter.defaultCenter postNotificationName:SGRLightZonesChanged object:nil];}
 void SGRLightWrite(SGRLightZone zone,SGRLightSpec spec){if(valid(zone)){SGSetInt(key(zone),(NSInteger)pack(spec));SGRLightNotify();}}
 void SGRLightResetZone(SGRLightZone zone){if(valid(zone))SGRLightWrite(zone,defaults(zone));}
 void SGRLightResetAll(void){for(int i=0;i<SGRLightZoneCount;i++)[NSUserDefaults.standardUserDefaults removeObjectForKey:key(i)];SGSetEnabled(SGRKeyLightZones,NO);SGPrefsChanged();SGRLightNotify();}
@@ -42,6 +49,8 @@ NSString *SGRLightSummary(void){return SGRLightEnabled()?@"On":@"Off";}
 @implementation SGRLightDecoration {
     CAShapeLayer *_edge,*_rim;
     CAGradientLayer *_artwork,*_controls;
+    BOOL _cached,_lastEnabled,_lastMotion;CGRect _lastBounds,_lastArt,_lastControls;
+    uint64_t _lastSpecs[4];UIColor *_lastPalette;
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if(!(self=[super initWithFrame:frame]))return nil;
@@ -62,12 +71,12 @@ NSString *SGRLightSummary(void){return SGRLightEnabled()?@"On":@"Off";}
 - (void)dealloc{[NSNotificationCenter.defaultCenter removeObserver:self];}
 - (void)setArtworkRect:(CGRect)r{if(!CGRectEqualToRect(_artworkRect,r)){_artworkRect=r;[self setNeedsLayout];}}
 - (void)setControlsRect:(CGRect)r{if(!CGRectEqualToRect(_controlsRect,r)){_controlsRect=r;[self setNeedsLayout];}}
-- (void)setArtworkColor:(UIColor *)c{if(![_artworkColor isEqual:c]){_artworkColor=c;[self reload];}}
+- (void)setArtworkColor:(UIColor *)c{if(_artworkColor!=c&&![_artworkColor isEqual:c]){_artworkColor=c;[self reload];}}
 - (void)setMotionAllowed:(BOOL)allowed{if(_motionAllowed==allowed)return;_motionAllowed=allowed;[self reload];}
 - (UIColor *)colorFor:(SGRLightSpec)s{return s.mode==SGRLightFromArtwork&&self.artworkColor?self.artworkColor:SGColorRGB(s.rgb);}
 - (void)pulse:(CALayer *)layer spec:(SGRLightSpec)s active:(BOOL)active {
     BOOL animate=active&&s.pulse&&self.motionAllowed&&self.window&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&!UIAccessibilityIsReduceMotionEnabled()&&!NSProcessInfo.processInfo.lowPowerModeEnabled;
-    if(!animate){[layer removeAnimationForKey:@"lightPulse"];return;}
+    if(!animate){if([layer animationForKey:@"lightPulse"])[layer removeAnimationForKey:@"lightPulse"];return;}
     CFTimeInterval duration=2.2-1.6*s.speed/100.0;
     CAAnimation *old=[layer animationForKey:@"lightPulse"];if(old&&fabs(old.duration-duration)<.001)return;
     CABasicAnimation *motion=[CABasicAnimation animationWithKeyPath:@"opacity"];motion.fromValue=@0.6;motion.toValue=@1;
@@ -100,6 +109,10 @@ NSString *SGRLightSummary(void){return SGRLightEnabled()?@"On":@"Off";}
     [self pulse:field spec:s active:active];
 }
 - (void)reload {
+    uint64_t specs[4];for(int i=0;i<4;i++)specs[i]=pack(SGRLightRead(i));
+    BOOL enabled=SGRLightEnabled(),motion=self.motionAllowed&&self.window&&UIApplication.sharedApplication.applicationState==UIApplicationStateActive&&!UIAccessibilityIsReduceMotionEnabled()&&!NSProcessInfo.processInfo.lowPowerModeEnabled;
+    if(_cached&&_lastEnabled==enabled&&_lastMotion==motion&&CGRectEqualToRect(_lastBounds,self.bounds)&&CGRectEqualToRect(_lastArt,self.artworkRect)&&CGRectEqualToRect(_lastControls,self.controlsRect)&&memcmp(specs,_lastSpecs,sizeof specs)==0&&(_lastPalette==self.artworkColor||[_lastPalette isEqual:self.artworkColor]))return;
+    _cached=YES;_lastEnabled=enabled;_lastMotion=motion;_lastBounds=self.bounds;_lastArt=self.artworkRect;_lastControls=self.controlsRect;memcpy(_lastSpecs,specs,sizeof specs);_lastPalette=self.artworkColor;
     [CATransaction begin];[CATransaction setDisableActions:YES];
     CGRect edge=CGRectInset(self.bounds,3,3);
     [self field:_artwork zone:SGRLightArtwork rect:self.artworkRect];

@@ -287,7 +287,7 @@ const char *const SGLanguage_ko[] = {
     "Pulse", "펄스",
     "Reset zone", "영역 초기화",
     "Reset all zones", "모든 영역 초기화",
-    "Preview only. The player lighting is not applied yet.", "미리보기 전용. 플레이어에는 아직 조명이 적용되지 않습니다.",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "조명은 재설계된 플레이어에 적용됩니다. 가려졌거나 지원되지 않는 화면은 변경하지 않습니다.",
     "The pulse is decorative and not synchronized with music.", "펄스는 장식용이며 음악과 동기화되지 않습니다.",
     "Artwork", "아트워크",
     "Artwork background", "아트워크 배경",

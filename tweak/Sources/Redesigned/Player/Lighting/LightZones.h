@@ -11,6 +11,7 @@ void SGRLightWrite(SGRLightZone zone,SGRLightSpec spec);
 void SGRLightResetZone(SGRLightZone zone);
 void SGRLightResetAll(void);
 void SGRLightNotify(void);
+uint64_t SGRLightRevision(void);
 NSString *SGRLightSummary(void);
 UIViewController *SGRLightSettingsPage(void);
 
@@ -23,3 +24,14 @@ UIViewController *SGRLightSettingsPage(void);
 @property(nonatomic) BOOL motionAllowed;
 - (void)reload;
 @end
+
+// Runtime integration receives already-known public view geometry. Returns
+// CGRectNull for a hidden/offscreen field; never captures its private content.
+CGRect SGRLightViewportIn(UIView *field);
+UIColor *SGRLightTintForFieldColor(UIColor *fieldColor, BOOL coverAvailable);
+void SGRLightApply(UIView *field, CGRect viewport, CGRect artwork, CGRect controls,
+                   UIColor *palette, BOOL visible, BOOL motionAllowed);
+void SGRLightRemove(UIView *field);
+// The portrait and controls owners already lay out these views in their source.
+void SGRPlayerLightingRefresh(void);
+CGRect SGRPlayerLightControlsIn(UIView *field);

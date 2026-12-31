@@ -288,7 +288,7 @@ const char *const SGLanguage_ru[] = {
     "Pulse", "Пульсация",
     "Reset zone", "Сбросить зону",
     "Reset all zones", "Сбросить все зоны",
-    "Preview only. The player lighting is not applied yet.", "Только предпросмотр. Подсветка пока не применяется в плеере.",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "Подсветка работает в обновлённом плеере. Скрытые или неподдерживаемые экраны не изменяются.",
     "The pulse is decorative and not synchronized with music.", "Пульсация декоративная и не синхронизируется с музыкой.",
     "Artwork", "Обложка",
     "Artwork background", "Фон из обложки",

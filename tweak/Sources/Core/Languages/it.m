@@ -287,7 +287,7 @@ const char *const SGLanguage_it[] = {
     "Pulse", "Impulso",
     "Reset zone", "Ripristina zona",
     "Reset all zones", "Ripristina tutte le zone",
-    "Preview only. The player lighting is not applied yet.", "Solo anteprima. Le luci non sono ancora applicate al lettore.",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "Le luci seguono il lettore ridisegnato. Le schermate coperte o non supportate restano invariate.",
     "The pulse is decorative and not synchronized with music.", "Il pulsare è decorativo e non sincronizzato con la musica.",
     "Artwork", "Copertina",
     "Artwork background", "Sfondo copertina",

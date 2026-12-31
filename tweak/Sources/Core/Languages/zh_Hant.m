@@ -287,7 +287,7 @@ const char *const SGLanguage_zh_Hant[] = {
     "Pulse", "脈動",
     "Reset zone", "重設區域",
     "Reset all zones", "重設所有區域",
-    "Preview only. The player lighting is not applied yet.", "僅供預覽。燈光尚未套用於播放器。",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "燈光跟隨重新設計的播放器。遮擋或不支援的介面保持不變。",
     "The pulse is decorative and not synchronized with music.", "脈動僅為裝飾，不與音樂同步。",
     "Artwork", "封面圖",
     "Artwork background", "封面圖背景",

@@ -287,7 +287,7 @@ const char *const SGLanguage_nl[] = {
     "Pulse", "Puls",
     "Reset zone", "Zone herstellen",
     "Reset all zones", "Alle zones herstellen",
-    "Preview only. The player lighting is not applied yet.", "Alleen voorbeeld. Verlichting wordt nog niet toegepast op de speler.",
+    "Lighting follows the redesigned player. Covered or unsupported screens stay unchanged.", "Verlichting volgt de vernieuwde speler. Bedekte en niet-ondersteunde schermen blijven ongewijzigd.",
     "The pulse is decorative and not synchronized with music.", "De puls is decoratief en niet gesynchroniseerd met muziek.",
     "Artwork", "Artwork",
     "Artwork background", "Artworkachtergrond",
