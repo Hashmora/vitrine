@@ -83,11 +83,11 @@ NSString *SGL(NSString *english){return english;}
             [self check:scroll.contentSize.width>scroll.bounds.size.width&&((UIButton*)[[small valueForKey:@"buttons"] firstObject]).bounds.size.width>=44 text:@"narrow width scroll retains target width"];
             [self check:[self.quick heightForRoom:80]==0&&[self.quick heightForRoom:120]==50&&[self.quick heightForRoom:250]==98 text:@"compact vertical space guard"];
             UICollectionViewCell *cell=[UICollectionViewCell new];SGRQueueAnimateEntry(cell,2,YES);
-            [self check:cell.contentView.alpha==1&&CGAffineTransformIsIdentity(cell.contentView.transform) text:@"Reduce Motion no entry transform"];
+            [self check:cell.alpha==1&&CGAffineTransformIsIdentity(cell.transform) text:@"Reduce Motion no entry transform"];
             self.rows=YES;[self.list reloadData];
         }];
         [self after:2.5 block:^{
-            BOOL stable=YES;for(UICollectionViewCell*c in self.list.visibleCells)stable&=c.contentView.alpha==1&&CGAffineTransformIsIdentity(c.contentView.transform);
+            BOOL stable=YES;for(UICollectionViewCell*c in self.list.visibleCells)stable&=c.alpha==1&&CGAffineTransformIsIdentity(c.transform);
             [self check:stable&&self.list.visibleCells.count>0 text:@"row entry completes with untouched geometry"];
             NSUInteger pass=0;for(NSString*s in self.checks)if([s hasPrefix:@"PASS"])pass++;
             [self.checks addObject:[NSString stringWithFormat:@"%lu/%lu passed",(unsigned long)pass,(unsigned long)self.checks.count]];

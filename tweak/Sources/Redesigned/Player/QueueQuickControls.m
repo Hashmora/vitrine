@@ -27,12 +27,12 @@ NSString *SGRQueueTimeLabel(id value){
     long long seconds=ms/1000;return [NSString stringWithFormat:@"%lld:%02lld",seconds/60,seconds%60];
 }
 NSTimeInterval SGRQueueRowEntryDelay(NSUInteger index){return MIN(index,6)*.035;}
-void SGRQueueResetEntry(UICollectionViewCell *cell){[cell.contentView.layer removeAllAnimations];cell.contentView.alpha=1;cell.contentView.transform=CGAffineTransformIdentity;}
+void SGRQueueResetEntry(UICollectionViewCell *cell){[cell.layer removeAnimationForKey:@"opacity"];[cell.layer removeAnimationForKey:@"transform"];cell.alpha=1;cell.transform=CGAffineTransformIdentity;}
 void SGRQueueAnimateEntry(UICollectionViewCell *cell,NSUInteger index,BOOL reduceMotion){
     SGRQueueResetEntry(cell);if(reduceMotion)return;
-    cell.contentView.alpha=0;cell.contentView.transform=CGAffineTransformMakeTranslation(0,9);
+    cell.alpha=0;cell.transform=CGAffineTransformMakeTranslation(0,9);
     [UIView animateWithDuration:.24 delay:SGRQueueRowEntryDelay(index) options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionBeginFromCurrentState animations:^{
-        cell.contentView.alpha=1;cell.contentView.transform=CGAffineTransformIdentity;
+        cell.alpha=1;cell.transform=CGAffineTransformIdentity;
     } completion:nil];
 }
 @interface SGRQueueQuickControls ()
