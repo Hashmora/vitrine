@@ -16,9 +16,17 @@
 #import "Shared/VitrineDJ/SGDJMessages.h"
 #import "Player.h"
 #import "PlayerQueue.h"
+#import "QueueQuickControls.h"
+#import "Shared/AutoMix/AutoMix.h"
+#import "Shared/Player/SleepTimer.h"
+#import "Shared/AdBlock/AdBlock.h"
 
 static const CGFloat kCover = SGSongCoverSide, kRowPadding = 4, kFade = 16;
 static const NSUInteger kAskedAtOnce = 50;
+// Restart-only restriction overrides must never become authorization for new controls,
+// even when their setting is changed before the app is restarted.
+static BOOL sgQueueTrustedAtLoad;
+void SGRQueueNoteLaunch(void){sgQueueTrustedAtLoad=!SGHidden(SGKeyFakePremium);}
 
 @interface SPTPlayerQueueImplementation : NSObject <NSCopying>
 @property (nonatomic, readonly) SPTPlayerTrack *track;
@@ -133,6 +141,7 @@ static const NSInteger kPlayed = -1;
 @property (nonatomic, copy) NSArray<UIAccessibilityCustomAction *> *(^actions)(void);
 @end
 @implementation SGRQueueCell
+- (void)prepareForReuse { [super prepareForReuse]; SGRQueueResetEntry(self); }
 - (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions { return self.actions(); }
 @end
 
@@ -215,6 +224,13 @@ static const NSInteger kPlayed = -1;
 
 @implementation SGRQueueView {
     UICollectionView *_list;
+    UIView *_listViewport;
+    SGRQueueQuickControls *_quick;
+    NSString *_quickTrack;
+    NSURL *_quickCover;
+    NSTimeInterval _introUntil;
+    NSUInteger _introRows;
+    BOOL _introPending;
     CAGradientLayer *_fade;
     UILabel *_empty;
     UICollectionViewDiffableDataSource<NSNumber *, NSString *> *_source;
@@ -254,12 +270,16 @@ static const NSInteger kPlayed = -1;
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;   // its menu's too, on a phone in light mode
     SGRHideTopEdge(_list);
     [_list addGestureRecognizer:[SGRQueueHold new]];
-    [self addSubview:_list];
+    _listViewport=[UIView new];_listViewport.clipsToBounds=YES;[self addSubview:_listViewport];[_listViewport addSubview:_list];
+    _quick=[SGRQueueQuickControls new];
+    [_quick setTrackTitle:nil artist:nil image:nil];
+    _quick.chosen=^(SGRQueueQuickControl control){[weakSelf chooseQuick:control];};
+    [self addSubview:_quick];
     // Songs go out of sight under the title and over the progress bar without a line. On this view, not on the list, whose
     // layer moves as it scrolls.
     _fade = [CAGradientLayer layer];
     _fade.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.blackColor.CGColor, (id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor];
-    self.layer.mask = _fade;
+    _listViewport.layer.mask = _fade;
 
     _empty = [UILabel new];
     _empty.text = SGL(@"Nothing plays after this");
@@ -267,7 +287,7 @@ static const NSInteger kPlayed = -1;
     _empty.textAlignment = NSTextAlignmentCenter;
     _empty.numberOfLines = 0;
     _empty.hidden = YES;
-    [self addSubview:_empty];
+    [_listViewport addSubview:_empty];
     [self makeSource];
     return self;
 }
@@ -355,6 +375,7 @@ static const NSInteger kPlayed = -1;
     };
     cell.accessibilityTraits |= UIAccessibilityTraitButton;
     cell.actions = ^{ return [weakSelf spokenFor:identifier] ?: @[]; };
+    cell.accessibilityValue=nil;
     if (played) {
         cell.accessories = @[];
         return;
@@ -363,7 +384,14 @@ static const NSInteger kPlayed = -1;
     handle.displayedState = UICellAccessoryDisplayedAlways;
     handle.showsVerticalSeparator = NO;
     handle.tintColor = SGRTertiary();
-    cell.accessories = @[handle];
+    NSString *time=large?nil:SGRQueueTimeLabel(track.metadata[@"duration"]);
+    if(time.length){
+        UILabel *label=[UILabel new];label.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
+        label.textColor=SGRSecondary();label.text=time;[label sizeToFit];label.isAccessibilityElement=NO;
+        UICellAccessoryCustomView *duration=[[UICellAccessoryCustomView alloc]initWithCustomView:label placement:UICellAccessoryPlacementTrailing];
+        duration.maintainsFixedSize=YES;duration.reservedLayoutWidth=label.bounds.size.width+8;
+        cell.accessories=@[duration,handle];cell.accessibilityValue=time;
+    }else cell.accessories = @[handle];
 }
 
 // The menu's actions, and the handle's two.
@@ -451,8 +479,67 @@ static const NSInteger kPlayed = -1;
     }
 }
 
+// Only add commands where the unmodified capability report is usable. If an account
+// presentation override is enabled, do not treat its altered restriction list as authorization.
+- (SGRQueueQuickState)quickState {
+    SGRQueueQuickInput input={0};
+    SPTPlayerState *state=SGPlayerState();SPTPlayerOptions *options=state.options;SPTPlayerRestrictions *restrictions=state.restrictions;
+    id<SPTPlayer> player=SGPlayer();
+    NSString *uri=SGURIString(state.track.URI);
+    BOOL music=[uri hasPrefix:@"spotify:track:"]||[uri hasPrefix:@"spotify:local:"];
+    input.trusted=sgQueueTrustedAtLoad&&music&&options&&restrictions&&!SGRPlayerQueueTaken()&&!SGHidden(SGKeyFakePremium);
+    input.shuffleOn=options.shufflingContext;input.repeatTrack=options.repeatingTrack;input.repeatContext=options.repeatingContext;
+    NSSet *shuffle=restrictions.disallowTogglingShuffleReasons,*context=restrictions.disallowTogglingRepeatContextReasons,*track=restrictions.disallowTogglingRepeatTrackReasons;
+    input.shuffleAllowed=[shuffle isKindOfClass:NSSet.class]&&!shuffle.count&&[(id)player respondsToSelector:@selector(setShufflingContext:)];
+    input.repeatAllowed=[context isKindOfClass:NSSet.class]&&[track isKindOfClass:NSSet.class]&&!context.count&&!track.count&&[(id)player respondsToSelector:@selector(setRepeatingContext:)]&&[(id)player respondsToSelector:@selector(setRepeatingTrack:)];
+    SGTransitionSettings settings;
+    input.mixKnown=input.trusted&&SGTransitionSettingsKept(&settings);
+    input.mixConfigured=input.mixKnown&&settings.automix;
+    SGAutoplay autoplay=input.trusted?[self autoplayHere]:SGAutoplayUnavailable;
+    input.autoplayKnown=autoplay!=SGAutoplayUnavailable;input.autoplayOn=autoplay==SGAutoplayOn;
+    SGSleepTimerMode timer=SGSleepTimerCurrentMode();
+    SPTSleepTimer *native=[state respondsToSelector:@selector(sleepTimer)]?state.sleepTimer:nil;
+    input.nativeTimer=[native respondsToSelector:@selector(type)]&&native.type>0;
+    input.ownTimer=timer!=SGSleepTimerOff;input.ownEndOfTrack=timer==SGSleepTimerEndOfTrack;
+    input.currentTrack=state.track!=nil;input.validDuration=isfinite(state.duration)&&state.duration>0;
+    return SGRQueueQuickStateFor(input);
+}
+
+- (void)refreshQuick {
+    if(!_quick)return;
+    _quick.state=[self quickState];_quick.accent=SGRPlayerLitColor();
+    SPTPlayerTrack *track=SGPlayerState().track;NSString *identity=track.UID.length?track.UID:SGURIString(track.URI);
+    NSURL *cover=[self coverOf:track];
+    if(!((_quickTrack==identity)||[_quickTrack isEqualToString:identity])||!((_quickCover==cover)||[_quickCover isEqual:cover])){
+        _quickTrack=[identity copy];_quickCover=cover;
+        [_quick setTrackTitle:track.trackTitle artist:track.artistName image:SGNoSongCover()];
+        if(cover){
+            __weak typeof(self) weak=self;
+            SGSongCover(cover,^(UIImage *art){SGRQueueView *view=weak;if(view&&[view->_quickTrack isEqualToString:identity]&&[view->_quickCover isEqual:cover])[view->_quick setTrackImage:art];});
+        }
+    }
+}
+- (void)chooseQuick:(SGRQueueQuickControl)control {
+    SGRQueueQuickState current=[self quickState];
+    if(control<0||control>=SGRQueueQuickCount||!current.enabled[control])return;
+    id<SPTPlayer> player=SGPlayer();SPTPlayerOptions *options=SGPlayerState().options;
+    switch(control){
+        case SGRQueueQuickShuffle:[player setShufflingContext:!options.shufflingContext];break;
+        case SGRQueueQuickRepeat:{
+            NSInteger next=(current.repeat+1)%3;BOOL context=next!=0,track=next==2;
+            if(options.repeatingContext!=context)[player setRepeatingContext:context];
+            if(options.repeatingTrack!=track)[player setRepeatingTrack:track];
+            break;
+        }
+        case SGRQueueQuickInfinity:[self setAutoplay:!current.active[SGRQueueQuickInfinity]];break;
+        case SGRQueueQuickNight:SGSetSleepTimer(current.active[SGRQueueQuickNight]?SGSleepTimerOff:SGSleepTimerEndOfTrack,0);break;
+        case SGRQueueQuickAutoMix:case SGRQueueQuickCount:break;
+    }
+    [self refreshQuick];
+}
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     if (!self.window) return;
+    [self refreshQuick];
     [self nameContext];
     [self followAutoplay];
 }
@@ -461,6 +548,7 @@ static const NSInteger kPlayed = -1;
 
 // Spotify's own page, another device or the switch changed it, or the account's other values did.
 - (void)productState:(id)state stateDidChange:(id)change {
+    [self refreshQuick];
     [self followAutoplay];
 }
 
@@ -485,8 +573,9 @@ static const NSInteger kPlayed = -1;
 - (void)setAutoplay:(BOOL)on {
     __weak SGRQueueView *weakSelf = self;
     SGSetAutoplay(on, ^(SGAutoplayChange change) {
-        if (change == SGAutoplaySaved) return;
         SGRQueueView *view = weakSelf;
+        [view refreshQuick];
+        if (change == SGAutoplaySaved) return;
         if (view) [view->_switch setOn:SGAutoplayNow() == SGAutoplayOn animated:YES];
         BOOL refused = change == SGAutoplayRefused;
         [SGAlbumQueueNotice showIn:nil title:refused ? SGL(@"Could not change Autoplay") : SGL(@"Autoplay was not saved")
@@ -502,6 +591,7 @@ static const NSInteger kPlayed = -1;
 }
 
 - (void)show {
+    [self refreshQuick];
     NSMutableDictionary<NSString *, SPTPlayerTrack *> *tracks = [NSMutableDictionary dictionary];
     NSDiffableDataSourceSnapshot<NSNumber *, NSString *> *snapshot = [NSDiffableDataSourceSnapshot new];
     NSMutableArray<NSString *> *played = [NSMutableArray array];
@@ -608,19 +698,25 @@ static const NSInteger kPlayed = -1;
     if (height < 1) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fade.frame = bounds;
-    _fade.locations = @[@0, @(kFade / 2 / height), @(1 - kFade / height), @1];
+    CGFloat controls=[_quick heightForRoom:height];
+    CGRect listBounds=CGRectMake(0,0,bounds.size.width,MAX(1,height-controls));
+    _quick.hidden=controls<=0;_quick.frame=CGRectMake(0,0,bounds.size.width,controls);
+    _listViewport.frame=CGRectMake(0,controls,bounds.size.width,listBounds.size.height);
+    _fade.frame = listBounds;
+    CGFloat listHeight=listBounds.size.height;
+    _fade.locations = @[@0, @(MIN(.45,kFade / 2 / listHeight)), @(MAX(.55,1 - kFade / listHeight)), @1];
     [CATransaction commit];
     _placing = YES;
-    if (!CGRectEqualToRect(_list.frame, bounds)) _list.frame = bounds;
+    if (!CGRectEqualToRect(_list.frame, listBounds)) _list.frame = listBounds;
     _empty.font = SGRFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityExtraLarge);
-    _empty.frame = CGRectInset(bounds, _margin, 0);
+    _empty.frame = CGRectInset(listBounds, _margin, 0);
     [self settle];
 }
 
 - (void)setMargin:(CGFloat)margin {
     if (_margin == margin) return;
     _margin = margin;
+    _quick.margin=margin;
     [_list reloadData];
 }
 
@@ -633,6 +729,8 @@ static const NSInteger kPlayed = -1;
         return;
     }
     _held = nil;
+    _introPending=YES;_introUntil=0;_introRows=0;
+    [self refreshQuick];
     if (!_observed) {
         id<SGRQueuePlayer> player = SGPlayer();
         _observed = player;
@@ -641,6 +739,19 @@ static const NSInteger kPlayed = -1;
         SGAddAutoplayObserver(self);
     }
     [_editor reload];
+    // Reopening an already populated view need not call willDisplay again.
+    __weak typeof(self) weak=self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SGRQueueView *view=weak;
+        if(!view||!view.window||!view->_introPending||view->_scrolled)return;
+        for(NSIndexPath *path in [view->_list.indexPathsForVisibleItems sortedArrayUsingSelector:@selector(compare:)]){
+            UICollectionViewCell *cell=[view->_list cellForItemAtIndexPath:path];
+            NSString *identifier=[view->_source itemIdentifierForIndexPath:path];
+            if(!cell||!identifier.length||[identifier hasPrefix:@"<"])continue;
+            if(view->_introPending){view->_introPending=NO;view->_introUntil=CACurrentMediaTime()+.75;}
+            if(view->_introRows<8)SGRQueueAnimateEntry(cell,view->_introRows++,SGRReduceMotion());
+        }
+    });
 }
 
 - (void)unobserve {
@@ -752,6 +863,10 @@ static BOOL lacks(SPTPlayerTrack *track) {
 
 - (void)collectionView:(UICollectionView *)list willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {
     NSString *identifier = [_source itemIdentifierForIndexPath:path], *address = SGURIString(_tracks[identifier ?: @""].URI);
+    if(identifier.length&&![identifier hasPrefix:@"<"]&&!_scrolled){
+        if(_introPending){_introPending=NO;_introUntil=CACurrentMediaTime()+.75;}
+        if(_introRows<8&&CACurrentMediaTime()<_introUntil)SGRQueueAnimateEntry(cell,_introRows++,SGRReduceMotion());
+    }
     if (_asking || !lacks(_tracks[identifier ?: @""]) || [_asked containsObject:address]) return;
     _asking = YES;   // the rows that come up with this one are asked for with it
     dispatch_async(dispatch_get_main_queue(), ^{ [self nameFrom:path]; });

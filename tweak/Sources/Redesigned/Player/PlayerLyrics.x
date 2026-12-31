@@ -1406,6 +1406,7 @@ static SGRPlayerLyricsWatcher *sg_watcher;
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    SGRQueueNoteLaunch();
     %init;
     Class djInformation = SGRDJClass(@"DJMInformationUnitViewController");
     if (djInformation) { %init(SGRDJInformationHooks, SGRDJInformationUnit = djInformation); }
