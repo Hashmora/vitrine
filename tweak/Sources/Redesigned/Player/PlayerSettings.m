@@ -35,6 +35,7 @@
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Player.h"
+#import "Lighting/LightZones.h"
 #import "PlayerChorus.h"
 #import "PlayerQuality.h"
 #import "Redesigned/Theme/PlayerSkin.h"
@@ -388,12 +389,14 @@ UIViewController *SGRPlayerSettingsPage(NSArray *beforeControls, id onPlayer, NS
         BOOL (^fits)(void) = row.visible;
         row.visible = ^BOOL { return SGRPlayerStylePicked() == SGRPlayerStyleStandard && (!fits || fits()); };
     }
+    SGModRow *lighting=SGPageRow(@"Light Zones",^UIViewController *{return SGRLightSettingsPage();});
+    lighting.value=^NSString *{return SGRLightSummary();};
     NSMutableArray<SGModSection *> *sections = [NSMutableArray arrayWithObjects:
         SGSection(nil, @[SGRPlayerBackgroundRow(^{ [(SGRPlayerPage *)weakPage backgroundPicked]; }), covered, SGMotionRow(smooth), choosePhoto, sources, lowData]),
         SGNotedSection(@"Adjust background", fluid, @"Brightness above 100% can make white text harder to read. A paused song holds the "
                                    @"background still. Animated and Visualizer use these where they show Fluid."),
         SGSection(nil, @[SGRPlayerStyleRow(), SGSwitchRow(@"Landscape player", @"Turn the phone with the player open", SGRKeyLyricsLandscape)]),
-        SGSection(nil, cover), nil];
+        SGSection(nil, cover), SGSection(nil,@[lighting]), nil];
     [sections addObjectsFromArray:beforeControls];
     [sections addObjectsFromArray:@[
         SGNotedSection(@"Controls", @[choruses,
