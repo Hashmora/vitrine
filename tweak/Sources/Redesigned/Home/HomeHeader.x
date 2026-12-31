@@ -24,6 +24,7 @@
 #import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/StockTabs.h"
 #import "Shared/Player/PlayerEvents.h"
+#import "Shared/Ambient/AmbientSettings.h"
 #import "Home.h"
 
 static char kTitleKey, kPillGlassKey, kPillDimKey, kGlassKey, kButtonsKey, kConnectKey, kTintKey, kWatchKey;
@@ -274,6 +275,7 @@ static NSArray<UIMenuElement *> *menuElements(void) {
             if (weakShowAll) SGRActivate(weakShowAll);
         }]];
     }
+    [more addObject:SGAmbientQuickMenu(nil)];
     if (more.count) [elements addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:more]];
     return elements;
 }

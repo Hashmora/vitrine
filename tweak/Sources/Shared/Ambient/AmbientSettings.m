@@ -85,3 +85,52 @@ UIViewController *SGAmbientSettingsPage(void) {
         SGNotedSection(nil,@[master],@"Ambient mixing follows the Audio effects switch and the music. Choosing a sound here does not start playback.")
     ] footer:nil];
 }
+
+#pragma mark - quick controls
+
+@interface SGAmbientQuickNavigation : UINavigationController
+@end
+@implementation SGAmbientQuickNavigation
+- (void)closeQuick { [self dismissViewControllerAnimated:YES completion:nil]; }
+@end
+
+UIViewController *SGAmbientQuickController(void) {
+    UIViewController *page = SGAmbientSettingsPage();
+    SGAmbientQuickNavigation *nav = [[SGAmbientQuickNavigation alloc] initWithRootViewController:page];
+    page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:nav action:@selector(closeQuick)];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    SGPresentDark(nav);
+    return nav;
+}
+
+void SGAmbientPresentQuickControls(void) {
+    SGPresentAfterMenu(SGAmbientQuickController());
+}
+
+UIMenu *SGAmbientQuickMenu(void (^openSettings)(void)) {
+    BOOL on=SGDSPSwitch(SGKeyDSPAmbient), master=SGDSPSwitch(SGKeyDSP);
+    UIAction *toggle=[UIAction actionWithTitle:SGL(on?@"Off":@"On") image:[UIImage systemImageNamed:on?@"stop.fill":@"play.fill"]
+                                 identifier:@"spotifyglass.ambient.toggle" handler:^(__unused UIAction *a){
+        // Recheck, since another settings page or a preset may have changed the gate.
+        BOOL current=SGDSPSwitch(SGKeyDSPAmbient);
+        if (current || SGDSPSwitch(SGKeyDSP)) SGDSPSetSwitch(SGKeyDSPAmbient,!current);
+    }];
+    if (!on && !master) { toggle.attributes=UIMenuElementAttributesDisabled; toggle.subtitle=SGL(@"Audio effects"); }
+    NSArray *names=SGDSPAmbientSoundNames(); NSMutableArray *sounds=[NSMutableArray array];
+    NSInteger selected=(NSInteger)SGDSPNumber(SGKeyDSPAmbientSound);
+    for (NSInteger i=0;i<(NSInteger)names.count;i++){
+        UIAction *a=[UIAction actionWithTitle:SGL(names[i]) image:nil identifier:nil handler:^(__unused UIAction *action){SGDSPSetNumber(SGKeyDSPAmbientSound,i);}];
+        a.state=i==selected?UIMenuElementStateOn:UIMenuElementStateOff; [sounds addObject:a];
+    }
+    UIMenu *sound=[UIMenu menuWithTitle:SGL(@"Sound") children:sounds]; sound.subtitle=SGL(names[(NSUInteger)MAX(0,MIN((NSInteger)names.count-1,selected))]);
+    NSMutableArray *levels=[NSMutableArray array]; double level=SGDSPNumber(SGKeyDSPAmbientLevel);
+    for (NSNumber *n in @[@0,@10,@25,@50,@75,@100]){
+        UIAction *a=[UIAction actionWithTitle:[NSString stringWithFormat:@"%@%%",n] image:nil identifier:nil handler:^(__unused UIAction *action){SGDSPSetNumber(SGKeyDSPAmbientLevel,n.doubleValue);}];
+        a.state=level==n.doubleValue?UIMenuElementStateOn:UIMenuElementStateOff;[levels addObject:a];
+    }
+    UIMenu *volume=[UIMenu menuWithTitle:SGL(@"Level") children:levels]; volume.subtitle=[NSString stringWithFormat:@"%.0f%%",level];
+    UIAction *settings=[UIAction actionWithTitle:SGL(@"Open Settings") image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:@"spotifyglass.ambient.settings"
+                                             handler:^(__unused UIAction *a){ if(openSettings)openSettings();else SGAmbientPresentQuickControls(); }];
+    UIMenu *menu=[UIMenu menuWithTitle:SGL(@"Ambient sound") image:[UIImage systemImageNamed:@"waveform.path"] identifier:@"spotifyglass.ambient.menu" options:0 children:@[toggle,sound,volume,settings]];
+    menu.subtitle=SGL(SGAmbientSummary()); return menu;
+}

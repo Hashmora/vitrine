@@ -27,6 +27,7 @@
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
 #import "Headers/SPTPlayer.h"
 #import "Shared/Player/KaraokePanel.h"
+#import "Shared/Ambient/AmbientSettings.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/PodcastChapters.h"
 #import "Shared/Player/SleepTimer.h"
@@ -709,6 +710,7 @@ static NSArray<UIMenuElement *> *playerItems(UIView *more) {
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObject:soundMenu(more)];
     UIAction *karaoke = karaokeItem(more);
     if (karaoke) [items addObject:karaoke];
+    [items addObject:SGAmbientQuickMenu(nil)];
     [items addObject:sleepTimerMenu()];
     UIAction *shuffle = shuffleItem();
     if (shuffle) [items addObject:shuffle];
