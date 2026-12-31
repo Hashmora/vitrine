@@ -2944,5 +2944,9 @@ const char *const SGLanguage_ko[] = {
     "Scheduled end-of-track timer", "예약된 곡 종료 타이머",
     "Selected track", "선택한 곡",
     "Then Autoplay keeps it going", "이후 자동 재생이 이어집니다",
+    "Deselect", "선택 해제",
+    "Play next", "다음 재생",
+    "Move to end", "맨 끝으로 이동",
+    "Remove %lu", "%lu개 삭제",
     0,
 };

@@ -14,18 +14,42 @@ SGRQueueQuickState SGRQueueQuickStateFor(SGRQueueQuickInput input){
         result.active[SGRQueueQuickRepeat]=result.repeat>0;
         result.autoMixKnown=input.mixKnown;
         result.active[SGRQueueQuickAutoMix]=input.mixKnown&&input.mixConfigured;
-        result.autoplayKnown=input.autoplayKnown;
-        result.active[SGRQueueQuickInfinity]=input.autoplayKnown&&input.autoplayOn;
     }
     if(input.trusted){
         result.enabled[SGRQueueQuickShuffle]=input.shuffleAllowed;
         result.enabled[SGRQueueQuickRepeat]=input.repeatAllowed;
-        result.enabled[SGRQueueQuickInfinity]=input.autoplayKnown;
     }
+    // Autoplay is an account setting, with independent permission/reporting.
+    result.autoplayKnown=input.autoplayKnown;
+    result.active[SGRQueueQuickInfinity]=input.autoplayKnown&&input.autoplayOn;
+    result.enabled[SGRQueueQuickInfinity]=input.autoplayKnown&&input.autoplayActionAllowed;
     result.active[SGRQueueQuickNight]=input.nativeTimer||input.ownTimer;
     result.enabled[SGRQueueQuickNight]=input.currentTrack&&!input.nativeTimer&&
         (input.ownEndOfTrack||(!input.ownTimer&&input.validDuration));
     return result;
+}
+BOOL SGRQueueAutoplayAllowed(BOOL nativeSetter, BOOL music, BOOL known){
+    return nativeSetter&&music&&known;
+}
+BOOL SGRQueueAutoplaySectionVisible(BOOL known, BOOL hasNativeRows){
+    // Retain the real account switch even before Spotify supplies a
+    // recommendation row. It does not insert or fabricate any suggestion.
+    return known||hasNativeRows;
+}
+NSString *SGRQueueForecastTitle(SGRQueueQuickState quick, BOOL futureSleep, BOOL currentSleep, BOOL autoplaySaveFailed, BOOL recommendationsReported, NSString *clock){
+    if(futureSleep)return SGL(@"Scheduled end-of-track timer");
+    if(currentSleep)return SGL(@"End-of-track timer");
+    // Native repeat takes precedence over recommendations; never predict a
+    // finite end while repeating, or fabricate the provider's future rows.
+    if(quick.transportKnown&&quick.repeat==2)return SGL(@"Repeat one on");
+    if(quick.transportKnown&&quick.repeat==1)return SGL(@"Repeat on");
+    if(autoplaySaveFailed)return SGL(@"Autoplay was not saved");
+    if(quick.autoplayKnown&&quick.active[SGRQueueQuickInfinity]){
+        if(recommendationsReported)return SGL(@"Then Autoplay keeps it going");
+        return [NSString stringWithFormat:@"%@ · %@",SGL(@"Autoplay"),SGL(@"On")];
+    }
+    if(quick.autoplayKnown&&clock.length)return [NSString stringWithFormat:SGL(@"Queue ends at %@"),clock];
+    return SGL(@"Queue");
 }
 @implementation SGRQueueSleepPlan {
     NSArray<NSString*> *_sequence;
@@ -98,14 +122,35 @@ NSArray *SGRQueueProjectedEnds(NSArray *durations,NSTimeInterval currentLeft,NSD
     }
     return ends;
 }
-NSTimeInterval SGRQueueRowEntryDelay(NSUInteger index){return MIN(index,6)*.035;}
-void SGRQueueResetEntry(UICollectionViewCell *cell){[cell.layer removeAnimationForKey:@"opacity"];[cell.layer removeAnimationForKey:@"transform"];cell.alpha=1;cell.transform=CGAffineTransformIdentity;}
+NSTimeInterval SGRQueueRowEntryDelay(NSUInteger index){return MIN(index,7)*.043;}
+static NSString *const kQueueEntryHold=@"vitrine.queue.entry.hold",*const kQueueEntry=@"vitrine.queue.entry";
+void SGRQueueResetEntry(UICollectionViewCell *cell){
+    [cell.layer removeAnimationForKey:kQueueEntryHold];[cell.layer removeAnimationForKey:kQueueEntry];
+    [cell.layer removeAnimationForKey:@"opacity"];[cell.layer removeAnimationForKey:@"transform"];
+    [UIView performWithoutAnimation:^{cell.alpha=1;cell.transform=CGAffineTransformIdentity;}];
+}
+void SGRQueuePrepareEntry(UICollectionViewCell *cell){
+    if(!cell)return;
+    SGRQueueResetEntry(cell);
+    // Diffable UICollectionView layouts can overwrite cell.alpha between
+    // willDisplay and the actual stage transition. A named presentation-layer
+    // hold remains independent of layout's model alpha and preserves geometry.
+    CABasicAnimation *hold=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    hold.fromValue=@0;hold.toValue=@0;hold.duration=.1;hold.fillMode=kCAFillModeBoth;
+    hold.removedOnCompletion=NO;[cell.layer addAnimation:hold forKey:kQueueEntryHold];
+}
 void SGRQueueAnimateEntry(UICollectionViewCell *cell,NSUInteger index,BOOL reduceMotion){
-    SGRQueueResetEntry(cell);if(reduceMotion)return;
-    cell.alpha=0;cell.transform=CGAffineTransformMakeTranslation(0,9);
-    [UIView animateWithDuration:.24 delay:SGRQueueRowEntryDelay(index) options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionBeginFromCurrentState animations:^{
-        cell.alpha=1;cell.transform=CGAffineTransformIdentity;
-    } completion:nil];
+    if(reduceMotion){SGRQueueResetEntry(cell);return;}
+    SGRQueueResetEntry(cell);
+    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue=@0;fade.toValue=@1;fade.duration=.22;
+    CABasicAnimation *rise=[CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+    rise.fromValue=@10;rise.toValue=@0;rise.duration=.22;
+    CAAnimationGroup *group=[CAAnimationGroup animation];group.animations=@[fade,rise];
+    group.duration=.22;group.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    group.beginTime=[cell.layer convertTime:CACurrentMediaTime() fromLayer:nil]+SGRQueueRowEntryDelay(index);
+    group.fillMode=kCAFillModeBackwards;group.removedOnCompletion=YES;
+    [cell.layer addAnimation:group forKey:kQueueEntry];
 }
 // Preserve prominent colour details (a red jacket on a pale cover, for
 // example) instead of averaging all pixels into an unrelated gray. A small

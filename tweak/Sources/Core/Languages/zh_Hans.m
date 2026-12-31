@@ -2944,5 +2944,9 @@ const char *const SGLanguage_zh_Hans[] = {
     "Scheduled end-of-track timer", "已计划歌曲结束定时器",
     "Selected track", "选中的歌曲",
     "Then Autoplay keeps it going", "随后自动播放将继续",
+    "Deselect", "取消选择",
+    "Play next", "下一首播放",
+    "Move to end", "移到末尾",
+    "Remove %lu", "移除 %lu 首",
     0,
 };

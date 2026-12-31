@@ -2944,5 +2944,9 @@ const char *const SGLanguage_it[] = {
     "Scheduled end-of-track timer", "Timer a fine brano programmato",
     "Selected track", "Brano selezionato",
     "Then Autoplay keeps it going", "Poi continua la riproduzione automatica",
+    "Deselect", "Deseleziona",
+    "Play next", "Riproduci dopo",
+    "Move to end", "Sposta in fondo",
+    "Remove %lu", "Rimuovi %lu",
     0,
 };

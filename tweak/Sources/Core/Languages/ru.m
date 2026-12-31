@@ -2945,5 +2945,9 @@ const char *const SGLanguage_ru[] = {
     "Scheduled end-of-track timer", "Запланированный таймер в конце трека",
     "Selected track", "Выбранный трек",
     "Then Autoplay keeps it going", "Затем продолжит автовоспроизведение",
+    "Deselect", "Снять выбор",
+    "Play next", "Следующим",
+    "Move to end", "В конец",
+    "Remove %lu", "Удалить %lu",
     0,
 };

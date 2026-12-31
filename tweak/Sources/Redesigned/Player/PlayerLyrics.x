@@ -114,6 +114,7 @@ static BOOL keepsLyricsOnMinimize(void) {
 // The thumbnail and the lines, side by side under one view so the lines' own view has no sibling of
 // ours to hide: SGRKaraokeView takes the whole of whatever it is put in and dims what is next to it.
 static void setOpen(BOOL open, BOOL animated);
+static void resetQueueSelection(void);
 
 @interface SGRPlayerLyricsOverlay : UIView
 @property (nonatomic, readonly) UIView *thumb;       // the cover, at full size, moved by its transform
@@ -271,6 +272,7 @@ static void setOpen(BOOL open, BOOL animated);
 }
 
 - (void)dropQueue {
+    [_queue endSelection];resetQueueSelection();
     [_queue removeFromSuperview];
     _queue = nil;
     self.queueCollapse=0;
@@ -574,12 +576,72 @@ static void resetQueueHeading(SGRPlayerLyricsOverlay *overlay){
     info.accessibilityElementsHidden=NO;
     info.alpha=1;
 }
+// Selection leaves the title, queue, and real footer tabs alone. Only
+// duration, transport and the optional volume row are replaced, without
+// changing stack geometry or the artwork field underneath.
+static NSMapTable<UIView *,NSArray *> *sg_queueSelectionHidden;
+static __weak UIView *sg_queueSelectionPanel;
+static void restoreSelectionUnit(UIView *view,NSArray *saved){
+    if(!view||!saved)return;
+    if(view.alpha<.01)view.alpha=[saved[0] doubleValue];
+    if(!view.userInteractionEnabled)view.userInteractionEnabled=[saved[1] boolValue];
+    if(view.accessibilityElementsHidden)view.accessibilityElementsHidden=[saved[2] boolValue];
+}
+static void resetQueueSelection(void){
+    for(UIView *view in sg_queueSelectionHidden.keyEnumerator.allObjects)restoreSelectionUnit(view,[sg_queueSelectionHidden objectForKey:view]);
+    [sg_queueSelectionHidden removeAllObjects];[sg_queueSelectionPanel removeFromSuperview];sg_queueSelectionPanel=nil;
+}
+static BOOL placeQueueSelection(UIView *host,UIView *actions,SGRLyricsLayout l){
+    if(!host.window||!actions||!l.ok)return NO;
+    NSMutableArray<UIView *> *units=[NSMutableArray array];
+    __block UIView *transport=nil;
+    UIView *duration=sg_duration.viewIfLoaded;
+    if(duration.window==host.window&&!duration.hidden)[units addObject:duration];
+    UIView *stack=SGRFindByIdentifier(host,@"npv.bottomStackView",&kStackKey);
+    SGForEachView(host,^(UIView *view){
+        UIResponder *owner=view.nextResponder;
+        BOOL controller=[owner isKindOfClass:UIViewController.class]&&((UIViewController *)owner).viewIfLoaded==view;
+        NSString *name=controller?NSStringFromClass(owner.class):@"";
+        if([name hasSuffix:@"PlaybackControlsElementsUnit"]&&view.window==host.window&&!view.hidden){transport=view;if(![units containsObject:view])[units addObject:view];}
+        else if([NSStringFromClass(view.class) isEqualToString:@"SGRVolumeRow"]&&view.window==host.window&&!view.hidden&&(!stack||[view isDescendantOfView:stack]))[units addObject:view];
+    });
+    if(!transport)return NO;
+    if(!sg_queueSelectionHidden)sg_queueSelectionHidden=[NSMapTable weakToStrongObjectsMapTable];
+    for(UIView *view in sg_queueSelectionHidden.keyEnumerator.allObjects)if(![units containsObject:view]){
+        restoreSelectionUnit(view,[sg_queueSelectionHidden objectForKey:view]);[sg_queueSelectionHidden removeObjectForKey:view];
+    }
+    CGRect region=CGRectNull;
+    for(UIView *view in units){
+        NSArray *saved=[sg_queueSelectionHidden objectForKey:view];
+        if(!saved&&view.alpha<.01)continue;
+        CGRect frame=SGFrameIn(view,host);
+        if(CGRectIsNull(frame)||CGRectIsEmpty(frame))continue;
+        region=CGRectIsNull(region)?frame:CGRectUnion(region,frame);
+    }
+    if(CGRectIsNull(region)||region.size.height<44||l.stage.size.width<150){resetQueueSelection();return NO;}
+    for(UIView *view in units){
+        NSArray *saved=[sg_queueSelectionHidden objectForKey:view];
+        if(!saved){if(view.alpha<.01)continue;[sg_queueSelectionHidden setObject:@[@(view.alpha),@(view.userInteractionEnabled),@(view.accessibilityElementsHidden)] forKey:view];}
+        view.alpha=0;view.userInteractionEnabled=NO;view.accessibilityElementsHidden=YES;
+    }
+    CGFloat inset=SGRSideMargin,width=fmax(1,l.stage.size.width-2*inset),height=fmin(62,region.size.height);
+    actions.frame=CGRectMake(CGRectGetMinX(l.stage)+inset,CGRectGetMidY(region)-height/2,width,height);
+    if(actions.superview!=host)[host addSubview:actions];else [host bringSubviewToFront:actions];
+    sg_queueSelectionPanel=actions;return YES;
+}
 static void fillStage(SGRPlayerLyricsOverlay *overlay, SGRLyricsLayout l) {
     if (sg_queue) {
         SGRQueueView *queue=overlay.queue;
         queue.margin = round(MIN(CGRectGetMinX(l.thumb) - CGRectGetMinX(l.stage), CGRectGetMaxX(l.stage) - CGRectGetMaxX(l.thumb)));
         queue.trackHeadingHeight=l.queueHeading;
         __weak SGRPlayerLyricsOverlay *weak=overlay;
+        queue.selectionChanged=^BOOL(BOOL active,UIView *actions){
+            if(!active){resetQueueSelection();return YES;}
+            SGRPlayerLyricsOverlay *current=weak;
+            if(!current.superview||!sg_open||!sg_queue)return NO;
+            return placeQueueSelection(sg_host,actions,layoutIn(sg_host));
+        };
+        if(queue.selecting&&!placeQueueSelection(sg_host,queue.selectionActions,l))[queue endSelection];
         queue.headingScrolled=^(CGFloat offset){
             SGRPlayerLyricsOverlay *current=weak;
             if(!current||!current.superview||!sg_open||!sg_queue)return;
@@ -943,7 +1005,7 @@ static void setOpen(BOOL open, BOOL animated) {
     }
     sg_returns = NO;
     NSUInteger transition = ++sg_lyricsTransition;
-    if (!open) setAlone(NO, NO);
+    if (!open) {resetQueueSelection();setAlone(NO, NO);}
     else if (host.window) sg_playerVisible = YES;
     SGRPlayerLyricsOverlay *oldOverlay=objc_getAssociatedObject(host,&kOverlayKey);
     BOOL closingCollapsed=!open&&sg_queue&&fabs(oldOverlay.queueCollapse)>.25;
@@ -994,6 +1056,7 @@ static void setOpen(BOOL open, BOOL animated) {
         overlay.cover.image = thumbPicture(l.small) ?: SGRPlayerCoverPicture();
         overlay.stage.alpha = 0;
         overlay.stage.transform = entering;
+        if(sg_queue)[overlay.queue beginEntranceAfterDelay:animated?kLyricsInDelay+.025:0];
         // Spotify's cover goes the moment the redesign's own takes its place: the same picture at the
         // same size with the same corners, so there is nothing to see in the swap. Coming back it waits
         // for the thumbnail to land on it, or the two would be on screen at once, one of them half size.
@@ -1080,7 +1143,7 @@ static void swap(void) {
     if(!sg_queue){resetQueueHeading(overlay);overlay.thumb.alpha=sg_thumbKeptHidden?0:1;}
     l = layoutIn(host);
     [UIView transitionWithView:overlay.stage duration:kLyricsIn options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
-                    animations:^{ place(overlay, host, l);overlay.thumb.transform=thumbTransform(l);placeTitleRow(l);if(sg_queue)applyQueueHeading(overlay,l); } completion:nil];
+                    animations:^{ place(overlay, host, l);overlay.thumb.transform=thumbTransform(l);placeTitleRow(l);if(sg_queue){applyQueueHeading(overlay,l);[overlay.queue beginEntranceAfterDelay:.04];} } completion:nil];
     tellLooking();
     syncAwake();
     SGRPlayerLyricsChanged();

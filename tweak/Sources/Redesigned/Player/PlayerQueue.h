@@ -9,6 +9,14 @@
 @property (nonatomic) CGFloat trackHeadingHeight;
 @property (nonatomic, copy) void (^headingScrolled)(CGFloat offset);
 @property (nonatomic, readonly) CGFloat headingOffset;
+// Play one ordered entrance when the parent stage actually begins to appear.
+- (void)beginEntranceAfterDelay:(NSTimeInterval)delay;
+@property (nonatomic, readonly) BOOL selecting;
+@property (nonatomic, readonly) UIView *selectionActions;
+// Host places these actual actions over the normal transport geometry.
+@property (nonatomic, copy) BOOL (^selectionChanged)(BOOL active, UIView *actions);
+- (void)endSelection;
+
 @end
 
 // Whether the queue button opens this list now. Spotify's own page opens with the switch off, with Spotify's DJ or Vitrine

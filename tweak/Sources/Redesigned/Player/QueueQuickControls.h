@@ -7,10 +7,14 @@ typedef struct {
 } SGRQueueQuickState;
 typedef struct {
     BOOL trusted,transportReported,shuffleAllowed,repeatAllowed,shuffleOn,repeatContext,repeatTrack;
-    BOOL mixKnown,mixConfigured,autoplayKnown,autoplayOn;
+    BOOL mixKnown,mixConfigured,autoplayKnown,autoplayOn,autoplayActionAllowed;
     BOOL currentTrack,validDuration,nativeTimer,ownTimer,ownEndOfTrack;
 } SGRQueueQuickInput;
 SGRQueueQuickState SGRQueueQuickStateFor(SGRQueueQuickInput input);
+// Independent account-setting availability, never a transport authorization.
+BOOL SGRQueueAutoplayAllowed(BOOL nativeSetter, BOOL music, BOOL known);
+BOOL SGRQueueAutoplaySectionVisible(BOOL known, BOOL hasNativeRows);
+NSString *SGRQueueForecastTitle(SGRQueueQuickState quick, BOOL futureSleep, BOOL currentSleep, BOOL autoplaySaveFailed, BOOL recommendationsReported, NSString *clock);
 // Saturated accent from the current real cover, nil when neutral or unreliable.
 UIColor *SGRQueueArtworkAccent(UIImage *image);
 // A strictly validated, view-scoped future occurrence plan. No player commands.
@@ -47,6 +51,7 @@ NSTimeInterval SGRQueueDurationSeconds(id value);
 NSTimeInterval SGRQueueRemainingSeconds(NSArray *durations);
 NSArray *SGRQueueProjectedEnds(NSArray *durations,NSTimeInterval currentLeft,NSDate *now,BOOL project);
 NSTimeInterval SGRQueueRowEntryDelay(NSUInteger index);
+void SGRQueuePrepareEntry(UICollectionViewCell *cell);
 void SGRQueueAnimateEntry(UICollectionViewCell *cell,NSUInteger index,BOOL reduceMotion);
 void SGRQueueResetEntry(UICollectionViewCell *cell);
 

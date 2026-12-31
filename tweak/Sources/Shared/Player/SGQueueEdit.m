@@ -44,6 +44,58 @@ NSArray<SGQueueEntry *> *SGQueueEntries(NSArray<SPTPlayerTrack *> *next) {
     return entries;
 }
 
+NSArray *SGQueueSelectionViewSnapshot(NSArray<SGQueueEntry *> *entries) {
+    if(!entries)return nil;
+    NSMutableArray *tokens=[NSMutableArray arrayWithCapacity:entries.count];
+    for(SGQueueEntry *entry in entries){
+        SPTPlayerTrack *track=entry.track;NSString *uid=track.UID;
+        NSString *uri=[track.URI isKindOfClass:NSURL.class]?[track.URI absoluteString]:[track.URI isKindOfClass:NSString.class]?track.URI:nil;
+        [tokens addObject:@[uid?:@"",uri?:@"",@(entry.part),entry.key?:@""]];
+    }
+    return tokens;
+}
+NSArray *SGQueueSelectionSnapshot(NSArray<SGQueueEntry *> *entries) {
+    if(!entries)return nil;
+    NSCountedSet *uids=[NSCountedSet new];
+    for(SGQueueEntry *entry in entries)if(entry.track.UID.length)[uids addObject:entry.track.UID];
+    NSArray *tokens=SGQueueSelectionViewSnapshot(entries);
+    for(NSArray *token in tokens)if([token[2] integerValue]<SGQueuePartAutoplay){
+        // A URI alone (or reused UID) is not sufficient for a native write.
+        NSString *uid=token[0],*uri=token[1];
+        if(!uid.length||!uri.length||[uids countForObject:uid]!=1)return nil;
+    }
+    return tokens;
+}
+NSArray<SGQueueEntry *> *SGQueueSelectionApply(NSArray<SGQueueEntry *> *entries,NSSet<NSString *> *keys,SGQueueSelectionAction action){
+    if(!keys.count||!SGQueueSelectionSnapshot(entries)||action<SGQueueSelectionPlayNext||action>SGQueueSelectionRemove)return nil;
+    NSMutableArray *selected=[NSMutableArray array],*remainder=[NSMutableArray array];
+    NSInteger first=SGQueuePartHidden,last=-1,part=-1;
+    for(SGQueueEntry *entry in entries){
+        if(entry.part<SGQueuePartAutoplay){first=MIN(first,entry.part);last=MAX(last,entry.part);}
+        if([keys containsObject:entry.key]){
+            if(entry.part>=SGQueuePartAutoplay)return nil;
+            if(part<0)part=entry.part;else if(part!=entry.part&&action!=SGQueueSelectionRemove)return nil;
+            [selected addObject:entry];
+        }else [remainder addObject:entry];
+    }
+    if(selected.count!=keys.count)return nil;
+    if(action==SGQueueSelectionRemove)return remainder;
+    // The provider defines order across parts. Never promote a coming track
+    // to the hand queue, or demote a queued track into the album.
+    if((action==SGQueueSelectionPlayNext&&part!=first)||(action==SGQueueSelectionMoveToEnd&&part!=last))return nil;
+    NSUInteger low=NSNotFound,high=0,count=0;
+    for(NSUInteger i=0;i<entries.count;i++)if(entries[i].part==part){if(low==NSNotFound)low=i;high=i;count++;}
+    if(low==NSNotFound||high-low+1!=count)return nil; // no hidden separators crossed
+    NSMutableArray *same=[NSMutableArray array];
+    for(NSUInteger i=low;i<=high;i++)if(![keys containsObject:entries[i].key])[same addObject:entries[i]];
+    NSMutableArray *block=[NSMutableArray arrayWithCapacity:count];
+    if(action==SGQueueSelectionPlayNext)[block addObjectsFromArray:selected];
+    [block addObjectsFromArray:same];
+    if(action==SGQueueSelectionMoveToEnd)[block addObjectsFromArray:selected];
+    NSMutableArray *result=[entries mutableCopy];[result replaceObjectsInRange:NSMakeRange(low,count) withObjectsFromArray:block];
+    return result;
+}
+
 static NSArray<NSString *> *namesOf(NSArray<SGQueueEntry *> *entries) {
     NSMutableArray<NSString *> *names = [NSMutableArray arrayWithCapacity:entries.count];
     for (SGQueueEntry *entry in entries) [names addObject:nameOf(entry.track)];
@@ -104,12 +156,16 @@ static NSArray<SGQueueEntry *> *moved(NSArray<SGQueueEntry *> *entries, NSString
 @interface SGQueueChange : NSObject
 @property (nonatomic, copy) NSArray<NSString *> *shown;   // the keys it was made on
 @property (nonatomic, copy) NSArray<SGQueueEntry *> *(^apply)(NSArray<SGQueueEntry *> *entries);
+@property (nonatomic, copy) BOOL (^validate)(NSArray<SGQueueEntry *> *entries);
 @property (nonatomic) SPTPlayerTrack *added;              // or a song to add, with neither of the two above
 @property (nonatomic, copy) void (^done)(BOOL added);
 @end
 @implementation SGQueueChange
 @end
 
+@interface SGQueueEditor ()
+- (BOOL)change:(NSArray<SGQueueEntry *> *(^)(NSArray<SGQueueEntry *> *entries))apply validate:(BOOL (^)(NSArray<SGQueueEntry *> *entries))validate;
+@end
 @implementation SGQueueEditor {
     id<SGQueueEditPlayer> _player;
     void (^_changed)(void);
@@ -168,13 +224,23 @@ static NSArray<SGQueueEntry *> *moved(NSArray<SGQueueEntry *> *entries, NSString
     return [self change:^(NSArray<SGQueueEntry *> *entries) { return moved(entries, key, after); }];
 }
 
+- (BOOL)editSelection:(NSSet<NSString *> *)keys action:(SGQueueSelectionAction)action expected:(NSArray *)snapshot authorize:(BOOL (^)(void))authorize {
+    if(self.busy||!snapshot||!authorize||!authorize()||![SGQueueSelectionSnapshot(_entries) isEqualToArray:snapshot]||!SGQueueSelectionApply(_entries,keys,action))return NO;
+    NSSet *selection=[keys copy];NSArray *expected=[snapshot copy];
+    return [self change:^NSArray *(NSArray<SGQueueEntry *> *entries){return SGQueueSelectionApply(entries,selection,action)?:entries;}
+        validate:^BOOL(NSArray<SGQueueEntry *> *entries){return authorize()&&[SGQueueSelectionSnapshot(entries) isEqualToArray:expected]&&SGQueueSelectionApply(entries,selection,action)!=nil;}];
+}
 - (BOOL)change:(NSArray<SGQueueEntry *> *(^)(NSArray<SGQueueEntry *> *entries))apply {
+    return [self change:apply validate:nil];
+}
+- (BOOL)change:(NSArray<SGQueueEntry *> *(^)(NSArray<SGQueueEntry *> *entries))apply validate:(BOOL (^)(NSArray<SGQueueEntry *> *entries))validate {
     NSArray<NSString *> *shown = keysOf(_entries);
     NSArray<SGQueueEntry *> *after = apply(_entries);
     if ([keysOf(after) isEqualToArray:shown]) return NO;
     SGQueueChange *change = [SGQueueChange new];
     change.shown = shown;
     change.apply = apply;
+    change.validate = validate;
     if (!_changes.count) [_added removeAllObjects];
     [_changes addObject:change];
     if (_changes.count == 1) [self begin];
@@ -210,7 +276,7 @@ static NSArray<SGQueueEntry *> *moved(NSArray<SGQueueEntry *> *entries, NSString
             return;
         }
         NSArray<SGQueueEntry *> *entries = SGQueueEntries(next);
-        if (!queue || (!change.added && ![editor holds:change.shown in:entries])) {
+        if (!queue || (!change.added && ![editor holds:change.shown in:entries]) || (change.validate && !change.validate(entries))) {
             [editor dropEdits];
             editor->_turn++;
             [editor show:entries];

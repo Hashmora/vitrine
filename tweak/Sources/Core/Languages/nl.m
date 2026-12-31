@@ -2944,5 +2944,9 @@ const char *const SGLanguage_nl[] = {
     "Scheduled end-of-track timer", "Geplande einde-nummertimer",
     "Selected track", "Gekozen nummer",
     "Then Autoplay keeps it going", "Daarna gaat automatisch afspelen door",
+    "Deselect", "Deselecteren",
+    "Play next", "Hierna afspelen",
+    "Move to end", "Naar het einde",
+    "Remove %lu", "%lu verwijderen",
     0,
 };

@@ -259,9 +259,8 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     UILabel *_futureLabel;
     CAShapeLayer *_futureStroke;
     BOOL _draggingBoundary,_futureCancelled,_futureShuffle;
-    NSTimeInterval _introUntil;
-    NSUInteger _introRows;
-    BOOL _introPending;
+    BOOL _introPending,_introReady,_introScheduled;
+    NSUInteger _introGeneration;
     CAGradientLayer *_fade;
     UILabel *_empty;
     UICollectionViewDiffableDataSource<NSNumber *, NSString *> *_source;
@@ -275,16 +274,24 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     BOOL _asking, _scrolled;
     BOOL _placing;                                            // the list moves by this view's hand
     SGAutoplay _autoplay;                                     // Spotify's setting as it is shown, unavailable for an episode
-    BOOL _autoplayWasOff;                                     // since the list opened: its heading stays under the finger
+    BOOL _autoplaySaveFailed;                                 // a native backend refusal is not a forecast of recommendations
     __weak UISwitch *_switch;
     CGFloat _height;                                          // of all rows, as it was measured last
     CGFloat _next;                                            // where the real heading spacer begins
     CGFloat _spacerHeight, _controlHeight, _headingOffset, _visibleTop;
+    BOOL _selecting;
+    NSMutableSet<NSString *> *_selectedKeys;
+    NSArray *_selectionSnapshot;
+    NSString *_selectionUID,*_selectionContext;
+    BOOL _selectionShuffle;
+    UIStackView *_selectionActions;
+    NSArray<UIButton *> *_selectionButtons;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     _songs = [NSMutableDictionary dictionary];
+    _selectedKeys=[NSMutableSet new];
     _asked = [NSMutableSet set];
     _played = @[];
     __weak SGRQueueView *weakSelf = self;
@@ -331,6 +338,7 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     _empty.hidden = YES;
     [_listViewport addSubview:_empty];
     [self makeSource];
+    [self makeSelectionBar];
     return self;
 }
 
@@ -362,7 +370,7 @@ static const NSInteger kPlayed = -1, kHeading = -2;
             return [list dequeueConfiguredReusableSupplementaryViewWithRegistration:spacer forIndexPath:path];
         return [list dequeueConfiguredReusableSupplementaryViewWithRegistration:headers forIndexPath:path];
     };
-    _source.reorderingHandlers.canReorderItemHandler = ^BOOL(NSString *identifier) { return ![identifier hasPrefix:@"<"]; };
+    _source.reorderingHandlers.canReorderItemHandler = ^BOOL(NSString *identifier) { SGRQueueView *view=weakSelf;return view&&!view.selecting&&![identifier hasPrefix:@"<"]; };
     _source.reorderingHandlers.didReorderHandler = ^(NSDiffableDataSourceTransaction *transaction) { [weakSelf dropped:transaction]; };
 }
 
@@ -434,7 +442,7 @@ static const NSInteger kPlayed = -1, kHeading = -2;
 
 - (void)fill:(SGRQueueCell *)cell with:(NSString *)identifier {
     cell.identifier = identifier;
-    cell.contentView.alpha=[self beyondSleep:identifier]?.43:1;
+    cell.contentView.alpha=!_selecting&&[self beyondSleep:identifier]?.43:1;
     SPTPlayerTrack *track = _tracks[identifier];
     SGRQueueSong *song = _songs[SGURIString(track.URI) ?: @""];
     NSString *by = track.artistName.length ? track.artistName : isEpisode(SGURIString(track.URI)) ? track.metadata[@"album_title"] : nil;
@@ -453,7 +461,8 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     content.imageToTextPadding = 12;
     content.imageProperties.maximumSize = content.imageProperties.reservedLayoutSize = CGSizeMake(kCover, kCover);
     content.imageProperties.cornerRadius = SGRRadiusThumb;
-    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(kRowPadding, _margin, kRowPadding, 8);
+    CGFloat leading=_selecting&&!played?fmax(0,_margin-16):_margin;
+    content.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(kRowPadding, leading, kRowPadding, 8);
     // Text that large has the row to itself.
     content.image = large ? nil : SGNoSongCover();
     NSURL *address = large ? nil : [self coverOf:track];
@@ -470,30 +479,55 @@ static const NSInteger kPlayed = -1, kHeading = -2;
         if (state.isHighlighted || state.cellDragState != UICellConfigurationDragStateNone || state.isSwiped) ground.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
         shown.backgroundConfiguration = ground;
     };
-    cell.accessibilityTraits |= UIAccessibilityTraitButton;
+    cell.accessibilityTraits=(cell.accessibilityTraits&~UIAccessibilityTraitSelected)|UIAccessibilityTraitButton;
+    if(_selecting&&[_selectedKeys containsObject:identifier])cell.accessibilityTraits|=UIAccessibilityTraitSelected;
     cell.actions = ^{ return [weakSelf spokenFor:identifier] ?: @[]; };
     cell.accessibilityValue=nil;
     if (played) {
         cell.accessories = @[];
         return;
     }
+    NSMutableArray *accessories=[NSMutableArray array];
+    if(_selecting){
+        if([self selectionKey:identifier]){
+            BOOL selected=[_selectedKeys containsObject:identifier];
+            UIView *circle=[[UIView alloc]initWithFrame:CGRectMake(0,0,24,24)];
+            circle.layer.cornerRadius=12;circle.layer.borderWidth=selected?0:1.5;
+            circle.layer.borderColor=[UIColor colorWithWhite:1 alpha:.45].CGColor;
+            circle.backgroundColor=selected?[self selectionColor]:UIColor.clearColor;
+            circle.isAccessibilityElement=NO;
+            if(selected){
+                UIImage *glyph=[UIImage systemImageNamed:@"checkmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]];
+                UIImageView *tick=[[UIImageView alloc]initWithImage:[glyph imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal]];
+                tick.frame=circle.bounds;tick.contentMode=UIViewContentModeCenter;tick.isAccessibilityElement=NO;[circle addSubview:tick];
+            }
+            UICellAccessoryCustomView *check=[[UICellAccessoryCustomView alloc]initWithCustomView:circle placement:UICellAccessoryPlacementLeading];
+            check.maintainsFixedSize=YES;check.reservedLayoutWidth=26;[accessories addObject:check];
+        }
+    }
     UICellAccessoryReorder *handle = [UICellAccessoryReorder new];
     handle.displayedState = UICellAccessoryDisplayedAlways;
     handle.showsVerticalSeparator = NO;
     handle.tintColor = SGRTertiary();
-    NSString *time=large?nil:_sleepQueueActive?_projectedClocks[identifier]:SGRQueueTimeLabel(track.metadata[@"duration"]);
+    NSString *time=large?nil:(!_selecting&&_sleepQueueActive)?_projectedClocks[identifier]:SGRQueueTimeLabel(track.metadata[@"duration"]);
     if(time.length){
         UILabel *label=[UILabel new];label.font=[UIFont monospacedDigitSystemFontOfSize:12 weight:UIFontWeightRegular];
         label.textColor=SGRSecondary();label.text=time;[label sizeToFit];label.isAccessibilityElement=NO;
         UICellAccessoryCustomView *duration=[[UICellAccessoryCustomView alloc]initWithCustomView:label placement:UICellAccessoryPlacementTrailing];
-        duration.maintainsFixedSize=YES;duration.reservedLayoutWidth=label.bounds.size.width+8;
-        cell.accessories=@[duration,handle];cell.accessibilityValue=time;
-    }else cell.accessories = @[handle];
+        duration.maintainsFixedSize=YES;duration.reservedLayoutWidth=label.bounds.size.width+8+(_selecting?32:0);
+        [accessories addObject:duration];cell.accessibilityValue=time;
+    }
+    if(!_selecting)[accessories addObject:handle];
+    cell.accessories=accessories;
 }
 
 // The menu's actions, and the handle's two.
 - (NSArray<UIAccessibilityCustomAction *> *)spokenFor:(NSString *)identifier {
     __weak SGRQueueView *weakSelf = self;
+    if(_selecting){
+        if(![self selectionKey:identifier])return @[];
+        return @[[[UIAccessibilityCustomAction alloc]initWithName:SGL([_selectedKeys containsObject:identifier]?@"Deselect":@"Select") actionHandler:^BOOL(UIAccessibilityCustomAction *action){return [weakSelf toggleSelection:identifier];}]];
+    }
     NSMutableArray<UIAccessibilityCustomAction *> *spoken = [NSMutableArray array];
     NSString *(^now)(void) = [self keyLater:identifier];
     if (![identifier hasPrefix:@"<"]) [spoken addObjectsFromArray:@[
@@ -546,9 +580,28 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     header.backgroundConfiguration = UIBackgroundConfiguration.clearConfiguration;
     header.accessibilityTraits = UIAccessibilityTraitHeader;
     __weak SGRQueueView *weakSelf = self;
+    if([self selectionHeader:section]){
+        UIButtonConfiguration *style=UIButtonConfiguration.plainButtonConfiguration;
+        style.title=SGL(_selecting?@"Done":@"Select");style.baseForegroundColor=[self selectionColor];
+        UIButton *select=[UIButton buttonWithConfiguration:style primaryAction:[UIAction actionWithHandler:^(UIAction *action){
+            SGRQueueView *queue=weakSelf;if(queue.selecting)[queue endSelection];else [queue beginSelection];
+        }]];
+        select.enabled=_selecting||[self canBeginSelection];select.accessibilityIdentifier=@"queue.selection.toggle";
+        UIView *trailing=select;
+        if(part==SGQueuePartQueued&&!_selecting){
+            UIButtonConfiguration *clearStyle=UIButtonConfiguration.plainButtonConfiguration;clearStyle.title=SGL(@"Clear queue");clearStyle.baseForegroundColor=SGRSecondary();
+            UIButton *clear=[UIButton buttonWithConfiguration:clearStyle primaryAction:[UIAction actionWithHandler:^(UIAction *action){[weakSelf clear];}]];
+            UIStackView *stack=[[UIStackView alloc]initWithArrangedSubviews:@[clear,select]];stack.axis=UILayoutConstraintAxisHorizontal;stack.spacing=0;trailing=stack;
+        }
+        if([trailing isKindOfClass:UIStackView.class])trailing.frame=(CGRect){CGPointZero,[trailing systemLayoutSizeFittingSize:UILayoutFittingCompressedSize]};
+        else [trailing sizeToFit];
+        UICellAccessoryCustomView *button=[[UICellAccessoryCustomView alloc]initWithCustomView:trailing placement:UICellAccessoryPlacementTrailing];
+        button.maintainsFixedSize=YES;button.reservedLayoutWidth=trailing.bounds.size.width;header.accessories=@[button];return;
+    }
     if (part == SGQueuePartAutoplay && _autoplay != SGAutoplayUnavailable) {
         SGRQueueSwitch *end = [SGRQueueSwitch new];
         end.control.on = _autoplay == SGAutoplayOn;
+        end.control.enabled = [self autoplayActionAllowed:_autoplay];
         [end.control addAction:[UIAction actionWithHandler:^(UIAction *action) { [weakSelf setAutoplay:((UISwitch *)action.sender).on]; }]
               forControlEvents:UIControlEventValueChanged];
         [end sizeToFit];
@@ -598,8 +651,9 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     SGTransitionSettings settings;
     input.mixKnown=input.transportReported&&SGTransitionSettingsKept(&settings);
     input.mixConfigured=input.mixKnown&&settings.automix;
-    SGAutoplay autoplay=input.transportReported?[self autoplayHere]:SGAutoplayUnavailable;
+    SGAutoplay autoplay=[self autoplayHere];
     input.autoplayKnown=autoplay!=SGAutoplayUnavailable;input.autoplayOn=autoplay==SGAutoplayOn;
+    input.autoplayActionAllowed=[self autoplayActionAllowed:autoplay];
     SGSleepTimerMode timer=SGSleepTimerCurrentMode();
     SPTSleepTimer *native=[state respondsToSelector:@selector(sleepTimer)]?state.sleepTimer:nil;
     input.nativeTimer=[native respondsToSelector:@selector(type)]&&native.type>0;
@@ -801,7 +855,9 @@ static NSString *queueDuration(NSTimeInterval seconds){
     BOOL project=known&&state.options&&(running||state.isPaused)&&!state.isLoading&&
         !state.options.repeatingTrack&&!state.options.repeatingContext&&isfinite(speed)&&fabs(speed-1)<.01&&left>=0;
     NSMutableArray *keys=[NSMutableArray array],*durations=[NSMutableArray array];
+    BOOL recommendationsReported=NO;
     if(known)for(SGQueueEntry *entry in _editor.entries){
+        if(entry.part==SGQueuePartAutoplay)recommendationsReported=YES;
         // Count only the finite queue the listener can finish, never
         // autoplay's potentially unbounded suggestions or hidden delimiters.
         if(entry.part!=SGQueuePartQueued&&entry.part!=SGQueuePartComing)continue;
@@ -820,13 +876,13 @@ static NSString *queueDuration(NSTimeInterval seconds){
     NSDate *finish=project&&total>=0?[now dateByAddingTimeInterval:left+total]:nil;
     NSString *clock=queueClock(finish);
     SGRQueueQuickState quick=[self quickState];
-    BOOL autoplayKnown=quick.autoplayKnown,autoplay=quick.active[SGRQueueQuickInfinity];
-    NSString *title=_futurePlan?SGL(@"Scheduled end-of-track timer"):currentSleep?SGL(@"End-of-track timer"):autoplayKnown&&autoplay?SGL(@"Then Autoplay keeps it going"):
-        autoplayKnown&&clock?[NSString stringWithFormat:SGL(@"Queue ends at %@"),clock]:SGL(@"Queue");
+    NSString *title=SGRQueueForecastTitle(quick,_futurePlan!=nil,currentSleep,_autoplaySaveFailed,recommendationsReported,clock);
     NSString *detail=known?[NSString stringWithFormat:SGL(@"%lu tracks"),(unsigned long)keys.count]:SGL(@"Queue estimate unavailable");
     if(known)detail=[NSString stringWithFormat:@"%@ · %@",detail,total>=0?queueDuration(total):SGL(@"Duration unavailable")];
     if(clock)detail=[NSString stringWithFormat:@"%@ · %@",detail,[NSString stringWithFormat:sleep||!running?SGL(@"If continued: %@"):SGL(@"Until %@"),clock]];
     else if(known)detail=[NSString stringWithFormat:@"%@ · %@",detail,SGL(@"Finish time unavailable")];
+    if(quick.autoplayKnown&&quick.active[SGRQueueQuickInfinity]&&!recommendationsReported&&!sleep&&!_autoplaySaveFailed&&quick.repeat==0)
+        detail=[NSString stringWithFormat:@"%@\n%@ · %@",detail,SGL(@"Recommendations"),SGL(@"Unknown")];
     BOOL drag=[self canDragSleep];
     if(sleep)detail=[NSString stringWithFormat:@"%@\n%@",detail,drag?SGL(@"Drag the line to choose when to stop"):SGL(@"Only the current track can be selected.")];
     if(_futureCancelled)detail=[NSString stringWithFormat:@"%@\n%@",detail,SGL(@"Future stop canceled: queue or playback changed.")];
@@ -880,7 +936,8 @@ static NSString *queueDuration(NSTimeInterval seconds){
     if(_futurePlan&&control==SGRQueueQuickNight){[self cancelFuture:NO];return;}
     if(_futurePlan&&(control==SGRQueueQuickShuffle||control==SGRQueueQuickRepeat))[self cancelFuture:YES];
     SGRQueueQuickState current=[self quickState];
-    if(control<0||control>=SGRQueueQuickCount||!current.enabled[control])return;
+    if(control<0||control>=SGRQueueQuickCount)return;
+    if(!current.enabled[control]){[self syncAutoplayControls];return;}
     id<SPTPlayer> player=SGPlayer();SPTPlayerOptions *options=SGPlayerState().options;
     switch(control){
         case SGRQueueQuickShuffle:[player setShufflingContext:!options.shufflingContext];break;
@@ -904,6 +961,7 @@ static NSString *queueDuration(NSTimeInterval seconds){
 }
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     if(!self.window)return;
+    [self validateSelection];
     [self observeFuture:state];
     NSTimeInterval now=CACurrentMediaTime();
     if(now-_forecastChecked<1)return;
@@ -912,22 +970,39 @@ static NSString *queueDuration(NSTimeInterval seconds){
 }
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     if (!self.window) return;
-    [self refreshQuick];
+    [self syncAutoplayControls];
     [self nameContext];
-    [self followAutoplay];
 }
 
 #pragma mark Autoplay
 
 // Spotify's own page, another device or the switch changed it, or the account's other values did.
 - (void)productState:(id)state stateDidChange:(id)change {
-    [self refreshQuick];
-    [self followAutoplay];
+    [self syncAutoplayControls];
 }
 
 // It is a setting for music.
 - (SGAutoplay)autoplayHere {
-    return isEpisode(SGURIString(SGPlayerState().track.URI)) ? SGAutoplayUnavailable : SGAutoplayNow();
+    NSString *uri=SGURIString(SGPlayerState().track.URI);
+    BOOL music=[uri hasPrefix:@"spotify:track:"]||[uri hasPrefix:@"spotify:local:"];
+    return music ? SGAutoplayNow() : SGAutoplayUnavailable;
+}
+- (BOOL)autoplayActionAllowed:(SGAutoplay)shown {
+    NSString *uri=SGURIString(SGPlayerState().track.URI);
+    BOOL music=[uri hasPrefix:@"spotify:track:"]||[uri hasPrefix:@"spotify:local:"];
+    // These are Spotify's native account-setting keys, not transport mode
+    // restrictions. Both buttons use the same genuine backend setter the
+    // previous footer already used; backend refusal is never overridden.
+    id product=SGProductState();
+    BOOL nativeSetter=product&&[product respondsToSelector:@selector(writeStringToBackend:forKey:completion:on:)];
+    return SGRQueueAutoplayAllowed(nativeSetter,music,shown!=SGAutoplayUnavailable);
+}
+- (void)syncAutoplayControls {
+    [self refreshQuick];
+    [self followAutoplay];
+    SGAutoplay actual=[self autoplayHere];
+    _switch.enabled=[self autoplayActionAllowed:actual];
+    [_switch setOn:actual==SGAutoplayOn animated:YES];
 }
 
 - (void)followAutoplay {
@@ -944,17 +1019,27 @@ static NSString *queueDuration(NSTimeInterval seconds){
 }
 
 - (void)setAutoplay:(BOOL)on {
+    // Both controls use this same native account-setting path. Re-read its
+    // own eligibility at the point of action; stale UI never authorizes it.
+    SGAutoplay actual=[self autoplayHere];
+    if(![self autoplayActionAllowed:actual]||(actual==SGAutoplayOn)==on){
+        [self syncAutoplayControls];return;
+    }
     [self cancelFuture:YES];
     __weak SGRQueueView *weakSelf = self;
     SGSetAutoplay(on, ^(SGAutoplayChange change) {
         SGRQueueView *view = weakSelf;
-        [view refreshQuick];
+        if(view){
+            if(change==SGAutoplaySaved)view->_autoplaySaveFailed=NO;
+            else if(change==SGAutoplayNotSaved)view->_autoplaySaveFailed=YES;
+            [view syncAutoplayControls];
+        }
         if (change == SGAutoplaySaved) return;
-        if (view) [view->_switch setOn:SGAutoplayNow() == SGAutoplayOn animated:YES];
         BOOL refused = change == SGAutoplayRefused;
         [SGAlbumQueueNotice showIn:nil title:refused ? SGL(@"Could not change Autoplay") : SGL(@"Autoplay was not saved")
                             detail:refused ? nil : SGL(@"It can change back later.") symbol:@"exclamationmark.circle"];
     });
+    [self syncAutoplayControls];
 }
 
 #pragma mark what is shown
@@ -965,6 +1050,7 @@ static NSString *queueDuration(NSTimeInterval seconds){
 }
 
 - (void)show {
+    [self validateSelection];
     if(_futurePlan)[self observeFuture:SGPlayerState()];
     [self refreshQuick];
     NSMutableDictionary<NSString *, SPTPlayerTrack *> *tracks = [NSMutableDictionary dictionary];
@@ -986,7 +1072,6 @@ static NSString *queueDuration(NSTimeInterval seconds){
     [snapshot appendSectionsWithIdentifiers:@[@(kHeading)]];
     SGAutoplay shown = _autoplay;
     _autoplay = [self autoplayHere];
-    if (_autoplay == SGAutoplayOff) _autoplayWasOff = YES;
     BOOL comes = NO,finite=NO;
     for (NSInteger part = SGQueuePartQueued; part < SGQueuePartHidden; part++) {
         NSMutableArray<NSString *> *keys = [NSMutableArray array];
@@ -998,8 +1083,9 @@ static NSString *queueDuration(NSTimeInterval seconds){
         if (keys.count){comes=YES;if(part<SGQueuePartAutoplay)finite=YES;}
         // An explicitly known empty finite queue may still show its summary.
         else if(part==SGQueuePartComing&&!finite&&_forecastTrackUID.length&&[_forecastTrackUID isEqualToString:SGPlayerState().track.UID]&&!_editor.busy){comes=YES;finite=YES;}
-        // Without its switch there would be no way back from off.
-        else if (part != SGQueuePartAutoplay || !_autoplayWasOff || _autoplay == SGAutoplayUnavailable) continue;
+        // The native account switch remains available even before any
+        // actual recommendation entries have been reported by the provider.
+        else if (part != SGQueuePartAutoplay || !SGRQueueAutoplaySectionVisible(_autoplay!=SGAutoplayUnavailable,NO)) continue;
         [snapshot appendSectionsWithIdentifiers:@[@(part)]];
         [snapshot appendItemsWithIdentifiers:keys];
     }
@@ -1034,6 +1120,7 @@ static NSString *queueDuration(NSTimeInterval seconds){
     else if (_scrolled && !edit && before.numberOfItems) _list.contentOffset = CGPointMake(0, MAX(0, _list.contentOffset.y + _next - from));
     _placing = NO;
     [self updateScrollHeading];
+    [self scheduleVisibleEntrance];
     [self nameContext];
     [self showAutoplayAfter:shown];
 }
@@ -1187,13 +1274,13 @@ static NSString *queueDuration(NSTimeInterval seconds){
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window) {
-        [self cancelFuture:YES];
+        [self endSelection];[self cancelFuture:YES];[self cancelEntrance];
         if (_editor.busy) _held = self;
         else [self unobserve];
         return;
     }
     _held = nil;
-    _introPending=YES;_introUntil=0;_introRows=0;
+    _introPending=!SGRReduceMotion();_introReady=NO;_introScheduled=NO;_introGeneration++;
     [self refreshQuick];
     if (!_observed) {
         id<SGRQueuePlayer> player = SGPlayer();
@@ -1203,18 +1290,54 @@ static NSString *queueDuration(NSTimeInterval seconds){
         SGAddAutoplayObserver(self);
     }
     [_editor reload];
-    // Reopening an already populated view need not call willDisplay again.
-    __weak typeof(self) weak=self;
+    // The parent supplies its real stage fade delay. Rows are prepared but
+    // must not finish animating in the hidden stage before the artwork shrinks.
+    if(_introPending)for(NSIndexPath *path in _list.indexPathsForVisibleItems){
+        NSString *identifier=[_source itemIdentifierForIndexPath:path];
+        if(identifier.length&&![identifier hasPrefix:@"<"])SGRQueuePrepareEntry([_list cellForItemAtIndexPath:path]);
+    }
+}
+
+- (void)cancelEntrance {
+    if(!_introPending)return;
+    _introGeneration++;_introPending=NO;_introReady=NO;_introScheduled=NO;
+    for(UICollectionViewCell *cell in _list.visibleCells)SGRQueueResetEntry(cell);
+}
+- (void)scheduleVisibleEntrance {
+    if(!_introPending||!_introReady||_introScheduled)return;
+    _introScheduled=YES;
+    NSUInteger generation=_introGeneration;__weak SGRQueueView *weak=self;
     dispatch_async(dispatch_get_main_queue(), ^{
         SGRQueueView *view=weak;
-        if(!view||!view.window||!view->_introPending||view->_scrolled)return;
+        if(!view||generation!=view->_introGeneration)return;
+        view->_introScheduled=NO;
+        if(!view.window||!view->_introPending||!view->_introReady)return;
+        if(SGRReduceMotion()){[view cancelEntrance];return;}
+        NSMutableArray<UICollectionViewCell *> *cohort=[NSMutableArray array];
+        // Layout callbacks can arrive out of order. Use the actual visible
+        // positions after the snapshot settles, not that callback order.
         for(NSIndexPath *path in [view->_list.indexPathsForVisibleItems sortedArrayUsingSelector:@selector(compare:)]){
-            UICollectionViewCell *cell=[view->_list cellForItemAtIndexPath:path];
             NSString *identifier=[view->_source itemIdentifierForIndexPath:path];
-            if(!cell||!identifier.length||[identifier hasPrefix:@"<"])continue;
-            if(view->_introPending){view->_introPending=NO;view->_introUntil=CACurrentMediaTime()+.75;}
-            if(view->_introRows<8)SGRQueueAnimateEntry(cell,view->_introRows++,SGRReduceMotion());
+            UICollectionViewCell *cell=[view->_list cellForItemAtIndexPath:path];
+            if(cell&&identifier.length&&![identifier hasPrefix:@"<"])[cohort addObject:cell];
         }
+        if(!cohort.count)return; // a late native queue response starts once, on arrival
+        view->_introPending=NO;view->_introReady=NO;
+        SGLog(@"queue: staggered entrance for %lu visible rows",(unsigned long)cohort.count);
+        for(NSUInteger index=0;index<cohort.count;index++){
+            if(index<8)SGRQueueAnimateEntry(cohort[index],index,NO);
+            else SGRQueueResetEntry(cohort[index]);
+        }
+    });
+}
+- (void)beginEntranceAfterDelay:(NSTimeInterval)delay {
+    if(!_introPending)return;
+    if(SGRReduceMotion()){[self cancelEntrance];return;}
+    NSUInteger generation=_introGeneration;__weak SGRQueueView *weak=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(fmax(0,delay)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        SGRQueueView *view=weak;
+        if(!view||!view.window||generation!=view->_introGeneration||!view->_introPending)return;
+        view->_introReady=YES;SGLog(@"queue: stage entrance ready");[view scheduleVisibleEntrance];
     });
 }
 
@@ -1332,9 +1455,9 @@ static BOOL lacks(SPTPlayerTrack *track) {
 
 - (void)collectionView:(UICollectionView *)list willDisplayCell:(UICollectionViewCell *)cell forItemAtIndexPath:(NSIndexPath *)path {
     NSString *identifier = [_source itemIdentifierForIndexPath:path], *address = SGURIString(_tracks[identifier ?: @""].URI);
-    if(identifier.length&&![identifier hasPrefix:@"<"]&&!_scrolled){
-        if(_introPending){_introPending=NO;_introUntil=CACurrentMediaTime()+.75;}
-        if(_introRows<8&&CACurrentMediaTime()<_introUntil)SGRQueueAnimateEntry(cell,_introRows++,SGRReduceMotion());
+    if(identifier.length&&![identifier hasPrefix:@"<"]&&_introPending){
+        if(SGRReduceMotion())[self cancelEntrance];
+        else {SGRQueuePrepareEntry(cell);[self scheduleVisibleEntrance];}
     }
     if (_asking || !lacks(_tracks[identifier ?: @""]) || [_asked containsObject:address]) return;
     _asking = YES;   // the rows that come up with this one are asked for with it
@@ -1343,6 +1466,7 @@ static BOOL lacks(SPTPlayerTrack *track) {
 
 // By a finger, VoiceOver, or a row held at the edge. UIKit moves the list as well, when a row or a heading turns out
 // taller than it had guessed.
+- (void)scrollViewWillBeginDragging:(UIScrollView *)scroll { [self cancelEntrance]; }
 - (void)scrollViewDidScroll:(UIScrollView *)scroll {
     if (_placing) return;
     [self updateScrollHeading];
@@ -1352,9 +1476,133 @@ static BOOL lacks(SPTPlayerTrack *track) {
     [self setNeedsLayout];
 }
 
+- (UIView *)selectionActions{return _selectionActions;}
+- (BOOL)selecting{return _selecting;}
+- (UIColor *)selectionColor{return [_quick sleepBoundaryColor]?:SGRPlayerLitColor();}
+- (BOOL)selectionViewAllowed:(NSString *)uid context:(NSString *)context {
+    SPTPlayerState *state=SGPlayerState();
+    return self.window&&SGRPlayerQueueFits()&&uid.length&&[state.track.UID isEqualToString:uid]&&
+        context.length&&[SGURIString(state.contextURI) isEqualToString:context]&&state.options;
+}
+- (BOOL)selectionWriteAllowed:(NSString *)uid context:(NSString *)context {
+    SPTPlayerState *state=SGPlayerState();SPTPlayerRestrictions *restrictions=state.restrictions;
+    return [self selectionViewAllowed:uid context:context]&&sgQueueTrustedAtLoad&&!SGHidden(SGKeyFakePremium)&&
+        [_forecastTrackUID isEqualToString:uid]&&
+        !state.options.repeatingTrack&&!state.options.repeatingContext&&restrictions&&
+        [restrictions respondsToSelector:@selector(disallowSetQueue)]&&!restrictions.disallowSetQueue;
+}
+- (BOOL)selectionKey:(NSString *)key {
+    if(!key.length||[key hasPrefix:@"<"])return NO;
+    for(SGQueueEntry *entry in _editor.entries)if([entry.key isEqual:key])return entry.part==SGQueuePartQueued||entry.part==SGQueuePartComing;
+    return NO;
+}
+- (BOOL)canBeginSelection {
+    SPTPlayerState *state=SGPlayerState();
+    if(_editor.busy||![self selectionViewAllowed:state.track.UID context:SGURIString(state.contextURI)]||!SGQueueSelectionViewSnapshot(_editor.entries))return NO;
+    for(SGQueueEntry *entry in _editor.entries)if(entry.part<SGQueuePartAutoplay)return YES;
+    return NO;
+}
+- (BOOL)selectionHeader:(NSInteger)section {
+    // The first finite heading is always the point from which to select; an
+    // empty heading spacer, history and Autoplay never acquire the button.
+    NSArray<NSNumber *> *parts=_source.snapshot.sectionIdentifiers;
+    if(section<0||(NSUInteger)section>=parts.count)return NO;
+    NSInteger part=parts[section].integerValue;
+    // The Coming heading remains pinned while its rows scroll, so Done
+    // stays available even if a preceding hand queue was the entry point.
+    if(part==SGQueuePartComing)return YES;
+    for(NSUInteger i=0;i<parts.count;i++)if(parts[i].integerValue>=SGQueuePartQueued&&parts[i].integerValue<SGQueuePartAutoplay)return i==(NSUInteger)section;
+    return NO;
+}
+- (void)makeSelectionBar {
+    NSMutableArray *buttons=[NSMutableArray array];
+    __weak SGRQueueView *weak=self;
+    for(NSInteger i=0;i<3;i++){
+        UIButton *b=[UIButton buttonWithConfiguration:UIButtonConfiguration.filledButtonConfiguration primaryAction:[UIAction actionWithHandler:^(UIAction *action){[weak runSelection:(SGQueueSelectionAction)i];}]];
+        b.accessibilityIdentifier=[NSString stringWithFormat:@"queue.selection.action.%ld",(long)i];[buttons addObject:b];
+    }
+    _selectionButtons=buttons;
+    _selectionActions=[[UIStackView alloc]initWithArrangedSubviews:buttons];_selectionActions.axis=UILayoutConstraintAxisHorizontal;
+    _selectionActions.spacing=8;_selectionActions.distribution=UIStackViewDistributionFillEqually;
+    [self refreshSelectionBar];
+}
+- (void)refreshSelectionBar {
+    NSArray *titles=@[SGL(@"Play next"),SGL(@"Move to end"),_selectedKeys.count?[NSString stringWithFormat:SGL(@"Remove %lu"),(unsigned long)_selectedKeys.count]:SGL(@"Remove")];
+    NSArray *symbols=@[@"text.line.first.and.arrowtriangle.forward",@"text.line.last.and.arrowtriangle.forward",@"trash"];
+    BOOL valid=_selecting&&![self->_editor busy]&&[self selectionWriteAllowed:_selectionUID context:_selectionContext]&&SGPlayerState().options.shufflingContext==_selectionShuffle&&
+        [SGQueueSelectionSnapshot(_editor.entries) isEqualToArray:_selectionSnapshot];
+    for(NSUInteger i=0;i<_selectionButtons.count;i++){
+        NSArray *proposed=valid?SGQueueSelectionApply(_editor.entries,_selectedKeys,(SGQueueSelectionAction)i):nil;
+        BOOL enabled=proposed&&![([proposed valueForKey:@"key"]) isEqualToArray:[_editor.entries valueForKey:@"key"]];
+        UIButtonConfiguration *look=UIButtonConfiguration.filledButtonConfiguration;
+        UIColor *ink=i==SGQueueSelectionRemove?[UIColor colorWithRed:1 green:.42 blue:.39 alpha:1]:UIColor.whiteColor;
+        // Disabled provider mutations should look visibly subdued but remain
+        // readable, not disappear into UIKit's default dark disabled tint.
+        UIColor *visibleInk=[ink colorWithAlphaComponent:enabled?1:.55];
+        look.attributedTitle=[[NSAttributedString alloc]initWithString:titles[i] attributes:@{NSForegroundColorAttributeName:visibleInk,NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]}];
+        UIImage *icon=[UIImage systemImageNamed:symbols[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:23 weight:UIFontWeightMedium]];
+        if(!icon)icon=[UIImage systemImageNamed:i==SGQueueSelectionRemove?@"trash":i==SGQueueSelectionPlayNext?@"arrow.up.to.line":@"arrow.down.to.line"];
+        look.image=[icon imageWithTintColor:visibleInk renderingMode:UIImageRenderingModeAlwaysOriginal];
+        look.imagePlacement=NSDirectionalRectEdgeTop;look.imagePadding=4;look.contentInsets=NSDirectionalEdgeInsetsMake(5,2,5,2);
+        look.cornerStyle=UIButtonConfigurationCornerStyleFixed;look.background.cornerRadius=17;
+        UIColor *ground=[UIColor colorWithWhite:1 alpha:enabled?.17:.11];
+        look.background.backgroundColor=ground;look.background.backgroundColorTransformer=^UIColor *(UIColor *color){return ground;};
+        look.baseForegroundColor=visibleInk;
+        look.titleTextAttributesTransformer=^NSDictionary<NSAttributedStringKey,id> *(NSDictionary<NSAttributedStringKey,id>*attrs){NSMutableDictionary *copy=[attrs mutableCopy];copy[NSForegroundColorAttributeName]=visibleInk;return copy;};
+        _selectionButtons[i].configuration=look;_selectionButtons[i].enabled=enabled;
+        _selectionButtons[i].accessibilityLabel=titles[i];_selectionButtons[i].accessibilityHint=enabled?nil:SGL(@"Unavailable");
+    }
+}
+- (void)refreshSelectionUI {
+    [self again:nil];
+    for(NSIndexPath *path in [_list indexPathsForVisibleSupplementaryElementsOfKind:UICollectionElementKindSectionHeader]){
+        NSInteger part=[self partAt:path.section];
+        if(part!=SGQueuePartQueued&&part!=SGQueuePartComing)continue;
+        UICollectionViewListCell *header=(id)[_list supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:path];
+        if(header)[self fillHeader:header at:path.section];
+    }
+    [self refreshSelectionBar];
+}
+- (void)beginSelection {
+    if(_selecting||!self.selectionChanged||![self canBeginSelection])return;
+    [_list cancelInteractiveMovement];
+    SPTPlayerState *state=SGPlayerState();
+    _selectionUID=[state.track.UID copy];_selectionContext=[SGURIString(state.contextURI) copy];_selectionShuffle=state.options.shufflingContext;
+    _selectionSnapshot=[SGQueueSelectionViewSnapshot(_editor.entries) copy];[_selectedKeys removeAllObjects];_selecting=YES;
+    if(!self.selectionChanged(YES,_selectionActions)){[self endSelection];return;}
+    [self refreshSelectionUI];
+}
+- (void)endSelection {
+    if(!_selecting)return;
+    _selecting=NO;[_selectedKeys removeAllObjects];_selectionSnapshot=nil;_selectionUID=nil;_selectionContext=nil;
+    if(self.selectionChanged)self.selectionChanged(NO,_selectionActions);
+    [self refreshSelectionUI];
+}
+- (BOOL)validSelection {
+    return _selecting&&!_editor.busy&&[self selectionViewAllowed:_selectionUID context:_selectionContext]&&SGPlayerState().options.shufflingContext==_selectionShuffle&&
+        [SGQueueSelectionViewSnapshot(_editor.entries) isEqualToArray:_selectionSnapshot];
+}
+- (void)validateSelection {if(_selecting&&![self validSelection])[self endSelection];}
+- (BOOL)toggleSelection:(NSString *)key {
+    if(![self validSelection]){[self endSelection];return NO;}
+    if(![self selectionKey:key])return NO;
+    if([_selectedKeys containsObject:key])[_selectedKeys removeObject:key];else [_selectedKeys addObject:key];
+    [self refreshSelectionUI];return YES;
+}
+- (void)runSelection:(SGQueueSelectionAction)action {
+    if(![self validSelection]){[self endSelection];return;}
+    if(![self selectionWriteAllowed:_selectionUID context:_selectionContext]||
+       ![SGQueueSelectionSnapshot(_editor.entries) isEqualToArray:_selectionSnapshot]||
+       !SGQueueSelectionApply(_editor.entries,_selectedKeys,action))return;
+    [self cancelFuture:YES];
+    NSString *uid=[_selectionUID copy],*context=[_selectionContext copy];NSArray *snapshot=[_selectionSnapshot copy];NSSet *keys=[_selectedKeys copy];BOOL shuffle=_selectionShuffle;
+    __weak SGRQueueView *weak=self;[self endSelection];
+    [_editor editSelection:keys action:action expected:snapshot authorize:^BOOL{return [weak selectionWriteAllowed:uid context:context]&&SGPlayerState().options.shufflingContext==shuffle;}];
+}
 - (void)collectionView:(UICollectionView *)list didSelectItemAtIndexPath:(NSIndexPath *)path {
     [list deselectItemAtIndexPath:path animated:YES];
     NSString *identifier = [_source itemIdentifierForIndexPath:path];
+    if(_selecting){[self toggleSelection:identifier];return;}
     SPTPlayerTrack *track = _tracks[identifier ?: @""];
     if (!track) return;
     [self cancelFuture:YES];
@@ -1406,6 +1654,7 @@ static BOOL lacks(SPTPlayerTrack *track) {
 }
 
 - (UISwipeActionsConfiguration *)swipeAt:(NSIndexPath *)path {
+    if(_selecting)return nil;
     NSString *key = [_source itemIdentifierForIndexPath:path];
     if (!key) return nil;
     __weak SGRQueueView *weakSelf = self;
@@ -1473,6 +1722,7 @@ static UIAction *item(NSString *title, NSString *symbol, dispatch_block_t then) 
 }
 
 - (UIContextMenuConfiguration *)collectionView:(UICollectionView *)list contextMenuConfigurationForItemsAtIndexPaths:(NSArray<NSIndexPath *> *)paths point:(CGPoint)point {
+    if(_selecting)return nil;
     NSString *identifier = paths.count == 1 ? [_source itemIdentifierForIndexPath:paths[0]] : nil;
     NSMutableArray<UIMenu *> *groups = [NSMutableArray array];
     for (NSArray<UIAction *> *group in identifier ? [self menuFor:identifier] : @[])

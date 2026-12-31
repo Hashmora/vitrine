@@ -23,6 +23,14 @@ typedef NS_ENUM(NSInteger, SGQueuePart) {
 
 // Spotify's tracks to come, every one, in its order.
 NSArray<SGQueueEntry *> *SGQueueEntries(NSArray<SPTPlayerTrack *> *next);
+// Strict multi-selection uses the exact ordered occurrences, not row positions
+// or the permissive suffix mapping used for a single open context menu.
+typedef NS_ENUM(NSInteger,SGQueueSelectionAction){SGQueueSelectionPlayNext,SGQueueSelectionMoveToEnd,SGQueueSelectionRemove};
+// Read-only selection can display occurrences even when writing is not safe.
+NSArray *SGQueueSelectionViewSnapshot(NSArray<SGQueueEntry *> *entries);
+NSArray *SGQueueSelectionSnapshot(NSArray<SGQueueEntry *> *entries);
+NSArray<SGQueueEntry *> *SGQueueSelectionApply(NSArray<SGQueueEntry *> *entries,NSSet<NSString *> *keys,SGQueueSelectionAction action);
+
 
 // What the song that had `key` in `then` has in `now`, which is the same queue some songs further on. Nil once it played, and
 // when the two are not the same queue. A key alone does not tell: a list that repeats gives its songs the same uids each round.
@@ -51,6 +59,10 @@ NSString *SGQueueKeyNow(NSArray<SGQueueEntry *> *then, NSString *key, NSArray<SG
 // Spotify reported its queue.
 - (void)queueIs:(NSArray<SPTPlayerTrack *> *)next;
 - (void)remove:(NSSet<NSString *> *)keys;
+// One atomic edit after a fresh queue read, refused if identity/order or
+// permission changed. The authorization block is checked at the write.
+- (BOOL)editSelection:(NSSet<NSString *> *)keys action:(SGQueueSelectionAction)action expected:(NSArray *)snapshot authorize:(BOOL (^)(void))authorize;
+
 // Puts `key` right behind `after`, or first for nil. A song stays in its own part: Spotify plays what was queued before the
 // album whatever the order, so one dropped in the part above goes to the front of its own. NO when it would not move, or was
 // dropped in a part below.

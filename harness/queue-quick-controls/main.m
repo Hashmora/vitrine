@@ -6,6 +6,7 @@ NSString *SGL(NSString *english){return english;}
 @property(nonatomic,strong)UIViewController *host;
 @property(nonatomic,strong)SGRQueueQuickControls *quick;
 @property(nonatomic,strong)UICollectionView *list,*scrollProbe;
+@property(nonatomic,strong)NSArray<UICollectionViewCell *> *entryProbes;
 @property(nonatomic,strong)UILabel *heading;
 @property(nonatomic)BOOL rows;
 @property(nonatomic)SGRQueueQuickInput input;
@@ -30,7 +31,7 @@ NSString *SGL(NSString *english){return english;}
     self.quick=[[SGRQueueQuickControls alloc]initWithFrame:CGRectMake(0,85,w,98)];
     self.quick.autoresizingMask=UIViewAutoresizingFlexibleWidth;
     [self.quick setTrackTitle:@"Open Sky" artist:@"Original example" image:[self art:0]];
-    self.input=(SGRQueueQuickInput){.trusted=YES,.shuffleAllowed=YES,.repeatAllowed=YES,.shuffleOn=YES,.mixKnown=YES,.mixConfigured=YES,.autoplayKnown=YES,.autoplayOn=YES,.currentTrack=YES,.validDuration=YES};
+    self.input=(SGRQueueQuickInput){.trusted=YES,.shuffleAllowed=YES,.repeatAllowed=YES,.shuffleOn=YES,.mixKnown=YES,.mixConfigured=YES,.autoplayKnown=YES,.autoplayOn=YES,.autoplayActionAllowed=YES,.currentTrack=YES,.validDuration=YES};
     [self update];
     __weak typeof(self) weak=self;
     self.quick.chosen=^(SGRQueueQuickControl control){
@@ -97,10 +98,38 @@ NSString *SGL(NSString *english){return english;}
 
             [self.quick chooseControl:SGRQueueQuickNight];
             [self check:self.quick.state.active[SGRQueueQuickNight]&&self.input.ownEndOfTrack text:@"end-of-current-track timer state"];
-            SGRQueueQuickInput blocked=self.input;blocked.trusted=NO;SGRQueueQuickState denied=SGRQueueQuickStateFor(blocked);
-            [self check:!denied.enabled[0]&&!denied.enabled[1]&&!denied.enabled[2]&&!denied.enabled[3]&&!denied.autoMixKnown&&denied.repeat==-1 text:@"untrusted context refuses mode/autoplay and live estimate"];
+            SGRQueueQuickInput blocked=self.input;blocked.trusted=NO;blocked.autoplayActionAllowed=NO;
+            SGRQueueQuickState denied=SGRQueueQuickStateFor(blocked);
+            [self check:!denied.enabled[0]&&!denied.enabled[1]&&!denied.enabled[2]&&!denied.enabled[3]&&!denied.autoMixKnown&&denied.repeat==-1 text:@"untrusted transport and independently denied account refuse actions"];
             blocked.transportReported=YES;denied=SGRQueueQuickStateFor(blocked);
             [self check:!denied.enabled[0]&&!denied.enabled[1]&&!denied.enabled[2]&&!denied.enabled[3]&&denied.autoMixKnown&&denied.autoplayKnown&&denied.repeat>=0 text:@"reported readouts remain visible without granting any action"];
+            [self check:SGRQueueAutoplayAllowed(YES,YES,YES)&&!SGRQueueAutoplayAllowed(NO,YES,YES)&&!SGRQueueAutoplayAllowed(YES,NO,YES)&&!SGRQueueAutoplayAllowed(YES,YES,NO) text:@"native account setter and music availability required; absent setter episode unknown denied"];
+            [self check:SGRQueueAutoplaySectionVisible(YES,NO)&&SGRQueueAutoplaySectionVisible(NO,YES)&&!SGRQueueAutoplaySectionVisible(NO,NO) text:@"native lower Autoplay switch remains present with no recommendation rows"];
+            SGRQueueQuickInput account=self.input;account.trusted=NO;account.transportReported=NO;
+            account.autoplayActionAllowed=SGRQueueAutoplayAllowed(YES,YES,YES);account.autoplayOn=NO;
+            self.quick.state=SGRQueueQuickStateFor(account);
+            [self check:self.quick.state.autoplayKnown&&buttons[3].enabled&&!buttons[3].selected&&!buttons[0].enabled&&!buttons[1].enabled&&!buttons[2].enabled text:@"genuine Autoplay account control remains usable without unrelated transport capability"];
+            account.autoplayOn=YES;self.quick.state=SGRQueueQuickStateFor(account);
+            [self check:buttons[3].selected&&buttons[3].enabled text:@"independently reported account observer updates upper Infinity"];
+            account.autoplayActionAllowed=NO;self.quick.state=SGRQueueQuickStateFor(account);
+            NSInteger untouched=self.hits;
+            [self check:![self.quick chooseControl:SGRQueueQuickInfinity]&&self.hits==untouched&&buttons[3].selected text:@"availability lost: readout remains, stale action refused"];
+            account.autoplayKnown=NO;account.autoplayActionAllowed=YES;self.quick.state=SGRQueueQuickStateFor(account);
+            [self check:!buttons[3].enabled&&!buttons[3].selected&&!self.quick.state.autoplayKnown text:@"unavailable account cannot be enabled by action flag alone"];
+            [self update];
+            SGRQueueQuickState forecast=SGRQueueQuickStateFor(self.input);
+            forecast.transportKnown=YES;forecast.autoplayKnown=YES;forecast.active[SGRQueueQuickInfinity]=YES;
+            forecast.repeat=1;
+            [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,YES,@"12:00") isEqual:@"Repeat on"] text:@"native repeat context precedes autoplay and misleading end clock"];
+            forecast.repeat=2;
+            [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,YES,@"12:00") isEqual:@"Repeat one on"] text:@"native repeat track precedes context and recommendation forecast"];
+            [self check:[SGRQueueForecastTitle(forecast,YES,YES,NO,YES,nil) isEqual:@"Scheduled end-of-track timer"]&&[SGRQueueForecastTitle(forecast,NO,YES,NO,YES,nil) isEqual:@"End-of-track timer"] text:@"real stop plans precede repeat forecast"];
+            forecast.repeat=0;
+            [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,YES,@"12:00") isEqual:@"Then Autoplay keeps it going"] text:@"Autoplay describes recommendations when no repeat reported"];
+            [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,NO,@"12:00") isEqual:@"Autoplay · On"] text:@"no invented next recommendation while the native queue has not reported one"];
+            [self check:[SGRQueueForecastTitle(forecast,NO,NO,YES,YES,@"12:00") isEqual:@"Autoplay was not saved"] text:@"native backend rejection cannot promise recommendations"];
+            forecast.active[SGRQueueQuickInfinity]=NO;
+            [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,YES,@"12:00") isEqual:@"Queue ends at 12:00"] text:@"known finite end remains when both native repeat and Autoplay off"];
             self.quick.hidesTrackHeading=YES;[self check:[self.quick heightForRoom:250]==50 text:@"inline player avoids duplicate track header"];self.quick.hidesTrackHeading=NO;
 
             blocked=self.input;blocked.shuffleAllowed=NO;blocked.repeatAllowed=NO;blocked.autoplayKnown=NO;blocked.nativeTimer=YES;denied=SGRQueueQuickStateFor(blocked);
@@ -136,7 +165,7 @@ NSString *SGL(NSString *english){return english;}
             [self check:[plan observeSequence:order context:@"context" position:9.9 duration:10 tick:20.1 eligible:YES]==SGRQueueSleepCancelled text:@"seek near end cannot be mistaken for natural progress"];
             plan=[[SGRQueueSleepPlan alloc]initWithSequence:order context:@"context" target:order[1] position:2 duration:10 tick:20];
             [self check:[plan observeSequence:order context:@"context" position:2.1 duration:10 tick:20.1 eligible:NO]==SGRQueueSleepCancelled text:@"lost eligibility or view closure cancels"];
-            [self check:SGRQueueRowEntryDelay(0)==0&&SGRQueueRowEntryDelay(3)>.1&&SGRQueueRowEntryDelay(15)<.22 text:@"rapid stagger bounded"];
+            [self check:SGRQueueRowEntryDelay(0)==0&&SGRQueueRowEntryDelay(3)>.12&&SGRQueueRowEntryDelay(15)<.31 text:@"rapid stagger bounded"];
             self.quick.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;[self.quick setNeedsLayout];[self.quick layoutIfNeeded];
             [self check:buttons[0].frame.origin.x>buttons[4].frame.origin.x text:@"logical RTL order"];
             self.quick.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;[self.quick setNeedsLayout];
@@ -146,6 +175,23 @@ NSString *SGL(NSString *english){return english;}
             UICollectionViewCell *cell=[UICollectionViewCell new];SGRQueueAnimateEntry(cell,2,YES);
             [self check:cell.alpha==1&&CGAffineTransformIsIdentity(cell.transform) text:@"Reduce Motion no entry transform"];
             self.rows=YES;[self.list reloadData];
+            NSMutableArray *entry=[NSMutableArray array];
+            for(NSUInteger i=0;i<5;i++){
+                UICollectionViewCell *probe=[[UICollectionViewCell alloc]initWithFrame:CGRectMake(0,40+i*12,32,12)];
+                probe.backgroundColor=UIColor.whiteColor;[self.host.view addSubview:probe];[entry addObject:probe];
+                SGRQueuePrepareEntry(probe);SGRQueueAnimateEntry(probe,i,NO);
+            }
+            self.entryProbes=entry;
+        }];
+        [self after:1.10 block:^{
+            CALayer *first=(CALayer *)self.entryProbes.firstObject.layer.presentationLayer;
+            CALayer *last=(CALayer *)self.entryProbes.lastObject.layer.presentationLayer;
+            [self check:first&&last&&first.opacity>last.opacity+.1&&last.opacity<.1 text:@"rendered first row enters visibly before later row"];
+        }];
+        [self after:1.6 block:^{
+            BOOL complete=YES;for(UICollectionViewCell *probe in self.entryProbes){CALayer *shown=(CALayer *)probe.layer.presentationLayer;complete&=(!shown||shown.opacity>.98);[probe removeFromSuperview];}
+            [self check:complete text:@"staggered row presentation returns to full visibility"];
+            self.entryProbes=nil;
         }];
         [self after:2.5 block:^{
             BOOL stable=YES;for(UICollectionViewCell*c in self.list.visibleCells)stable&=c.alpha==1&&CGAffineTransformIsIdentity(c.transform);
