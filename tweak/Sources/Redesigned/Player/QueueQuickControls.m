@@ -31,10 +31,10 @@ SGRQueueQuickState SGRQueueQuickStateFor(SGRQueueQuickInput input){
 BOOL SGRQueueAutoplayAllowed(BOOL nativeSetter, BOOL music, BOOL known){
     return nativeSetter&&music&&known;
 }
-BOOL SGRQueueAutoplaySectionVisible(BOOL known, BOOL hasNativeRows){
-    // Retain the real account switch even before Spotify supplies a
-    // recommendation row. It does not insert or fabricate any suggestion.
-    return known||hasNativeRows;
+BOOL SGRQueueAutoplaySectionVisible(BOOL hasNativeRows){
+    // Only native recommendation rows merit a section; the account control
+    // remains in the sticky action bar independently of recommendations.
+    return hasNativeRows;
 }
 NSString *SGRQueueForecastTitle(SGRQueueQuickState quick, BOOL futureSleep, BOOL currentSleep, BOOL autoplaySaveFailed, BOOL recommendationsReported, NSString *clock){
     if(futureSleep)return SGL(@"Scheduled end-of-track timer");
@@ -45,7 +45,7 @@ NSString *SGRQueueForecastTitle(SGRQueueQuickState quick, BOOL futureSleep, BOOL
     if(quick.transportKnown&&quick.repeat==1)return SGL(@"Repeat on");
     if(autoplaySaveFailed)return SGL(@"Autoplay was not saved");
     if(quick.autoplayKnown&&quick.active[SGRQueueQuickInfinity]){
-        if(recommendationsReported)return SGL(@"Then Autoplay keeps it going");
+        if(recommendationsReported)return SGL(@"Recommendations");
         return [NSString stringWithFormat:@"%@ · %@",SGL(@"Autoplay"),SGL(@"On")];
     }
     if(quick.autoplayKnown&&clock.length)return [NSString stringWithFormat:SGL(@"Queue ends at %@"),clock];

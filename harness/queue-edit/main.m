@@ -134,6 +134,31 @@ int main(void) {
         marked->_metadata = @{@"hidden": @"true"};
         check(@"a hidden track is not shown", number(SGQueueEntries(@[marked])[0].part), number(SGQueuePartHidden));
 
+        // The provider, not the queue UI, owns the end of a 20-track playlist.
+        // Observe fixture reports across its boundary; not a simulated audio engine.
+        NSMutableArray<NSString *> *twenty=[NSMutableArray array];
+        for(NSUInteger i=1;i<=20;i++)[twenty addObject:[NSString stringWithFormat:@"p%02lu",(unsigned long)i]];
+        NSString *playlist=[twenty componentsJoinedByString:@" "];
+        e=over(&p,[[twenty subarrayWithRange:NSMakeRange(1,19)] componentsJoinedByString:@" "]);
+        check(@"20-track fixture: 19 finite upcoming after first track",number(e.entries.count),@"19");
+        SPTPlayerTrack *recommendation=track(@"r1");
+        recommendation->_metadata=@{@"autoplay.is_autoplay":@"true"};
+        p->list=@[track(@"p20"),recommendation,track(@"~r2")];[e queueIs:p->list];
+        check(@"Autoplay On boundary report preserves finite final track and native recommendations",[[e.entries valueForKeyPath:@"part"] componentsJoinedByString:@""],@"122");
+        p->list=@[recommendation,track(@"~r2")];[e queueIs:p->list];
+        check(@"final playlist track consumed: next provider source changes to autoplay",[[e.entries valueForKeyPath:@"part"] componentsJoinedByString:@""],@"22");
+        check(@"native recommendation identity unchanged",names([e.entries valueForKey:@"track"]),@"r1 r2");
+        // Native playing source has advanced to r1; next report r2/r3 is supplied by the fixture provider.
+        p->list=@[track(@"~r2"),track(@"~r3")];[e queueIs:p->list];
+        check(@"provider reports recommendation as current, following native queue consumes it",shown(e),@"r2 r3");
+        check(@"recommendation source persists without UI transport or queue writes",number(p->writes),@"0");
+        e=over(&p,@"p20");p->list=@[];[e queueIs:p->list];
+        check(@"Autoplay Off boundary report empty; no fabricated continuation",shown(e),@"");
+        check(@"no writes at Autoplay Off boundary",number(p->writes),@"0");
+        e=over(&p,@"p20");p->list=queue(playlist);[e queueIs:p->list];
+        check(@"repeat-context provider reports playlist again, not a recommendation",[[e.entries valueForKeyPath:@"part"] componentsJoinedByString:@""],@"11111111111111111111");
+        check(@"native repeat source unchanged and no UI writes",number(p->writes),@"0");
+
         // Selection is one guarded write, preserving unselected parts and
         // refusing snapshots that no longer describe the same occurrences.
         e=over(&p,@"+q +r +s a b ~z | c");

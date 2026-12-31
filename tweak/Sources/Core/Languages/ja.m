@@ -2943,7 +2943,6 @@ const char *const SGLanguage_ja[] = {
     "Scheduled", "予約済み",
     "Scheduled end-of-track timer", "予約済み曲終了タイマー",
     "Selected track", "選択した曲",
-    "Then Autoplay keeps it going", "その後は自動再生が続きます",
     "Deselect", "選択を解除",
     "Play next", "次に再生",
     "Move to end", "末尾に移動",

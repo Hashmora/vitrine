@@ -104,7 +104,7 @@ NSString *SGL(NSString *english){return english;}
             blocked.transportReported=YES;denied=SGRQueueQuickStateFor(blocked);
             [self check:!denied.enabled[0]&&!denied.enabled[1]&&!denied.enabled[2]&&!denied.enabled[3]&&denied.autoMixKnown&&denied.autoplayKnown&&denied.repeat>=0 text:@"reported readouts remain visible without granting any action"];
             [self check:SGRQueueAutoplayAllowed(YES,YES,YES)&&!SGRQueueAutoplayAllowed(NO,YES,YES)&&!SGRQueueAutoplayAllowed(YES,NO,YES)&&!SGRQueueAutoplayAllowed(YES,YES,NO) text:@"native account setter and music availability required; absent setter episode unknown denied"];
-            [self check:SGRQueueAutoplaySectionVisible(YES,NO)&&SGRQueueAutoplaySectionVisible(NO,YES)&&!SGRQueueAutoplaySectionVisible(NO,NO) text:@"native lower Autoplay switch remains present with no recommendation rows"];
+            [self check:SGRQueueAutoplaySectionVisible(YES)&&!SGRQueueAutoplaySectionVisible(NO) text:@"only actual native recommendation rows have a section; no duplicate switch"];
             SGRQueueQuickInput account=self.input;account.trusted=NO;account.transportReported=NO;
             account.autoplayActionAllowed=SGRQueueAutoplayAllowed(YES,YES,YES);account.autoplayOn=NO;
             self.quick.state=SGRQueueQuickStateFor(account);
@@ -125,7 +125,7 @@ NSString *SGL(NSString *english){return english;}
             [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,YES,@"12:00") isEqual:@"Repeat one on"] text:@"native repeat track precedes context and recommendation forecast"];
             [self check:[SGRQueueForecastTitle(forecast,YES,YES,NO,YES,nil) isEqual:@"Scheduled end-of-track timer"]&&[SGRQueueForecastTitle(forecast,NO,YES,NO,YES,nil) isEqual:@"End-of-track timer"] text:@"real stop plans precede repeat forecast"];
             forecast.repeat=0;
-            [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,YES,@"12:00") isEqual:@"Then Autoplay keeps it going"] text:@"Autoplay describes recommendations when no repeat reported"];
+            [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,YES,@"12:00") isEqual:@"Recommendations"] text:@"native reported recommendations are labeled without promising playback"];
             [self check:[SGRQueueForecastTitle(forecast,NO,NO,NO,NO,@"12:00") isEqual:@"Autoplay · On"] text:@"no invented next recommendation while the native queue has not reported one"];
             [self check:[SGRQueueForecastTitle(forecast,NO,NO,YES,YES,@"12:00") isEqual:@"Autoplay was not saved"] text:@"native backend rejection cannot promise recommendations"];
             forecast.active[SGRQueueQuickInfinity]=NO;

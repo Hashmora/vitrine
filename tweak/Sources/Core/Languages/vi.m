@@ -2943,7 +2943,6 @@ const char *const SGLanguage_vi[] = {
     "Scheduled", "Đã hẹn",
     "Scheduled end-of-track timer", "Hẹn giờ hết bài đã lên lịch",
     "Selected track", "Bài đã chọn",
-    "Then Autoplay keeps it going", "Sau đó tự động phát tiếp",
     "Deselect", "Bỏ chọn",
     "Play next", "Phát tiếp theo",
     "Move to end", "Chuyển xuống cuối",

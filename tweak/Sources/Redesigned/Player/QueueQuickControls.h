@@ -13,7 +13,7 @@ typedef struct {
 SGRQueueQuickState SGRQueueQuickStateFor(SGRQueueQuickInput input);
 // Independent account-setting availability, never a transport authorization.
 BOOL SGRQueueAutoplayAllowed(BOOL nativeSetter, BOOL music, BOOL known);
-BOOL SGRQueueAutoplaySectionVisible(BOOL known, BOOL hasNativeRows);
+BOOL SGRQueueAutoplaySectionVisible(BOOL hasNativeRows);
 NSString *SGRQueueForecastTitle(SGRQueueQuickState quick, BOOL futureSleep, BOOL currentSleep, BOOL autoplaySaveFailed, BOOL recommendationsReported, NSString *clock);
 // Saturated accent from the current real cover, nil when neutral or unreliable.
 UIColor *SGRQueueArtworkAccent(UIImage *image);

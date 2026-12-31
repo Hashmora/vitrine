@@ -211,31 +211,6 @@ static const NSInteger kPlayed = -1, kHeading = -2;
 }
 @end
 
-// The switch at the end of the Autoplay heading. The whole of this is the switch to a finger.
-@interface SGRQueueSwitch : UIView
-@property (nonatomic, readonly) UISwitch *control;
-@end
-@implementation SGRQueueSwitch
-- (instancetype)initWithFrame:(CGRect)frame {
-    if (!(self = [super initWithFrame:frame])) return nil;
-    _control = [UISwitch new];
-    _control.onTintColor = SGRPlayerLitColor();
-    _control.accessibilityLabel = SGL(@"Autoplay");
-    [self addSubview:_control];
-    return self;
-}
-- (CGSize)sizeThatFits:(CGSize)size { return CGSizeMake(_control.bounds.size.width, 44); }
-// On the title's line, whose margins are 12 and 6.
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    _control.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds) + 3);
-}
-// A touch beside the switch is given to the part of it that takes touches, which is not the UISwitch itself.
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    return [self pointInside:point withEvent:event] ? [_control hitTest:CGPointMake(CGRectGetMidX(_control.bounds), CGRectGetMidY(_control.bounds)) withEvent:event] : nil;
-}
-@end
-
 @interface SGRQueueView () <SGQueueEditPlayer, SGPlayerStateObserver, SGAutoplayObserver, UICollectionViewDelegate>
 - (void)updateScrollHeading;
 - (void)positionFutureBoundary;
@@ -275,7 +250,6 @@ static const NSInteger kPlayed = -1, kHeading = -2;
     BOOL _placing;                                            // the list moves by this view's hand
     SGAutoplay _autoplay;                                     // Spotify's setting as it is shown, unavailable for an episode
     BOOL _autoplaySaveFailed;                                 // a native backend refusal is not a forecast of recommendations
-    __weak UISwitch *_switch;
     CGFloat _height;                                          // of all rows, as it was measured last
     CGFloat _next;                                            // where the real heading spacer begins
     CGFloat _spacerHeight, _controlHeight, _headingOffset, _visibleTop;
@@ -597,20 +571,6 @@ static const NSInteger kPlayed = -1, kHeading = -2;
         else [trailing sizeToFit];
         UICellAccessoryCustomView *button=[[UICellAccessoryCustomView alloc]initWithCustomView:trailing placement:UICellAccessoryPlacementTrailing];
         button.maintainsFixedSize=YES;button.reservedLayoutWidth=trailing.bounds.size.width;header.accessories=@[button];return;
-    }
-    if (part == SGQueuePartAutoplay && _autoplay != SGAutoplayUnavailable) {
-        SGRQueueSwitch *end = [SGRQueueSwitch new];
-        end.control.on = _autoplay == SGAutoplayOn;
-        end.control.enabled = [self autoplayActionAllowed:_autoplay];
-        [end.control addAction:[UIAction actionWithHandler:^(UIAction *action) { [weakSelf setAutoplay:((UISwitch *)action.sender).on]; }]
-              forControlEvents:UIControlEventValueChanged];
-        [end sizeToFit];
-        _switch = end.control;
-        UICellAccessoryCustomView *trailing = [[UICellAccessoryCustomView alloc] initWithCustomView:end placement:UICellAccessoryPlacementTrailing];
-        trailing.maintainsFixedSize = YES;
-        trailing.reservedLayoutWidth = end.bounds.size.width;   // without it UIKit centers the switch where a glyph would stand
-        header.accessories = @[trailing];
-        return;
     }
     if (part != SGQueuePartQueued) { header.accessories = @[]; return; }
     UIButtonConfiguration *look = UIButtonConfiguration.plainButtonConfiguration;
@@ -991,8 +951,8 @@ static NSString *queueDuration(NSTimeInterval seconds){
     NSString *uri=SGURIString(SGPlayerState().track.URI);
     BOOL music=[uri hasPrefix:@"spotify:track:"]||[uri hasPrefix:@"spotify:local:"];
     // These are Spotify's native account-setting keys, not transport mode
-    // restrictions. Both buttons use the same genuine backend setter the
-    // previous footer already used; backend refusal is never overridden.
+    // restrictions. The single Infinity button uses the genuine native
+    // backend setter; backend refusal is never overridden.
     id product=SGProductState();
     BOOL nativeSetter=product&&[product respondsToSelector:@selector(writeStringToBackend:forKey:completion:on:)];
     return SGRQueueAutoplayAllowed(nativeSetter,music,shown!=SGAutoplayUnavailable);
@@ -1000,9 +960,6 @@ static NSString *queueDuration(NSTimeInterval seconds){
 - (void)syncAutoplayControls {
     [self refreshQuick];
     [self followAutoplay];
-    SGAutoplay actual=[self autoplayHere];
-    _switch.enabled=[self autoplayActionAllowed:actual];
-    [_switch setOn:actual==SGAutoplayOn animated:YES];
 }
 
 - (void)followAutoplay {
@@ -1013,13 +970,10 @@ static NSString *queueDuration(NSTimeInterval seconds){
 - (void)showAutoplayAfter:(SGAutoplay)shown {
     if (_autoplay == shown) return;
     SGLog(@"redesign queue: autoplay is %@", _autoplay == SGAutoplayOn ? @"on" : _autoplay == SGAutoplayOff ? @"off" : @"not the listener's to change here");
-    // The one switch moves; a header made anew would cut that short, and lose VoiceOver's place.
-    if (_autoplay == SGAutoplayUnavailable || shown == SGAutoplayUnavailable) [self fillHeaderOf:SGQueuePartAutoplay];
-    else [_switch setOn:_autoplay == SGAutoplayOn animated:YES];
 }
 
 - (void)setAutoplay:(BOOL)on {
-    // Both controls use this same native account-setting path. Re-read its
+    // The single Infinity control uses the native account-setting path. Re-read its
     // own eligibility at the point of action; stale UI never authorizes it.
     SGAutoplay actual=[self autoplayHere];
     if(![self autoplayActionAllowed:actual]||(actual==SGAutoplayOn)==on){
@@ -1080,12 +1034,12 @@ static NSString *queueDuration(NSTimeInterval seconds){
             tracks[entry.key] = entry.track;
             [keys addObject:entry.key];
         }
+        // No empty Autoplay section: the account control is already at the top.
+        if (part==SGQueuePartAutoplay&&!SGRQueueAutoplaySectionVisible(keys.count>0)) continue;
         if (keys.count){comes=YES;if(part<SGQueuePartAutoplay)finite=YES;}
         // An explicitly known empty finite queue may still show its summary.
         else if(part==SGQueuePartComing&&!finite&&_forecastTrackUID.length&&[_forecastTrackUID isEqualToString:SGPlayerState().track.UID]&&!_editor.busy){comes=YES;finite=YES;}
-        // The native account switch remains available even before any
-        // actual recommendation entries have been reported by the provider.
-        else if (part != SGQueuePartAutoplay || !SGRQueueAutoplaySectionVisible(_autoplay!=SGAutoplayUnavailable,NO)) continue;
+        else continue;
         [snapshot appendSectionsWithIdentifiers:@[@(part)]];
         [snapshot appendItemsWithIdentifiers:keys];
     }
@@ -1540,10 +1494,10 @@ static BOOL lacks(SPTPlayerTrack *track) {
         // readable, not disappear into UIKit's default dark disabled tint.
         UIColor *visibleInk=[ink colorWithAlphaComponent:enabled?1:.55];
         look.attributedTitle=[[NSAttributedString alloc]initWithString:titles[i] attributes:@{NSForegroundColorAttributeName:visibleInk,NSFontAttributeName:[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]}];
-        UIImage *icon=[UIImage systemImageNamed:symbols[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:23 weight:UIFontWeightMedium]];
-        if(!icon)icon=[UIImage systemImageNamed:i==SGQueueSelectionRemove?@"trash":i==SGQueueSelectionPlayNext?@"arrow.up.to.line":@"arrow.down.to.line"];
+        UIImage *icon=[UIImage systemImageNamed:symbols[i] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIFontWeightMedium]];
+        if(!icon)icon=[UIImage systemImageNamed:i==SGQueueSelectionRemove?@"trash":i==SGQueueSelectionPlayNext?@"arrow.up.to.line":@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIFontWeightMedium]];
         look.image=[icon imageWithTintColor:visibleInk renderingMode:UIImageRenderingModeAlwaysOriginal];
-        look.imagePlacement=NSDirectionalRectEdgeTop;look.imagePadding=4;look.contentInsets=NSDirectionalEdgeInsetsMake(5,2,5,2);
+        look.imagePlacement=NSDirectionalRectEdgeTop;look.imagePadding=3;look.contentInsets=NSDirectionalEdgeInsetsMake(5,2,5,2);
         look.cornerStyle=UIButtonConfigurationCornerStyleFixed;look.background.cornerRadius=17;
         UIColor *ground=[UIColor colorWithWhite:1 alpha:enabled?.17:.11];
         look.background.backgroundColor=ground;look.background.backgroundColorTransformer=^UIColor *(UIColor *color){return ground;};
