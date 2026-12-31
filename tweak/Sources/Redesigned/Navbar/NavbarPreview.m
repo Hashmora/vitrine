@@ -24,7 +24,10 @@
         UIImageView *cover=[[UIImageView alloc] initWithImage:SGMiniPreviewArtwork(i)];
         cover.contentMode=UIViewContentModeScaleAspectFill; cover.clipsToBounds=YES;
         cover.layer.cornerRadius=9; cover.layer.cornerCurve=kCACornerCurveContinuous;
+        cover.backgroundColor=[UIColor colorWithWhite:.1 alpha:1];
         [_shelf addSubview:cover]; _covers[i]=cover;
+        __weak UIImageView *weakCover=cover;
+        SGMiniLoadPreviewArtwork(i,^(UIImage *artwork){ if(artwork) weakCover.image=artwork; });
     }
     _tabBar = tabBar;
     [self addSubview:_tabBar];

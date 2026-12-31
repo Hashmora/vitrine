@@ -1,57 +1,20 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "MiniPlayerPreview.h"
+#import "Shared/PreviewArtwork/SGPreviewArtwork.h"
 
 static NSString *const kSampleTitle=@"Starboy", *const kSampleArtist=@"The Weeknd";
 
-// Original vector covers, cached once. No external images or network.
-UIImage *SGMiniPreviewArtwork(NSUInteger index) {
-    static NSArray<UIImage *> *images;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableArray<UIImage *> *covers=[NSMutableArray array];
-        NSArray<NSNumber *> *colors=@[@0xBB1D45,@0x157B81,@0x302E39];
-        for(NSUInteger i=0;i<colors.count;i++) {
-            UIImage *cover=[[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(128,128)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-                [SGColorRGB(colors[i].integerValue) setFill]; UIRectFill(CGRectMake(0,0,128,128));
-                if(i==0) {
-                    // Original graphic: a deep-blue burst over a red night sky.
-                    [SGColorRGB(0x101D3F) setFill];
-                    UIBezierPath *halo=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(12,26,104,104)]; [halo fill];
-                    UIBezierPath *burst=[UIBezierPath bezierPath];
-                    [burst moveToPoint:CGPointMake(64,39)];
-                    [burst addLineToPoint:CGPointMake(72,73)]; [burst addLineToPoint:CGPointMake(104,81)];
-                    [burst addLineToPoint:CGPointMake(72,90)]; [burst addLineToPoint:CGPointMake(64,119)];
-                    [burst addLineToPoint:CGPointMake(56,90)]; [burst addLineToPoint:CGPointMake(24,81)];
-                    [burst addLineToPoint:CGPointMake(56,73)]; [burst closePath];
-                    [SGColorRGB(0x417FED) setFill]; [burst fill];
-                    NSMutableParagraphStyle *paragraph=[NSMutableParagraphStyle new]; paragraph.alignment=NSTextAlignmentCenter;
-                    [@"STARBOY" drawInRect:CGRectMake(4,4,120,21) withAttributes:@{
-                        NSFontAttributeName:[UIFont systemFontOfSize:17 weight:UIFontWeightHeavy],
-                        NSForegroundColorAttributeName:SGColorRGB(0xF9D54A), NSParagraphStyleAttributeName:paragraph
-                    }];
-                    return;
-                }
-                UIColor *dark=SGColorRGB(i==1?0x13353F:0x111113);
-                [dark setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(28,26,72,100) cornerRadius:32] fill];
-                for(NSUInteger j=0;j<12;j++) {
-                    [[UIColor colorWithWhite:1 alpha:.12] setStroke];
-                    UIBezierPath *path=[UIBezierPath bezierPath];
-                    [path moveToPoint:CGPointMake(0,10+j*10)]; [path addLineToPoint:CGPointMake(128,4+j*10+(j%3)*3)];
-                    path.lineWidth=.8; [path stroke];
-                }
-                [SGColorRGB(i==0?0xF9D54A:0xA6DDE0) setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(45,34,38,38)] fill];
-                [dark setFill]; [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(40,55,48,53) cornerRadius:19] fill];
-
-            }];
-            [covers addObject:cover];
-        }
-        images=[covers copy];
-    });
-    return images[index%images.count];
+// These are the three releases shown in the reference shelf, image-only URLs.
+static NSString *sampleArtworkURL(NSUInteger index) {
+    return @[SGPreviewStarboyArtwork,SGPreviewAfterHoursArtwork,SGPreviewBeautyArtwork][index%3];
+}
+UIImage *SGMiniPreviewArtwork(NSUInteger index) { return SGPreviewCachedArtwork(sampleArtworkURL(index)); }
+void SGMiniLoadPreviewArtwork(NSUInteger index, void (^completion)(UIImage *image)) {
+    SGPreviewLoadArtwork(sampleArtworkURL(index),completion);
 }
 
-// Original illustration and a Starboy sample label. Swiping changes only this demo.
+// A swipe changes only this demo, not playback or account data.
 @implementation SGMiniPlayerPreview {
     UIView *_plate, *_tint, *_art, *_progress;
     UIImageView *_artMark, *_play, *_next, *_device, *_like, *_queue;
@@ -121,8 +84,15 @@ static UILabel *textLabel(CGFloat size, UIColor *color) {
                         [UIColor colorWithRed:0.47 green:0.29 blue:0.49 alpha:1],
                         [UIColor colorWithRed:0.15 green:0.41 blue:0.37 alpha:1]];
     _art.backgroundColor = colors[_sample]; _artMark.image=SGMiniPreviewArtwork(_sample);
-    _track.text = _sample == 0 ? kSampleTitle : [NSString stringWithFormat:@"%@ %lu", SGL(@"Track"), (unsigned long)_sample + 1];
-    _artist.text = _sample == 0 ? kSampleArtist : SGL(@"Artist");
+    NSUInteger currentSample=_sample;
+    __weak SGMiniPlayerPreview *weakSelf=self;
+    SGMiniLoadPreviewArtwork(currentSample,^(UIImage *artwork){
+        SGMiniPlayerPreview *preview=weakSelf;
+        if(preview && artwork && preview->_sample==currentSample) preview->_artMark.image=artwork;
+    });
+    NSArray *titles=@[kSampleTitle,@"After Hours",@"Can't Feel My Face"];
+    _track.text = titles[_sample];
+    _artist.text = kSampleArtist;
     self.accessibilityValue = _state.twoLines ? [NSString stringWithFormat:@"%@, %@", _track.text, _artist.text] : _track.text;
 }
 
